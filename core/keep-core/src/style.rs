@@ -14,6 +14,9 @@ pub const EDWARDIAN_WELSH_JSON: &str = include_str!("../../../styles/edwardian_w
 /// The Baltic brick style introduced by M2.
 pub const BALTIC_BRICK_JSON: &str = include_str!("../../../styles/baltic_brick.json");
 
+/// The Nordic granite fortress style, exemplified by Bohus Fortress.
+pub const NORDIC_GRANITE_JSON: &str = include_str!("../../../styles/nordic_granite.json");
+
 /// One curated style pack.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct StylePack {
@@ -60,6 +63,11 @@ impl StylePack {
         Self::from_json(BALTIC_BRICK_JSON).expect("styles/baltic_brick.json must parse cleanly")
     }
 
+    /// Load the curated Nordic granite pack from the repository data file.
+    pub fn nordic_granite() -> Self {
+        Self::from_json(NORDIC_GRANITE_JSON).expect("styles/nordic_granite.json must parse cleanly")
+    }
+
     /// Parse a style pack from JSON. Returns the underlying `serde_json` error
     /// so mod packs can report exactly which field is malformed.
     pub fn from_json(json: &str) -> Result<Self, serde_json::Error> {
@@ -68,7 +76,11 @@ impl StylePack {
 
     /// Every style pack compiled into this build, in stable id order.
     pub fn list() -> Vec<StylePack> {
-        let mut packs = vec![Self::baltic_brick(), Self::edwardian_welsh()];
+        let mut packs = vec![
+            Self::baltic_brick(),
+            Self::edwardian_welsh(),
+            Self::nordic_granite(),
+        ];
         packs.sort_by(|a, b| a.id.cmp(&b.id));
         packs
     }
@@ -173,16 +185,47 @@ mod tests {
     }
 
     #[test]
+    fn nordic_granite_pack_loads_and_has_the_expected_rules() {
+        let pack = StylePack::nordic_granite();
+        assert_eq!(pack.id, "nordic_granite");
+        assert_eq!(pack.name, "Nordic Granite Fortress (1308–1698)");
+        assert_eq!(pack.period, "1308–1698");
+        assert_eq!(pack.course_height_mm, 500);
+        assert_eq!(pack.min_wall_thickness_mm, 2_000);
+        assert_eq!(pack.default_wall_thickness_mm, 2_800);
+        assert!((pack.max_slenderness_ratio - 5.0).abs() < f64::EPSILON);
+        assert_eq!(pack.default_batter_mm, 900);
+        assert_eq!(pack.default_plinth_height_mm, 700);
+        assert!((pack.flanking_spacing_min_m - 24.0).abs() < f64::EPSILON);
+        assert!((pack.flanking_spacing_max_m - 46.0).abs() < f64::EPSILON);
+        assert_eq!(pack.material_palette, "nordic_granite");
+        assert!(pack.source_notes.iter().any(|note| note.contains("Bohus")));
+        assert!(pack
+            .source_notes
+            .iter()
+            .any(|note| note.contains("Akershus")));
+        assert!(pack
+            .source_notes
+            .iter()
+            .any(|note| note.contains("Varberg")));
+    }
+
+    #[test]
     fn list_and_find_are_stable() {
         let packs = StylePack::list();
-        assert_eq!(packs.len(), 2);
+        assert_eq!(packs.len(), 3);
         assert_eq!(packs[0].id, "baltic_brick");
         assert_eq!(packs[1].id, "edwardian_welsh");
+        assert_eq!(packs[2].id, "nordic_granite");
         assert_eq!(
             StylePack::find("edwardian_welsh").unwrap().name,
             packs[1].name
         );
         assert_eq!(StylePack::find("baltic_brick").unwrap().name, packs[0].name);
+        assert_eq!(
+            StylePack::find("nordic_granite").unwrap().name,
+            packs[2].name
+        );
         assert!(StylePack::find("not_a_style").is_none());
     }
 

@@ -32,7 +32,12 @@ pub const MAX_SITE_ID_CHARS: usize = 64;
 
 /// Site ids this build can reconstruct terrain for. Unknown sites are rejected
 /// rather than silently falling back to a different landscape.
-pub const KNOWN_SITE_IDS: &[&str] = &[DEFAULT_SITE_ID, "coastal_headland", "lake_island"];
+pub const KNOWN_SITE_IDS: &[&str] = &[
+    DEFAULT_SITE_ID,
+    "coastal_headland",
+    "lake_island",
+    "bohus_bagaholmen",
+];
 
 /// The JSON shape of `castle.keep.json`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -709,7 +714,7 @@ mod tests {
 
     #[test]
     fn all_three_curated_sites_round_trip_through_save() {
-        assert_eq!(KNOWN_SITE_IDS.len(), 3);
+        assert_eq!(KNOWN_SITE_IDS.len(), 4);
         for site_id in KNOWN_SITE_IDS {
             let terrain = SiteTerrain::for_site(site_id).expect("known site");
             let session = Session::from_document(*site_id, terrain, CastleDocument::new());

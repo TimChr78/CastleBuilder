@@ -2514,7 +2514,7 @@ mod tests {
         let mut server = server();
         let styles = structured(&mut server, "list_styles", json!({}));
         let styles = styles["styles"].as_array().unwrap();
-        assert_eq!(styles.len(), 2);
+        assert_eq!(styles.len(), 3);
         assert_eq!(styles[0]["id"], "baltic_brick");
         assert_eq!(styles[0]["course_height_mm"], 280);
         assert_eq!(styles[0]["material_palette"], "red_brick");
@@ -2549,14 +2549,19 @@ mod tests {
         assert_eq!(site["site"]["id"], "m0a_promontory");
         assert_eq!(site["site"]["name"], "River Promontory");
         let available = site["available_sites"].as_array().unwrap();
-        assert_eq!(available.len(), 3);
+        assert_eq!(available.len(), 4);
         let ids: Vec<&str> = available
             .iter()
             .map(|site| site["id"].as_str().unwrap())
             .collect();
         assert_eq!(
             ids,
-            vec!["m0a_promontory", "coastal_headland", "lake_island"]
+            vec![
+                "m0a_promontory",
+                "coastal_headland",
+                "lake_island",
+                "bohus_bagaholmen"
+            ]
         );
 
         let mut lake = McpServer::with_start("lake_island", CastleDocument::new())

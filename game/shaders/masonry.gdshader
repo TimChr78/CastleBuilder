@@ -38,6 +38,16 @@ uniform vec4 brick_light : source_color = vec4(0.56, 0.24, 0.17, 1.0);
 uniform vec4 brick_warm : source_color = vec4(0.48, 0.20, 0.14, 1.0);
 uniform vec4 brick_cool : source_color = vec4(0.42, 0.17, 0.13, 1.0);
 uniform vec4 brick_mortar : source_color = vec4(0.76, 0.72, 0.65, 1.0);
+// --- Nordic grey-rose granite palette (material_palette == 2) ----------
+// Cool weathered Bohus granite ashlar with warm feldspar and dark biotite.
+uniform vec4 granite_light : source_color = vec4(0.56, 0.57, 0.58, 1.0);
+uniform vec4 granite_warm : source_color = vec4(0.49, 0.47, 0.46, 1.0);
+uniform vec4 granite_cool : source_color = vec4(0.36, 0.39, 0.44, 1.0);
+uniform vec4 granite_mortar : source_color = vec4(0.68, 0.67, 0.65, 1.0);
+uniform float granite_fleck_strength : hint_range(0.0, 1.0) = 0.58;
+// Patinated copper-verdigris and warm Nordic red for intact granite roofs.
+uniform vec4 copper_patina : source_color = vec4(0.26, 0.50, 0.42, 1.0);
+uniform vec4 nordic_roof_red : source_color = vec4(0.41, 0.19, 0.15, 1.0);
 // --- Medieval roof slate (shared by both palettes) ---------------------
 uniform vec4 slate_light : source_color = vec4(0.18, 0.21, 0.25, 1.0);
 uniform vec4 slate_dark : source_color = vec4(0.11, 0.13, 0.16, 1.0);
@@ -168,6 +178,54 @@ vec3 weathered_stone(vec3 albedo, vec3 wp, vec3 wn, float fresh_lift) {
 	return albedo;
 }
 
+
+// Palette selection is shared by LOD0 and the LOD1/LOD2 shells so the Nordic
+// granite palette stays consistent at every distance.
+vec3 palette_light() {
+	if (material_palette == 2) return granite_light.rgb;
+	if (material_palette == 1) return brick_light.rgb;
+	return stone_light.rgb;
+}
+
+vec3 palette_warm() {
+	if (material_palette == 2) return granite_warm.rgb;
+	if (material_palette == 1) return brick_warm.rgb;
+	return stone_warm.rgb;
+}
+
+vec3 palette_cool() {
+	if (material_palette == 2) return granite_cool.rgb;
+	if (material_palette == 1) return brick_cool.rgb;
+	return stone_cool.rgb;
+}
+
+vec3 palette_mortar() {
+	if (material_palette == 2) return granite_mortar.rgb;
+	if (material_palette == 1) return brick_mortar.rgb;
+	return mortar_color.rgb;
+}
+
+// Roof tile colouring. Both classic palettes keep the cool slate tiles;
+// Nordic granite (Bohus) gets rich terracotta / red-ochre clay pantiles so the
+// intact Great Hall, Chapel and Kitchen gables glow warmly above the cool grey
+// granite curtain walls.
+vec3 roof_albedo(float tintv, float seedv, float grainv, float patchv) {
+	vec3 slate_albedo = mix(slate_dark.rgb, slate_light.rgb, smoothstep(0.12, 0.92, tintv));
+	slate_albedo *= 0.88 + (seedv - 0.5) * 0.24;
+	slate_albedo *= mix(1.0, 0.82 + 0.36 * grainv, grain_strength * 0.7);
+	if (material_palette == 2) {
+		vec3 tile_light = vec3(0.52, 0.22, 0.16);
+		vec3 tile_dark = vec3(0.40, 0.17, 0.13);
+		vec3 clay = mix(tile_dark, tile_light, smoothstep(0.10, 0.90, tintv));
+		clay *= 0.86 + (seedv - 0.5) * 0.30;
+		clay *= mix(1.0, 0.78 + 0.40 * grainv, grain_strength * 0.7);
+		// Weathered ochre patches break up uniform red batches.
+		clay = mix(clay, vec3(0.50, 0.26, 0.17), smoothstep(0.55, 0.85, patchv) * 0.28);
+		slate_albedo = clay;
+	}
+	return slate_albedo;
+}
+
 void vertex() {
 	// Chunk meshes arrive in world space and instances stay at the identity
 	// transform, so VERTEX is already in world coordinates here.
@@ -270,26 +328,45 @@ void fragment() {
 		float h_tint = hash21(cell);
 		float h_bright = hash21(cell + vec2(31.7, 7.3));
 		float far_soft = smoothstep(0.12, 0.50, aa_m);
-		float cell_tint = mix(mix(0.15, 0.90, h_tint), 0.52, far_soft);
-		float cell_bright = mix(1.0 + (h_bright - 0.5) * 0.12, 1.0, far_soft);
+		// Bohus granite shows much stronger per-block and per-course tone
+		// variation than dressed limestone: wide warm/cool spread plus a
+		// subtle course-band brightness shift.
+		float var_gain = (material_palette == 2) ? 1.7 : 1.0;
+		float cell_tint = mix(mix(0.10, 0.95, h_tint), 0.52, far_soft);
+		float cell_bright = mix(1.0 + (h_bright - 0.5) * 0.12 * var_gain, 1.0, far_soft);
+		float course_var = 1.0 + (hash21(vec2(row, 7.0)) - 0.5) * 0.10 * var_gain;
 
 		// Sub-pixel grain would alias on distant shells; fade it to its mean.
 		float grain_mix = mix(0.5, grain, 1.0 - smoothstep(0.05, 0.18, aa_m));
 
-		vec3 pal_light = material_palette == 1 ? brick_light.rgb : stone_light.rgb;
-		vec3 pal_warm = material_palette == 1 ? brick_warm.rgb : stone_warm.rgb;
-		vec3 pal_cool = material_palette == 1 ? brick_cool.rgb : stone_cool.rgb;
-		vec3 pal_mortar = material_palette == 1 ? brick_mortar.rgb : mortar_color.rgb;
+		vec3 pal_light = palette_light();
+		vec3 pal_warm = palette_warm();
+		vec3 pal_cool = palette_cool();
+		vec3 pal_mortar = palette_mortar();
 
 		vec3 stone = mix(pal_cool, pal_warm, smoothstep(0.12, 0.92, cell_tint));
 		stone = mix(pal_light, stone, 0.55);
-		stone *= cell_bright;
+		stone *= cell_bright * course_var;
 		stone *= mix(1.0, 0.78 + 0.42 * grain_mix, grain_strength);
 		stone *= mix(vec3(1.0), vec3(0.86, 0.90, 0.80), age * 0.55);
 		stone *= 1.0 - streaks * 0.32 * weathering_strength;
+		if (material_palette == 2) {
+			// Slightly stronger granite mineral flecks: quartz highlights and
+			// dark biotite specks break up the ashlar at close range.
+			float fleck = fbm3(wp * (grain_scale * 3.1) + vec3(19.0, 7.0, 2.0));
+			float bright_spot = smoothstep(0.58, 0.76, fleck);
+			float dark_spot = smoothstep(0.30, 0.46, fleck) * (1.0 - bright_spot);
+			stone = mix(stone, granite_light.rgb * 1.10, bright_spot * granite_fleck_strength * 0.55);
+			stone = mix(stone, granite_cool.rgb * 0.78, dark_spot * granite_fleck_strength * 0.50);
+		}
 
 		vec3 joint = pal_mortar * (0.85 + 0.30 * patches);
 		vec3 albedo = mix(stone, joint, mortar * 0.92);
+		// LOD shells keep the roof-tile flag in CUSTOM0.a, so intact Bohus
+		// roofs still receive their copper-verdigris/slate treatment at range.
+		if (v_custom.a < 0.0) {
+			albedo = roof_albedo(cell_tint, hash21(cell + vec2(11.9, 5.3)), grain_mix, patches);
+		}
 		albedo = weathered_stone(albedo, wp, wn, fresh_lift);
 
 		ALBEDO = albedo;
@@ -406,28 +483,41 @@ void fragment() {
 	float baked_ao = clamp(v_color.r, 0.0, 1.0);
 	float tint = clamp(v_color.g, 0.0, 1.0);
 	float seed = clamp(v_color.a, 0.0, 1.0);
+	// Weathered Bohus granite varies much more block-to-block and course-to-
+	// course than dressed limestone.
+	float var_gain = (material_palette == 2) ? 1.7 : 1.0;
+	float course_var = 1.0 + (hash21(vec2(custom.g, 5.3)) - 0.5) * 0.10 * var_gain;
 
-	vec3 pal_light = material_palette == 1 ? brick_light.rgb : stone_light.rgb;
-	vec3 pal_warm = material_palette == 1 ? brick_warm.rgb : stone_warm.rgb;
-	vec3 pal_cool = material_palette == 1 ? brick_cool.rgb : stone_cool.rgb;
-	vec3 pal_mortar = material_palette == 1 ? brick_mortar.rgb : mortar_color.rgb;
+	vec3 pal_light = palette_light();
+	vec3 pal_warm = palette_warm();
+	vec3 pal_cool = palette_cool();
+	vec3 pal_mortar = palette_mortar();
 
 	vec3 stone = mix(pal_cool, pal_warm, smoothstep(0.12, 0.92, tint));
 	stone = mix(pal_light, stone, 0.55);
-	stone *= 1.0 + (seed - 0.5) * 0.12;
+	stone *= 1.0 + (seed - 0.5) * 0.12 * var_gain;
+	stone *= course_var;
 	stone *= mix(1.0, 0.78 + 0.42 * grain_mix, grain_strength);
 	stone *= mix(vec3(1.0), vec3(0.86, 0.90, 0.80), age * 0.55);
 	stone *= 1.0 - streaks * 0.32 * weathering_strength;
+	if (material_palette == 2) {
+		// Slightly stronger granite mineral flecks: quartz highlights and
+		// dark biotite specks break up the ashlar at close range.
+		float fleck = fbm3(wp * (grain_scale * 3.1) + vec3(19.0, 7.0, 2.0));
+		float bright_spot = smoothstep(0.58, 0.76, fleck);
+		float dark_spot = smoothstep(0.30, 0.46, fleck) * (1.0 - bright_spot);
+		stone = mix(stone, granite_light.rgb * 1.10, bright_spot * granite_fleck_strength * 0.55);
+		stone = mix(stone, granite_cool.rgb * 0.78, dark_spot * granite_fleck_strength * 0.50);
+	}
 
 	vec3 joint = pal_mortar * (0.85 + 0.30 * patches_mix);
 	vec3 albedo = mix(stone, joint, mortar * 0.92);
 
 	// Explicit roof flag: only blocks the generator tagged as slate carry the
 	// negative encoded height. Short bricks and gatehouse courses stay stone.
+	// Nordic granite roofs weather into copper-verdigris and warm red slate.
 	float slate = (custom.a < 0.0) ? 1.0 : 0.0;
-	vec3 slate_albedo = mix(slate_dark.rgb, slate_light.rgb, smoothstep(0.12, 0.92, tint));
-	slate_albedo *= 0.88 + (seed - 0.5) * 0.24;
-	slate_albedo *= mix(1.0, 0.82 + 0.36 * grain_mix, grain_strength * 0.7);
+	vec3 slate_albedo = roof_albedo(tint, seed, grain_mix, patches_mix);
 	albedo = mix(albedo, slate_albedo, slate);
 	albedo = weathered_stone(albedo, wp, wn, fresh_lift);
 

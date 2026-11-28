@@ -101,6 +101,14 @@ func _initialize() -> void:
 		quit(1)
 		return
 
+	if bridge != null:
+		_check_bohus(bridge, failures)
+
+	if not failures.is_empty():
+		_for_each_failure(failures)
+		quit(1)
+		return
+
 	_check_m4(failures)
 
 	if not failures.is_empty():
@@ -525,10 +533,10 @@ func _check_m1(bridge: Object, failures: Array[String]) -> void:
 
 	# 2. Site listing and switching.
 	var sites: Variant = bridge.call("list_sites")
-	if not (sites is Array) or (sites as Array).size() != 3:
-		failures.append("list_sites() did not return three curated sites.")
+	if not (sites is Array) or (sites as Array).size() != 4:
+		failures.append("list_sites() did not return four curated sites.")
 	else:
-		for index in 3:
+		for index in 4:
 			var site: Variant = (sites as Array)[index]
 			if not (site is Dictionary):
 				failures.append("list_sites()[%d] is not a Dictionary." % index)
@@ -711,7 +719,7 @@ func _check_m1(bridge: Object, failures: Array[String]) -> void:
 
 	if failures.is_empty():
 		print(
-			"M1.2 bridge OK: blocks=%d chunks=%d sites=3 fix=ok"
+			"M1.2 bridge OK: blocks=%d chunks=%d sites=4 fix=ok"
 			% [int(m1.get("block_count", 0)), int(m1.get("chunk_count", 0))]
 		)
 
@@ -1191,6 +1199,142 @@ func _proposal_entry(bridge: Object, proposal_id: String) -> Dictionary:
 		if entry is Dictionary and str((entry as Dictionary).get("id", "")) == proposal_id:
 			return entry as Dictionary
 	return {}
+
+
+func _check_bohus(bridge: Object, failures: Array[String]) -> void:
+	if not bridge.has_method("build_bohus"):
+		failures.append("KeepBridge has no build_bohus() method.")
+		return
+
+	var started := Time.get_ticks_msec()
+	var result: Variant = bridge.call("build_bohus")
+	var elapsed := Time.get_ticks_msec() - started
+	_check_result(result, elapsed, failures, "Bohus Fortress showcase")
+	if not (result is Dictionary):
+		return
+	var data: Dictionary = result
+
+	if str(data.get("site_id", "")) != "bohus_bagaholmen":
+		failures.append(
+			"build_bohus() reported site_id %s, expected bohus_bagaholmen."
+			% str(data.get("site_id", ""))
+		)
+	if str(data.get("material_palette", "")) != "nordic_granite":
+		failures.append(
+			"build_bohus() reported material_palette %s, expected nordic_granite."
+			% str(data.get("material_palette", ""))
+		)
+	if int(data.get("block_count", 0)) <= 10000:
+		failures.append(
+			"build_bohus() produced %d blocks, expected > 10000."
+			% int(data.get("block_count", 0))
+		)
+
+	var historian: Variant = data.get("historian", {})
+	if not (historian is Dictionary):
+		failures.append("build_bohus() is missing a historian Dictionary.")
+	elif int((historian as Dictionary).get("overall_score", 0)) < 90:
+		failures.append(
+			"build_bohus() historian overall_score is %d, expected >= 90."
+			% int((historian as Dictionary).get("overall_score", 0))
+		)
+
+	var assessment: Variant = data.get("assessment", {})
+	if not (assessment is Dictionary):
+		failures.append("build_bohus() is missing an assessment Dictionary.")
+	else:
+		if int((assessment as Dictionary).get("score", 0)) < 95:
+			failures.append(
+				"build_bohus() assessment score is %d, expected >= 95."
+				% int((assessment as Dictionary).get("score", 0))
+			)
+		if not bool((assessment as Dictionary).get("passed", false)):
+			failures.append(
+				"build_bohus() assessment did not pass: %s"
+				% str((assessment as Dictionary).get("findings", []))
+			)
+
+	var elements: Variant = data.get("elements", [])
+	var element_array: Array = []
+	if elements is Array:
+		element_array = elements
+
+	# Track 1B environment props must scatter pines and boulders on the crag.
+	var props_script: Variant = load("res://scripts/environment_props.gd")
+	if not (props_script is GDScript):
+		failures.append("environment_props.gd did not load as a GDScript.")
+	else:
+		var props: Variant = (props_script as GDScript).new()
+		if props == null or not (props is Node3D):
+			failures.append("EnvironmentProps is not a Node3D.")
+		else:
+			root.add_child(props as Node3D)
+			var terrain: Variant = data.get("terrain")
+			props.call(
+				"rebuild",
+				terrain if terrain is ArrayMesh else null,
+				element_array,
+				"bohus_bagaholmen",
+				0.0
+			)
+			var counts: Variant = props.call("get_instance_counts")
+			if not (counts is Dictionary):
+				failures.append("EnvironmentProps.get_instance_counts() is not a Dictionary.")
+			else:
+				if int((counts as Dictionary).get("pines", 0)) <= 0:
+					failures.append("EnvironmentProps scattered no pines on Bagaholmen.")
+				if int((counts as Dictionary).get("boulders", 0)) <= 0:
+					failures.append("EnvironmentProps scattered no boulders on Bagaholmen.")
+			(props as Node).free()
+
+	# Track 1B castle life must cap every round tower of the intact fortress.
+	var life_script: Variant = load("res://scripts/castle_life.gd")
+	if not (life_script is GDScript):
+		failures.append("castle_life.gd did not load as a GDScript.")
+	else:
+		var life: Variant = (life_script as GDScript).new()
+		if life == null or not (life is Node3D):
+			failures.append("CastleLife is not a Node3D.")
+		else:
+			root.add_child(life as Node3D)
+			life.call("rebuild", element_array, "nordic_granite")
+			var caps := 0
+			for child in (life as Node).get_children():
+				if str(child.name).begins_with("TowerCap_"):
+					caps += 1
+			if caps <= 0:
+				failures.append("CastleLife added no tower caps to Bohus Fortress.")
+			life.call("set_visible_for_cutaway", 1)
+			var caps_hidden := true
+			for child in (life as Node).get_children():
+				if str(child.name).begins_with("TowerCap_") and bool(child.visible):
+					caps_hidden = false
+			if not caps_hidden:
+				failures.append("CastleLife tower caps stay visible during the cutaway.")
+			life.call("set_visible_for_cutaway", 0)
+			life.call("set_reduced_motion", true)
+			life.call("set_reduced_motion", false)
+			(life as Node).free()
+
+	# main.gd must wire the Bohus hero mode and the 1B nodes together.
+	var main_script: Variant = load("res://scripts/main.gd")
+	if not (main_script is GDScript):
+		failures.append("main.gd did not load as a GDScript.")
+	else:
+		var host: Variant = (main_script as GDScript).new()
+		if host == null or not (host is Node3D):
+			failures.append("main.gd did not instantiate as a Node3D for Bohus checks.")
+		else:
+			for method in ["_setup_world_detail", "_apply_site_look", "_apply_scene"]:
+				if not host.has_method(method):
+					failures.append("main.gd has no %s()." % method)
+			(host as Node).free()
+
+	if failures.is_empty():
+		print(
+			"Loop 1A/1B/1C OK: Bohus Fortress intact, nordic granite, %d blocks, props + tower caps"
+			% int(data.get("block_count", 0))
+		)
 
 
 func _check_m4(failures: Array[String]) -> void:

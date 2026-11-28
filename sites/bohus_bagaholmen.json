@@ -1,0 +1,11 @@
+{
+  "id": "bohus_bagaholmen",
+  "name": "Bagaholmen — Bohus River Fork",
+  "description": "A dramatic granite crag island (Bagaholmen) rising from the fork of the Göta älv and Nordre älv, with a broad fortified summit plateau, a lower eastern approach terrace, steep granite cliffs and forested Nordic riverbanks framing the wide channels.",
+  "latitude_deg": 57.862,
+  "landforms": [
+    "granite_crag_island",
+    "river_fork",
+    "forested_riverbanks"
+  ]
+}

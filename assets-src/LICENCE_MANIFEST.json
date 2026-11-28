@@ -72,6 +72,16 @@
       "ai_generated": false
     },
     {
+      "path": "styles/nordic_granite.json",
+      "kind": "data_pack",
+      "source": "Self-made Nordic Granite Fortress (1308-1698) style pack with source notes for Bohus, Akershus and Varberg.",
+      "author": "TimChr78",
+      "licence": "self-made",
+      "url": "https://github.com/TimChr78/CastleBuilder",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
       "path": "sites/coastal_headland.json",
       "kind": "data_pack",
       "source": "Self-made curated site: steep coastal rock headland with a broad fortified upper shelf.",
@@ -85,6 +95,16 @@
       "path": "sites/lake_island.json",
       "kind": "data_pack",
       "source": "Self-made curated site: low limestone island plateau in a shallow lake and moat basin.",
+      "author": "TimChr78",
+      "licence": "self-made",
+      "url": "https://github.com/TimChr78/CastleBuilder",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "sites/bohus_bagaholmen.json",
+      "kind": "data_pack",
+      "source": "Self-made curated site: dramatic granite crag island with a fortified summit plateau, eastern approach terrace, river-fork channels and forested Nordic banks.",
       "author": "TimChr78",
       "licence": "self-made",
       "url": "https://github.com/TimChr78/CastleBuilder",

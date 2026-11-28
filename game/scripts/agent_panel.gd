@@ -17,6 +17,11 @@ signal request_submitted(prompt: String)
 signal proposal_changes_requested(proposal_id: String, feedback: String)
 
 const PANEL_WIDTH := 372.0
+## Collapsed state: a single sleek pill (dot + title) in the top-right corner.
+const PILL_WIDTH := 176.0
+const PILL_HEIGHT := 34.0
+const PILL_RADIUS := 14
+const PANEL_RADIUS := 6
 const BODY_MAX_HEIGHT := 520.0
 const PERMISSIONS := ["Proposal-Only", "Direct-Edit", "Read-Only"]
 const PERMISSION_KEYS := ["proposal_only", "direct_edit", "read_only"]
@@ -30,6 +35,8 @@ const GOOD := Color(0.46, 0.88, 0.58)
 const BAD := Color(0.95, 0.46, 0.42)
 
 var _panel: PanelContainer
+var _margin: MarginContainer
+var _status_dot: ColorRect
 var _header: Button
 var _scroll: ScrollContainer
 var _body: VBoxContainer
@@ -91,22 +98,40 @@ func _build() -> void:
 	margin.add_theme_constant_override("margin_top", 8)
 	margin.add_theme_constant_override("margin_bottom", 10)
 	_panel.add_child(margin)
+	_margin = margin
 
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 7)
 	margin.add_child(column)
 
+	# Header row: live control-server status dot + the collapse toggle. The pill
+	# shrinks around this exact row when collapsed.
+	var header_row := HBoxContainer.new()
+	header_row.name = "AgentPanelHeaderRow"
+	header_row.add_theme_constant_override("separation", 6)
+	column.add_child(header_row)
+
+	_status_dot = ColorRect.new()
+	_status_dot.name = "AgentPanelStatusDot"
+	_status_dot.color = BAD
+	_status_dot.custom_minimum_size = Vector2(8.0, 8.0)
+	_status_dot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_status_dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_status_dot.tooltip_text = "Control server: stopped"
+	header_row.add_child(_status_dot)
+
 	_header = Button.new()
 	_header.name = "AgentPanelHeader"
 	_header.text = "AGENTS & MCP   ▾"
 	_header.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_header.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_header.add_theme_font_size_override("font_size", 14)
 	_header.add_theme_color_override("font_color", ACCENT)
 	_header.add_theme_stylebox_override("normal", _panel_style(Color(0, 0, 0, 0), Color(0, 0, 0, 0)))
 	_header.add_theme_stylebox_override("hover", _panel_style(Color(0.15, 0.22, 0.28, 0.55), BORDER))
 	_header.add_theme_stylebox_override("pressed", _panel_style(Color(0.12, 0.18, 0.23, 0.65), BORDER))
 	_header.pressed.connect(_toggle_collapsed)
-	column.add_child(_header)
+	header_row.add_child(_header)
 
 	# Every dynamic section lives inside this scroll box so a growing agent
 	# roster, request inbox and activity feed can never overflow off-screen.
@@ -187,6 +212,11 @@ func _build() -> void:
 	_activity_box.add_theme_constant_override("separation", 2)
 	_body.add_child(_activity_box)
 
+	# Launch as a sleek single pill in the top-right corner; users expand it
+	# whenever they want the agent/MCP tools.
+	_scroll.visible = false
+	_body.visible = false
+	_header.text = "AGENTS & MCP   ▸"
 	_resize_panel()
 
 
@@ -209,12 +239,12 @@ func _small_button(text: String, color: Color) -> Button:
 	return button
 
 
-func _panel_style(fill: Color, border: Color) -> StyleBoxFlat:
+func _panel_style(fill: Color, border: Color, radius: int = PANEL_RADIUS) -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()
 	style.bg_color = fill
 	style.border_color = border
 	style.set_border_width_all(1)
-	style.set_corner_radius_all(6)
+	style.set_corner_radius_all(radius)
 	style.content_margin_left = 8
 	style.content_margin_right = 8
 	style.content_margin_top = 5
@@ -224,18 +254,44 @@ func _panel_style(fill: Color, border: Color) -> StyleBoxFlat:
 
 func _toggle_collapsed() -> void:
 	_scroll.visible = not _scroll.visible
+	_body.visible = _scroll.visible
 	_header.text = "AGENTS & MCP   %s" % ("▾" if _scroll.visible else "▸")
 	_resize_panel()
 
 
 ## Clamp the scroll region to the live content height, capped so the panel can
-## never grow past BODY_MAX_HEIGHT no matter how many entries arrive.
+## never grow past BODY_MAX_HEIGHT no matter how many entries arrive. When the
+## body is hidden the whole frame collapses into a 176x34 pill with fully
+## rounded corners, then expands back to PANEL_WIDTH.
 func _resize_panel() -> void:
 	if _panel == null or _scroll == null or _body == null:
 		return
-	if not _scroll.visible:
+	var collapsed := not _scroll.visible
+	if collapsed:
 		_scroll.custom_minimum_size.y = 0.0
+		_panel.custom_minimum_size = Vector2(PILL_WIDTH, PILL_HEIGHT)
+		_panel.offset_left = -(PILL_WIDTH + 16.0)
+		_panel.add_theme_stylebox_override(
+			"panel", _panel_style(PANEL_BG, BORDER, PILL_RADIUS)
+		)
+		if _margin != null:
+			_margin.add_theme_constant_override("margin_left", 12)
+			_margin.add_theme_constant_override("margin_right", 12)
+			_margin.add_theme_constant_override("margin_top", 5)
+			_margin.add_theme_constant_override("margin_bottom", 5)
+		if _header != null:
+			_header.add_theme_font_size_override("font_size", 12)
 		return
+	_panel.custom_minimum_size = Vector2(PANEL_WIDTH, 0.0)
+	_panel.offset_left = -(PANEL_WIDTH + 16.0)
+	_panel.add_theme_stylebox_override("panel", _panel_style(PANEL_BG, BORDER))
+	if _margin != null:
+		_margin.add_theme_constant_override("margin_left", 10)
+		_margin.add_theme_constant_override("margin_right", 10)
+		_margin.add_theme_constant_override("margin_top", 8)
+		_margin.add_theme_constant_override("margin_bottom", 10)
+	if _header != null:
+		_header.add_theme_font_size_override("font_size", 14)
 	var content_height := _body.get_combined_minimum_size().y
 	_scroll.custom_minimum_size.y = clampf(content_height, 0.0, BODY_MAX_HEIGHT)
 
@@ -252,6 +308,13 @@ func set_server(url: String, running: bool, token: String) -> void:
 	else:
 		_server_label.text = "Control server: stopped"
 		_server_label.add_theme_color_override("font_color", BAD)
+	if _status_dot != null:
+		var live := running and not url.is_empty()
+		_status_dot.color = GOOD if live else BAD
+		if live:
+			_status_dot.tooltip_text = "Control server: %s" % url
+		else:
+			_status_dot.tooltip_text = "Control server: stopped"
 	_resize_panel()
 
 

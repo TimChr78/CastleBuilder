@@ -135,6 +135,18 @@ impl KeepBridge {
         self.session_scene()
     }
 
+    /// Build the intact original Bohus Fortress showcase on Bagaholmen.
+    #[func]
+    fn build_bohus(&mut self) -> VarDictionary {
+        self.style_id = "nordic_granite".to_string();
+        self.replace_session(Session::from_document(
+            "bohus_bagaholmen",
+            SiteTerrain::for_site("bohus_bagaholmen").expect("bohus_bagaholmen is a curated site"),
+            keep_core::fixtures::bohus_fortress_document(),
+        ));
+        self.session_scene()
+    }
+
     /// Switch the active architectural style and re-assess the live document.
     #[func]
     fn set_style(&mut self, style_id: GString) -> VarDictionary {

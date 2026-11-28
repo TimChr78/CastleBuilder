@@ -1,0 +1,21 @@
+{
+  "id": "nordic_granite",
+  "name": "Nordic Granite Fortress (1308–1698)",
+  "period": "1308–1698",
+  "region": "Norway / Sweden / Denmark (Bohuslän, Oslofjord, Halland)",
+  "course_height_mm": 500,
+  "min_wall_thickness_mm": 2000,
+  "default_wall_thickness_mm": 2800,
+  "max_slenderness_ratio": 5.0,
+  "default_batter_mm": 900,
+  "default_plinth_height_mm": 700,
+  "flanking_spacing_min_m": 24.0,
+  "flanking_spacing_max_m": 46.0,
+  "material_palette": "nordic_granite",
+  "source_notes": [
+    "Bohus Fortress (Bohus fästning, Kungälv, begun 1308 under King Håkon V Magnusson, rebuilt and modernised through the 16th and 17th centuries): a granite fortress on the Bagaholmen crag at the fork of the Göta älv and Nordre älv, with the round towers Fars Hatt and Mors Mössa, the Röda Tornet and Sven Halls torn, massive battered curtains and a twin-tower gatehouse controlling the eastern approach.",
+    "Akershus Fortress (Oslo, begun c. 1290, rebuilt under Christian IV in the early 17th century): a granite-and-brick royal castle on a rocky promontory above the Oslofjord, whose medieval core is enclosed by thick battered stone curtains with corner towers and a strongly defended gate.",
+    "Varberg Fortress (Varberg, Halland, 13th century origins, greatly rebuilt in the 16th and 17th centuries): a granite fortress on the coast, mixing a medieval keep with later bastions, thick battered walls and deep rock-cut ditches cut directly into the bedrock.",
+    "Nordic granite fortresses of this period build in heavy, roughly coursed granite blocks laid in tall courses over a projecting plinth, with a pronounced batter and thick curtains 2–3 m through; the stone is strong enough to stand as rough-faced rubble or split-block masonry, so the wall face reads broader and more monolithic than Baltic brickwork."
+  ]
+}

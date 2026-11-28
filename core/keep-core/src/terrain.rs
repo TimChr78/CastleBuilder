@@ -26,6 +26,9 @@ pub const MAX_HEIGHT_MM: i64 = 45_000;
 const M0A_PROMONTORY_SITE_JSON: &str = include_str!("../../../sites/m0a_promontory.json");
 const COASTAL_HEADLAND_SITE_JSON: &str = include_str!("../../../sites/coastal_headland.json");
 const LAKE_ISLAND_SITE_JSON: &str = include_str!("../../../sites/lake_island.json");
+/// The Bagaholmen crag at the fork of the Göta älv and Nordre älv, the site of
+/// Bohus Fortress.
+pub const BOHUS_BAGAHOLMEN_SITE_JSON: &str = include_str!("../../../sites/bohus_bagaholmen.json");
 
 /// Public description of one curated site.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -43,6 +46,7 @@ enum SiteKind {
     Promontory,
     CoastalHeadland,
     LakeIsland,
+    BohusBagaholmen,
 }
 
 /// Mesh data for the terrain heightfield, in metres and Godot-friendly arrays.
@@ -91,6 +95,13 @@ impl SiteTerrain {
                 DEFAULT_CELL_MM,
                 DEFAULT_RESOLUTION,
             )),
+            "bohus_bagaholmen" => Some(Self::with_grid_kind(
+                SiteKind::BohusBagaholmen,
+                CASTLE_SEED ^ 0x0000_B0A5_1A00_0000,
+                DEFAULT_ORIGIN_MM,
+                DEFAULT_CELL_MM,
+                DEFAULT_RESOLUTION,
+            )),
             _ => None,
         }
     }
@@ -101,6 +112,7 @@ impl SiteTerrain {
             M0A_PROMONTORY_SITE_JSON,
             COASTAL_HEADLAND_SITE_JSON,
             LAKE_ISLAND_SITE_JSON,
+            BOHUS_BAGAHOLMEN_SITE_JSON,
         ]
         .into_iter()
         .map(|json| serde_json::from_str(json).expect("curated site metadata must parse cleanly"))
@@ -339,6 +351,7 @@ fn analytic_sample(kind: SiteKind, seed: u64, x_mm: i64, z_mm: i64) -> (i64, u8)
         SiteKind::Promontory => promontory_sample(seed, x_mm, z_mm),
         SiteKind::CoastalHeadland => coastal_headland_sample(seed, x_mm, z_mm),
         SiteKind::LakeIsland => lake_island_sample(seed, x_mm, z_mm),
+        SiteKind::BohusBagaholmen => bohus_bagaholmen_sample(seed, x_mm, z_mm),
     }
 }
 
@@ -402,6 +415,94 @@ fn lake_island_sample(seed: u64, x_mm: i64, z_mm: i64) -> (i64, u8) {
 
     // The limestone island is rock; the shallow lake bed is soft sediment.
     let bedrock = if shore < 0.55 { 255u8 } else { 40u8 };
+    (round(h) as i64, bedrock)
+}
+
+/// The Bagaholmen crag at the fork of the Göta älv and Nordre älv.
+///
+/// A dramatic granite island rises steeply from the river bed (`-5.5 m`, with
+/// the water surface at `0.0 m`) to a broad fortified summit plateau at
+/// `+18.0 m`. A lower eastern terrace at `+10.0 m` carries the approach and
+/// gate, while the two wide river channels wrap around the crag in a winding
+/// fork and gently rising forested Nordic riverbanks frame the 240 m site on
+/// every outer edge.
+fn bohus_bagaholmen_sample(seed: u64, x_mm: i64, z_mm: i64) -> (i64, u8) {
+    let x = x_mm as f64 / 1000.0;
+    let z = z_mm as f64 / 1000.0;
+    let phase = (seed % 7919) as f64 * 0.000_431;
+    let phase2 = (seed % 6151) as f64 * 0.000_673;
+
+    // Elliptical crag measure: roughly 38 m east-west by 28 m north-south.
+    let ex = x / 38.0;
+    let ez = z / 28.0;
+    let r = sqrt(ex * ex + ez * ez);
+
+    // Unit direction from the site centre. The fork of the Göta älv and Nordre
+    // älv is not a circle, so the crag rim and both channel banks breathe
+    // smoothly with the compass angle instead of forming a crater ring.
+    let rho = sqrt(x * x + z * z);
+    let (nx, nz) = if rho > 1.0e-6 {
+        (x / rho, z / rho)
+    } else {
+        (0.0, 0.0)
+    };
+    // sin(2θ) = 2 nx nz and cos θ = nx, evaluated without `atan2` so the
+    // sample stays bit-identical on every platform.
+    let sin_2theta = 2.0 * nx * nz;
+    let cos_theta = nx;
+    let sin_theta = nz;
+
+    // Winding granite rim: a gentle `sin(2θ)`/`cos(θ)` wander plus a low ridge.
+    let rim_shape = 0.045 * sin_2theta + 0.030 * cos_theta - 0.020 * sin_theta;
+    let r_rim = r + rim_shape;
+
+    // Summit plateau at +18 m, then a steep granite cliff down to the river bed
+    // at -5.5 m. The plateau holds inside r_rim = 0.92 so the whole curtain
+    // footprint sits on level bedrock.
+    let cliff = smoothstep((r_rim - 0.92) / 0.46);
+    let mut h = 18_000.0 - 23_500.0 * cliff;
+
+    // Lower eastern approach terrace: a flat shelf at +10 m running from the
+    // east side of the plateau out to the river, about x = 34..54 m and
+    // z = -14..14 m. Its edge blends back into the cliff and river.
+    let terrace_x = smoothstep((x - 30.0) / 4.0) * (1.0 - smoothstep((x - 54.0) / 8.0));
+    let terrace_z = 1.0 - smoothstep((z.abs() - 11.0) / 5.0);
+    let terrace = terrace_x * terrace_z;
+    h += (10_000.0 - h) * terrace;
+
+    // Wide river channels at -5.5 m wrap the island. Their onset moves with the
+    // angle so the two arms meander around the elongated crag as a natural
+    // Y-shaped fork. Beyond that the ground climbs organically into gentle
+    // rolling granite-and-pine riverbanks around +10.5 m. The wide 38 m ramp
+    // keeps the outer banks forested rather than a bare >45° rock wall, so an
+    // orbiting camera always sees lush Nordic banks rather than an empty void.
+    let bank_onset = 74.0 + 7.0 * sin_2theta - 5.0 * cos_theta + 3.0 * sin_theta;
+    let bank = smoothstep((rho - bank_onset) / 38.0);
+    let hills = 2_000.0 * sin(x * 0.055 + phase) * cos(z * 0.047 - phase2)
+        + 1_000.0 * sin((x + z) * 0.031 + phase2);
+    let bank_height = (-5_500.0 + 16_000.0 * bank + hills * bank).min(12_000.0);
+    h += (bank_height - h) * bank;
+
+    // Faint ripple on the river bed keeps the water surface from reading as a
+    // perfectly flat plane, but never lifts it above the waterline.
+    let river_ripple =
+        120.0 * sin(x * 0.21 + z * 0.18 + phase) * cliff * (1.0 - bank) * (1.0 - terrace);
+    h += river_ripple;
+
+    // Rock palette, tuned for the terrain shader's `max(mask, baked)` blend:
+    // outer banks are lush forest floor (18), the summit is mossy turf with
+    // granite outcrops (85), only the steep cliff rim is bare granite (255),
+    // and the river bed is soft sediment (40).
+    let cliff_rim = terrace < 0.5 && cliff > 0.04 && cliff < 0.96;
+    let bedrock = if bank > 0.30 {
+        18u8
+    } else if r_rim < 0.92 {
+        85u8
+    } else if cliff_rim {
+        255u8
+    } else {
+        40u8
+    };
     (round(h) as i64, bedrock)
 }
 
@@ -518,6 +619,13 @@ fn neighbourhood_mean(heights: &[i64], res: usize, ix: usize, iz: usize) -> f64 
 mod tests {
     use super::*;
 
+    /// Raw bedrock sample at an exact grid point, for palette assertions.
+    fn bedrock_value(terrain: &SiteTerrain, x_mm: i64, z_mm: i64) -> u8 {
+        let ix = ((x_mm - terrain.origin_mm) / terrain.cell_mm) as usize;
+        let iz = ((z_mm - terrain.origin_mm) / terrain.cell_mm) as usize;
+        terrain.bedrock[iz * terrain.res + ix]
+    }
+
     #[test]
     fn grid_is_deterministic() {
         let a = SiteTerrain::new(7);
@@ -561,13 +669,18 @@ mod tests {
     }
 
     #[test]
-    fn all_three_curated_sites_are_deterministic_and_finite() {
+    fn all_curated_sites_are_deterministic_and_finite() {
         let sites = SiteTerrain::list_sites();
-        assert_eq!(sites.len(), 3);
+        assert_eq!(sites.len(), 4);
         let ids: Vec<&str> = sites.iter().map(|site| site.id.as_str()).collect();
         assert_eq!(
             ids,
-            vec!["m0a_promontory", "coastal_headland", "lake_island"]
+            vec![
+                "m0a_promontory",
+                "coastal_headland",
+                "lake_island",
+                "bohus_bagaholmen"
+            ]
         );
         for info in &sites {
             assert!(!info.name.is_empty());
@@ -601,6 +714,46 @@ mod tests {
         let basin = lake.height_mm(80_000, 0);
         assert!(island > basin + 4_000);
         assert!((lake.height_mm(80_000, 0) - lake.height_mm(75_000, 20_000)).abs() < 1_500);
+    }
+
+    #[test]
+    fn bohus_bagaholmen_has_a_plateau_river_and_forested_banks() {
+        let terrain = SiteTerrain::for_site("bohus_bagaholmen").unwrap();
+        // Summit plateau at +18 m, flat across the whole curtain footprint.
+        assert_eq!(terrain.height_mm(0, 0), 18_000);
+        assert_eq!(terrain.height_mm(-22_000, -14_000), 18_000);
+        assert_eq!(terrain.height_mm(22_000, 14_000), 18_000);
+
+        // Rock palette: mossy summit turf (85) over the court, lush forest
+        // banks (18), bare granite only on the steep cliff rim (255), and soft
+        // sediment in the river bed (40) — not beige rock everywhere.
+        assert_eq!(bedrock_value(&terrain, 0, 0), 85);
+        assert_eq!(bedrock_value(&terrain, -22_000, 14_000), 85);
+        assert_eq!(bedrock_value(&terrain, 105_000, 105_000), 18);
+        assert_eq!(bedrock_value(&terrain, 0, 34_000), 255);
+        assert_eq!(bedrock_value(&terrain, 65_000, 0), 40);
+
+        // Eastern approach terrace at +10 m.
+        assert_eq!(terrain.height_mm(45_000, 0), 10_000);
+
+        // The river channels sit at -5.5 m all around the crag.
+        for (x, z) in [(65_000, 0), (-62_000, 0), (0, 60_000), (0, -60_000)] {
+            let height = terrain.height_mm(x, z);
+            assert!(
+                (-6_500..=-4_500).contains(&height),
+                "river sample at ({x}, {z}) was {height}"
+            );
+        }
+
+        // Outer edges climb into gentle forested riverbanks instead of an empty
+        // void, capped at +12 m so no bank becomes a bare rock wall.
+        for (x, z) in [(105_000, 105_000), (-105_000, 105_000), (110_000, 0)] {
+            let height = terrain.height_mm(x, z);
+            assert!(
+                (4_000..=12_000).contains(&height),
+                "bank sample at ({x}, {z}) was {height}"
+            );
+        }
     }
 
     #[test]

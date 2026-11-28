@@ -375,9 +375,168 @@ pub fn m2_baltic_showcase() -> SceneData {
     build_scene(&document, &terrain)
 }
 
+/// The document behind the intact original Bohus Fortress showcase (Track 1A).
+///
+/// This is Bohus Fortress at roughly its 1680s peak, before the ruin, standing
+/// cleanly on the Bagaholmen summit plateau: the four great corner towers
+/// (Fars Hatt, Mors Mössa, Röda Tornet and Sven Halls torn), four massive
+/// battered granite curtains, a twin-tower gatehouse on the eastern approach
+/// with a rock-cut ditch, and a complete inner court of roofed buildings
+/// (central keep, hall, chapel and kitchen ranges).
+pub fn bohus_fortress_document() -> CastleDocument {
+    let mut doc = CastleDocument::new();
+
+    // The four great corner towers of Bohus.
+    // Fars Hatt is deliberately the tallest drum on the crag: at 24.5 m it
+    // rises 1.4x above the other corner towers and commands the whole silhouette.
+    let mut fars_hatt = RoundTower::new(1, "Fars Hatt", [-22_000, -14_000], 6_200, 24_500);
+    fars_hatt.thickness_mm = 2_000;
+    fars_hatt.batter_mm = 1_200;
+    fars_hatt.plinth_height_mm = 900;
+    fars_hatt.plinth_projection_mm = 350;
+    fars_hatt.course_height_mm = 500;
+    doc.add_tower(fars_hatt);
+
+    let mut mors_mossa = RoundTower::new(2, "Mors Mössa", [-20_000, 14_000], 5_200, 17_500);
+    mors_mossa.thickness_mm = 1_800;
+    mors_mossa.batter_mm = 900;
+    mors_mossa.plinth_height_mm = 800;
+    mors_mossa.plinth_projection_mm = 320;
+    mors_mossa.course_height_mm = 500;
+    doc.add_tower(mors_mossa);
+
+    let mut roda_tornet = RoundTower::new(3, "Röda Tornet", [22_000, -14_000], 4_800, 17_000);
+    roda_tornet.thickness_mm = 1_700;
+    roda_tornet.batter_mm = 800;
+    roda_tornet.plinth_height_mm = 800;
+    roda_tornet.plinth_projection_mm = 300;
+    roda_tornet.course_height_mm = 500;
+    roda_tornet.plan = TowerPlan::Square;
+    roda_tornet.orientation_deg = 0;
+    doc.add_tower(roda_tornet);
+
+    let mut sven_halls = RoundTower::new(4, "Sven Halls torn", [22_000, 14_000], 4_800, 16_500);
+    sven_halls.thickness_mm = 1_700;
+    sven_halls.batter_mm = 800;
+    sven_halls.plinth_height_mm = 800;
+    sven_halls.plinth_projection_mm = 300;
+    sven_halls.course_height_mm = 500;
+    sven_halls.plan = TowerPlan::DShaped;
+    sven_halls.orientation_deg = 180;
+    doc.add_tower(sven_halls);
+
+    // Four massive battered granite curtain walls enclosing the summit court.
+    let walls = [
+        (5u64, "South curtain", [-22_000, -14_000], [22_000, -14_000]),
+        (6, "East curtain", [22_000, -14_000], [22_000, 14_000]),
+        (7, "North curtain", [22_000, 14_000], [-20_000, 14_000]),
+        (8, "West curtain", [-20_000, 14_000], [-22_000, -14_000]),
+    ];
+    for (id, name, start, end) in walls {
+        let mut wall = BatteredWall::new(id, name, start, end, 11_500, 2_800);
+        wall.batter_mm = 900;
+        wall.plinth_height_mm = 700;
+        wall.plinth_projection_mm = 300;
+        wall.course_height_mm = 500;
+        doc.add_wall(wall);
+    }
+
+    // Twin-tower gatehouse on the east approach, facing east over the ditch.
+    // Its drums stand about 3 m proud of the 11.5 m granite curtain.
+    let mut gatehouse = Gatehouse::new(9, "Twin-tower gatehouse", [25_000, 0], 0);
+    gatehouse.passage_width_mm = 4_000;
+    gatehouse.passage_height_mm = 4_500;
+    gatehouse.depth_mm = 9_000;
+    gatehouse.height_mm = 14_500;
+    gatehouse.tower_radius_mm = 3_200;
+    doc.add_gatehouse(gatehouse);
+
+    // Rock-cut approach ditch across the eastern terrace.
+    doc.add_ditch(Ditch::new(
+        10,
+        "Approach ditch",
+        [35_000, -10_000],
+        [35_000, 10_000],
+        6_000,
+        2_600,
+    ));
+
+    // Intact inner citadel buildings, all roofed and in use.
+    let mut keep = Keep::new(20, "Kyrktornet / Central Keep", [-7_000, -2_000], 0);
+    keep.width_mm = 11_000;
+    keep.depth_mm = 11_000;
+    keep.height_mm = 18_500;
+    keep.wall_thickness_mm = 2_800;
+    keep.batter_mm = 500;
+    keep.plinth_height_mm = 700;
+    doc.add_keep(keep);
+
+    let mut hall = Range::new(
+        30,
+        "Royal Great Hall Range",
+        RangeKind::Hall,
+        [6_000, -9_000],
+        0,
+    );
+    hall.length_mm = 17_000;
+    hall.width_mm = 7_500;
+    hall.wall_height_mm = 9_500;
+    hall.roof_pitch_deg = 48;
+    doc.add_range(hall);
+
+    let mut chapel = Range::new(
+        31,
+        "Castle Chapel Range",
+        RangeKind::Chapel,
+        [7_000, 9_000],
+        0,
+    );
+    chapel.length_mm = 13_000;
+    chapel.width_mm = 6_500;
+    chapel.wall_height_mm = 9_000;
+    chapel.roof_pitch_deg = 48;
+    doc.add_range(chapel);
+
+    let mut kitchen = Range::new(
+        32,
+        "Kitchen & Garrison Range",
+        RangeKind::Kitchen,
+        [-7_000, 9_000],
+        0,
+    );
+    kitchen.length_mm = 10_000;
+    kitchen.width_mm = 6_000;
+    kitchen.wall_height_mm = 8_500;
+    kitchen.roof_pitch_deg = 48;
+    doc.add_range(kitchen);
+
+    // Splayed arrow loops commanding the river-facing south and west curtains.
+    for (id, name, wall_id, t) in [
+        (40u64, "South loop west", 5u64, 260i64),
+        (41, "South loop east", 5, 740),
+        (42, "West loop north", 8, 340),
+        (43, "West loop south", 8, 720),
+    ] {
+        let mut opening = Opening::arrow_loop(id, wall_id, name, t, 1_800);
+        opening.splay_depth_mm = 2_600;
+        doc.add_opening(opening);
+    }
+
+    doc
+}
+
+/// Build the intact original Bohus Fortress showcase on Bagaholmen.
+pub fn bohus_fortress_showcase() -> SceneData {
+    let terrain =
+        SiteTerrain::for_site("bohus_bagaholmen").expect("bohus_bagaholmen is a curated site");
+    let document = bohus_fortress_document();
+    build_scene(&document, &terrain)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::document::Element;
     use crate::historian::assess_historian;
     use crate::style::StylePack;
     use crate::validate::validate_structure;
@@ -646,6 +805,62 @@ mod tests {
         }
 
         let other = m2_baltic_showcase();
+        assert_eq!(scene.layout_hash, other.layout_hash);
+        assert_eq!(scene.block_count, other.block_count);
+        assert_eq!(scene.triangle_count, other.triangle_count);
+    }
+
+    #[test]
+    fn bohus_fortress_showcase_validates_and_builds() {
+        let document = bohus_fortress_document();
+        let terrain = SiteTerrain::for_site("bohus_bagaholmen").unwrap();
+        let style = StylePack::find("nordic_granite").unwrap();
+
+        assert_eq!(document.keeps().count(), 1);
+        assert_eq!(document.ranges().count(), 3);
+        assert_eq!(document.gatehouses().count(), 1);
+        assert_eq!(document.ditches().count(), 1);
+        assert_eq!(
+            document
+                .elements()
+                .filter(|element| matches!(element, Element::BatteredWall(_)))
+                .count(),
+            4
+        );
+        assert_eq!(document.opening_count(), 4);
+
+        let report = validate_structure(&document, &terrain, &style);
+        assert!(
+            report.passed,
+            "Bohus fortress must pass structural checks: {:?}",
+            report.findings
+        );
+        assert_eq!(report.error_count(), 0, "findings: {:?}", report.findings);
+        assert!(
+            report.score >= 90,
+            "structural score {} with findings {:?}",
+            report.score,
+            report.findings
+        );
+
+        let historian = assess_historian(&document, &terrain, &style);
+        assert!(
+            historian.overall_score >= 85,
+            "historian overall {} with findings {:?}",
+            historian.overall_score,
+            historian.findings
+        );
+
+        let scene = bohus_fortress_showcase();
+        assert!(
+            scene.block_count > 10_000,
+            "scene had {} blocks",
+            scene.block_count
+        );
+        assert!(!scene.chunks.is_empty());
+        assert!(!scene.terrain_mesh.positions.is_empty());
+
+        let other = bohus_fortress_showcase();
         assert_eq!(scene.layout_hash, other.layout_hash);
         assert_eq!(scene.block_count, other.block_count);
         assert_eq!(scene.triangle_count, other.triangle_count);

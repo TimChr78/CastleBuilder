@@ -418,7 +418,7 @@ fn site_flag_starts_empty_on_a_curated_site() {
 
     let site = &responses[1]["result"]["structuredContent"];
     assert_eq!(site["site"]["id"], "lake_island");
-    assert_eq!(site["available_sites"].as_array().unwrap().len(), 3);
+    assert_eq!(site["available_sites"].as_array().unwrap().len(), 4);
 }
 
 #[test]

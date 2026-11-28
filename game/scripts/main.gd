@@ -24,6 +24,8 @@ const BUILD_AUDIO_SCRIPT := preload("res://scripts/build_audio.gd")
 const DESIGN_TOOL_SCRIPT := preload("res://scripts/design_tool.gd")
 const AGENT_PANEL_SCRIPT := preload("res://scripts/agent_panel.gd")
 const INTERIOR_PROPS_SCRIPT := preload("res://scripts/interior_props.gd")
+const ENVIRONMENT_PROPS_SCRIPT := preload("res://scripts/environment_props.gd")
+const CASTLE_LIFE_SCRIPT := preload("res://scripts/castle_life.gd")
 const PHOTO_MODE_SCRIPT := preload("res://scripts/photo_mode.gd")
 const CODEX_PANEL_SCRIPT := preload("res://scripts/codex_panel.gd")
 const COMMISSION_PANEL_SCRIPT := preload("res://scripts/commission_panel.gd")
@@ -73,6 +75,8 @@ var _control_token := ""
 var _control_url := ""
 
 var _interior_props: Node3D
+var _environment_props: Node3D
+var _castle_life: Node3D
 var _photo_mode: CanvasLayer
 var _codex_panel: CanvasLayer
 var _commission_panel: CanvasLayer
@@ -88,7 +92,7 @@ var _coplay_layout_hash := ""
 ## True once the guest has applied its first host snapshot; later resyncs must
 ## not reset the build clock or reframe the guest's camera.
 var _coplay_has_snapshot := false
-var _sky_material: PhysicalSkyMaterial
+var _sky_material: ProceduralSkyMaterial
 var _environment: Environment
 var _cutaway_mode := 0
 var _cutaway_pos := 100.0
@@ -98,6 +102,9 @@ var _ground_max_y := 0.0
 var _ground_median_y := 0.0
 var _terrain_tool := ""
 var _default_fov := 75.0
+## Water height of the active site, reused when rebuilding procedural props.
+var _water_level := 0.0
+var _reduced_motion := false
 
 var _masonry_material: ShaderMaterial
 var _cutaway_material: ShaderMaterial
@@ -132,6 +139,7 @@ func _ready() -> void:
 	_setup_bridge()
 	_setup_agent_layer()
 	_setup_interior_props()
+	_setup_world_detail()
 	_setup_photo_mode()
 	_setup_codex()
 	_setup_commission_panel()
@@ -140,7 +148,7 @@ func _ready() -> void:
 
 	if _bridge != null:
 		_start_control_server()
-		_rebuild("m1")
+		_rebuild("bohus")
 		_refresh_commission_panel()
 
 
@@ -244,6 +252,8 @@ func _apply_site_look(site_id: String) -> void:
 	var rock_tint := Color(1.0, 1.0, 1.0)
 	var grass_lush := Color(0.24, 0.34, 0.16)
 	var grass_dry := Color(0.34, 0.35, 0.19)
+	var bedrock_color := Color(0.46, 0.46, 0.42)
+	var scree_color := Color(0.34, 0.29, 0.21)
 	var shore_height := -1000.0
 	var wet_band := 0.0
 	var water_level := 0.0
@@ -252,12 +262,29 @@ func _apply_site_look(site_id: String) -> void:
 	var water_foam := Color(0.84, 0.88, 0.84)
 
 	match site_id:
+		"bohus_bagaholmen":
+			# Bagaholmen: cool Nordic pine-meadow turf over grey-rose granite
+			# rising straight from the Göta älv / Nordre älv fork.
+			grass_lush = Color(0.18, 0.30, 0.14)
+			grass_dry = Color(0.30, 0.32, 0.19)
+			# Deep weathered granite: mid-tone rock instead of chalk-white cliffs.
+			bedrock_color = Color(0.30, 0.29, 0.30)
+			scree_color = Color(0.27, 0.25, 0.22)
+			rock_tint = Color(0.95, 0.94, 0.96)
+			shore_height = 0.0
+			wet_band = 2.8
+			water_level = 0.0
+			water_shallow = Color(0.12, 0.34, 0.38)
+			water_deep = Color(0.04, 0.13, 0.22)
+			water_foam = Color(0.86, 0.90, 0.92)
 		"coastal_headland":
 			# Windswept coastal turf over slate-grey sea cliffs.
 			grass_tint = Color(0.90, 1.02, 0.94)
 			rock_tint = Color(0.88, 0.94, 1.03)
 			grass_lush = Color(0.24, 0.33, 0.17)
 			grass_dry = Color(0.36, 0.35, 0.21)
+			bedrock_color = Color(0.40, 0.43, 0.45)
+			scree_color = Color(0.30, 0.27, 0.22)
 			shore_height = -0.3
 			wet_band = 2.6
 			water_level = -0.3
@@ -270,6 +297,8 @@ func _apply_site_look(site_id: String) -> void:
 			rock_tint = Color(0.95, 0.99, 0.98)
 			grass_lush = Color(0.22, 0.36, 0.16)
 			grass_dry = Color(0.32, 0.38, 0.20)
+			bedrock_color = Color(0.42, 0.45, 0.43)
+			scree_color = Color(0.31, 0.28, 0.21)
 			shore_height = -1.6
 			wet_band = 3.0
 			water_level = -1.6
@@ -295,10 +324,13 @@ func _apply_site_look(site_id: String) -> void:
 		_terrain_material.set_shader_parameter("grass_dry", grass_dry)
 		_terrain_material.set_shader_parameter("grass_tint", grass_tint)
 		_terrain_material.set_shader_parameter("rock_tint", rock_tint)
+		_terrain_material.set_shader_parameter("bedrock_color", bedrock_color)
+		_terrain_material.set_shader_parameter("scree_color", scree_color)
 		_terrain_material.set_shader_parameter("shore_height", shore_height)
 		_terrain_material.set_shader_parameter("wet_shore_band", wet_band)
 
 	_configure_water(water_level, water_shallow, water_deep, water_foam)
+	_water_level = water_level
 
 
 func _ensure_water() -> void:
@@ -330,16 +362,20 @@ func _configure_water(
 
 
 func _setup_environment() -> void:
-	var sky_material := PhysicalSkyMaterial.new()
-	sky_material.turbidity = 5.0
-	sky_material.rayleigh_coefficient = 2.4
-	sky_material.rayleigh_color = Color(0.26, 0.40, 0.65)
-	sky_material.mie_coefficient = 0.004
-	sky_material.mie_eccentricity = 0.82
-	sky_material.mie_color = Color(1.0, 0.85, 0.66)
-	sky_material.sun_disk_scale = 1.6
-	sky_material.ground_color = Color(0.30, 0.27, 0.21)
-	sky_material.energy_multiplier = 1.0
+	# ProceduralSkyMaterial, not PhysicalSkyMaterial: it renders identically and
+	# crisply in BOTH Forward+ and the OpenGL3 Compatibility renderer, so the
+	# Nordic sky never falls back to a flat gradient on low-end targets.
+	var sky_material := ProceduralSkyMaterial.new()
+	sky_material.sky_top_color = Color(0.28, 0.46, 0.74)
+	sky_material.sky_horizon_color = Color(0.74, 0.80, 0.86)
+	sky_material.sky_curve = 0.14
+	sky_material.sky_energy_multiplier = 1.0
+	sky_material.ground_horizon_color = Color(0.56, 0.62, 0.64)
+	sky_material.ground_bottom_color = Color(0.18, 0.24, 0.22)
+	sky_material.ground_curve = 0.05
+	sky_material.sun_angle_max = 18.0
+	sky_material.sun_curve = 0.08
+	sky_material.use_debanding = true
 
 	var sky := Sky.new()
 	sky.sky_material = sky_material
@@ -349,13 +385,15 @@ func _setup_environment() -> void:
 	_environment = environment
 	environment.background_mode = Environment.BG_SKY
 	environment.sky = sky
-	environment.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	environment.ambient_light_sky_contribution = 0.75
-	environment.ambient_light_energy = 0.55
+	# Cool atmospheric blue-grey bounce instead of black: shadowed granite and
+	# the north wall keep their form even with a single low key light.
+	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	environment.ambient_light_color = Color(0.55, 0.63, 0.74)
+	environment.ambient_light_energy = 0.90
 	environment.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 
 	environment.tonemap_mode = Environment.TONE_MAPPER_ACES
-	environment.tonemap_exposure = 1.05
+	environment.tonemap_exposure = 0.98
 	environment.tonemap_white = 6.0
 
 	environment.ssao_enabled = true
@@ -368,20 +406,26 @@ func _setup_environment() -> void:
 	environment.ssao_light_affect = 0.25
 
 	environment.fog_enabled = true
-	environment.fog_mode = Environment.FOG_MODE_EXPONENTIAL
-	environment.fog_light_color = Color(0.68, 0.62, 0.52)
-	environment.fog_light_energy = 0.35
-	environment.fog_density = 0.0018
-	environment.fog_sky_affect = 0.40
+	# Depth fog gives real aerial perspective: the river fork and far shoreline
+	# wash into the sky horizon colour while the citadel stays crisp at 76 m.
+	# The horizon ring now reaches 600 m, so the fog begins at 220 m and carries
+	# a cool Nordic blue-slate tint instead of washing the far pines out white.
+	environment.fog_mode = Environment.FOG_MODE_DEPTH
+	environment.fog_light_color = Color(0.62, 0.70, 0.78)
+	environment.fog_light_energy = 0.95
+	environment.fog_depth_begin = 220.0
+	environment.fog_depth_end = 600.0
+	environment.fog_depth_curve = 1.06
+	environment.fog_sky_affect = 0.50
 
 	environment.volumetric_fog_enabled = true
-	environment.volumetric_fog_density = 0.008
-	environment.volumetric_fog_albedo = Color(0.90, 0.85, 0.78)
-	environment.volumetric_fog_anisotropy = 0.35
-	environment.volumetric_fog_length = 160.0
+	environment.volumetric_fog_density = 0.0015
+	environment.volumetric_fog_albedo = Color(0.74, 0.81, 0.88)
+	environment.volumetric_fog_anisotropy = 0.30
+	environment.volumetric_fog_length = 220.0
 	environment.volumetric_fog_detail_spread = 2.0
-	environment.volumetric_fog_ambient_inject = 0.35
-	environment.volumetric_fog_sky_affect = 0.15
+	environment.volumetric_fog_ambient_inject = 0.10
+	environment.volumetric_fog_sky_affect = 0.12
 
 	environment.adjustment_enabled = true
 	environment.adjustment_contrast = 1.04
@@ -399,7 +443,7 @@ func _setup_sun() -> void:
 	# Low warm key at golden hour: just above the horizon, raking across the wall.
 	_sun.rotation_degrees = Vector3(-11.0, 42.0, 0.0)
 	_sun.light_color = Color(1.0, 0.74, 0.46)
-	_sun.light_energy = 2.4
+	_sun.light_energy = 1.75
 	_sun.light_angular_distance = 0.6
 	_sun.shadow_enabled = true
 	_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
@@ -409,14 +453,18 @@ func _setup_sun() -> void:
 	_sun.directional_shadow_blend_splits = true
 	_sun.directional_shadow_max_distance = 180.0
 	_sun.shadow_bias = 0.08
-	_sun.shadow_normal_bias = 2.5
+	# 1.0 (down from 2.5): large normal offsets were rounding off shadow edges
+	# into blocky steps against the flat masonry faces.
+	_sun.shadow_normal_bias = 1.0
 	_sun.shadow_blur = 1.2
 	_sun.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_AND_SKY
 	add_child(_sun)
 
-	# Adopt the photo-mode lighting rig at the default golden-hour time so the
+	# Adopt the photo-mode lighting rig at the default mid-afternoon time so the
 	# startup look, the time-of-day slider and the born-in-code shaders agree.
-	_apply_sun_time(16.5)
+	# 14.6 h rides ~26 deg above the horizon: warm Nordic sunlight with crisp,
+	# well-proportioned shadows across the curtain wall.
+	_apply_sun_time(14.6)
 
 
 ## Position the sun, retint the sky/fog and realign the masonry bounce fill for
@@ -426,9 +474,10 @@ func _apply_sun_time(hour: float) -> void:
 		return
 	var t := clampf((hour - 6.0) / 14.5, 0.0, 1.0)
 	# A low, fast-setting arc: high and steady around noon, dropping to a warm
-	# horizon at dawn and dusk.
+	# horizon at dawn and dusk. Peaking near 33 deg rather than 45 keeps the
+	# light in the Nordic band and puts 14.6 h at ~26 deg of elevation.
 	var arc := sin(PI * t)
-	var elevation := 5.0 + 40.0 * pow(maxf(arc, 0.0), 7.0)
+	var elevation := 5.0 + 28.0 * pow(maxf(arc, 0.0), 7.0)
 	var azimuth := lerpf(-20.0, 66.0, t)
 	_sun.rotation_degrees = Vector3(-elevation, azimuth, 0.0)
 
@@ -438,30 +487,50 @@ func _apply_sun_time(hour: float) -> void:
 	sun_color = sun_color.lerp(Color(1.0, 0.78, 0.50), smoothstep(0.0, 0.45, midday))
 	sun_color = sun_color.lerp(Color(1.0, 0.95, 0.88), smoothstep(0.55, 1.0, midday))
 	_sun.light_color = sun_color
-	_sun.light_energy = lerpf(1.15, 2.6, midday)
+	_sun.light_energy = lerpf(1.50, 1.90, midday)
 
+	# ProceduralSkyMaterial only: PhysicalSkyMaterial's turbidity / rayleigh /
+	# mie fields do not exist here, so the sky is retinted through the colours
+	# it actually exposes (top, horizon, ground).
+	var high_noon := smoothstep(0.35, 0.95, midday)
+	var evening := clampf((hour - 13.25) / 5.0, 0.0, 1.0)
+	var warm_horizon := Color(0.90, 0.74, 0.62).lerp(Color(0.84, 0.64, 0.56), evening)
+	var horizon := warm_horizon.lerp(
+		Color(0.74, 0.80, 0.86), smoothstep(0.0, 0.60, midday)
+	)
 	if _sky_material != null:
-		_sky_material.mie_color = sun_color
-		_sky_material.rayleigh_color = (
-			Color(0.22, 0.32, 0.56).lerp(Color(0.30, 0.42, 0.62), midday)
+		# Dawn/dusk violet-blue zenith warming into the crisp Nordic noon blue.
+		_sky_material.sky_top_color = Color(0.20, 0.34, 0.62).lerp(
+			Color(0.28, 0.46, 0.74), high_noon
 		)
-		_sky_material.turbidity = lerpf(7.0, 4.6, midday)
+		_sky_material.sky_horizon_color = horizon
+		_sky_material.ground_horizon_color = Color(0.40, 0.42, 0.44).lerp(
+			Color(0.56, 0.62, 0.64), smoothstep(0.0, 0.55, midday)
+		)
+		_sky_material.ground_bottom_color = Color(0.13, 0.17, 0.18).lerp(
+			Color(0.18, 0.24, 0.22), high_noon
+		)
 	if _environment != null:
-		_environment.fog_light_color = sun_color.lerp(Color(0.58, 0.58, 0.56), 0.4)
-		_environment.fog_light_energy = lerpf(0.45, 0.35, midday)
-		_environment.ambient_light_energy = lerpf(0.34, 0.58, midday)
-		_environment.tonemap_exposure = lerpf(0.96, 1.06, midday)
-		_environment.volumetric_fog_albedo = (
-			sun_color.lerp(Color(0.90, 0.85, 0.78), 0.5)
+		# Fog mirrors the sky horizon but stays cool and blue-slate rather than
+		# warm, so the far pine ridge reads as layered Nordic distance instead
+		# of a flat white wash.
+		_environment.fog_light_color = horizon.lerp(Color(0.62, 0.70, 0.78), 0.60)
+		_environment.ambient_light_energy = lerpf(0.72, 0.95, midday)
+		_environment.tonemap_exposure = lerpf(0.94, 0.98, midday)
+		_environment.volumetric_fog_albedo = horizon.lerp(
+			Color(0.74, 0.81, 0.88), 0.60
 		)
 
 	# A directional light shines along its local -Z, so +Z points from the scene
 	# toward the sun; the shader's stylised bounce uses the same direction.
 	if _sun != null:
-		_set_masonry_parameter(
-			"sun_bounce_dir", _sun.global_transform.basis.z.normalized()
-		)
+		var sun_dir := _sun.global_transform.basis.z.normalized()
+		_set_masonry_parameter("sun_bounce_dir", sun_dir)
 		_set_masonry_parameter("bounce_color", sun_color)
+		# Keep the river's sunlit specular glints locked to the same sun.
+		if _water_material != null:
+			_water_material.set_shader_parameter("sun_dir", sun_dir)
+			_water_material.set_shader_parameter("sun_color", sun_color)
 
 
 func _setup_camera() -> void:
@@ -560,6 +629,18 @@ func _setup_interior_props() -> void:
 	_interior_props = INTERIOR_PROPS_SCRIPT.new()
 	_interior_props.name = "InteriorProps"
 	add_child(_interior_props)
+
+
+## Track 1B world detail: procedural pines/birches/boulders/heather plus the
+## intact tower caps, pennants and chimney smoke for Nordic granite castles.
+func _setup_world_detail() -> void:
+	_environment_props = ENVIRONMENT_PROPS_SCRIPT.new()
+	_environment_props.name = "EnvironmentProps"
+	add_child(_environment_props)
+
+	_castle_life = CASTLE_LIFE_SCRIPT.new()
+	_castle_life.name = "CastleLife"
+	add_child(_castle_life)
 
 
 ## Photo-mode overlay (M3.1): time of day, FOV and clean PNG capture.
@@ -1062,9 +1143,12 @@ func _apply_ghost_palette(high_contrast: bool) -> void:
 ## Reduced motion kills the masonry drop-sway (build_drop_height = 0) and the
 ## rising dust bursts while leaving the scaffolding legible.
 func _apply_reduced_motion(enabled: bool) -> void:
+	_reduced_motion = enabled
 	_set_masonry_parameter("build_drop_height", 0.0 if enabled else 1.2)
 	if _fx != null and _fx.has_method("set_reduced_motion"):
 		_fx.call("set_reduced_motion", enabled)
+	if _castle_life != null:
+		_castle_life.call("set_reduced_motion", enabled)
 
 
 func _apply_mute_setting(muted: bool) -> void:
@@ -1527,6 +1611,9 @@ func _rebuild(mode: String) -> void:
 	var method := "build_m1_edwardian"
 	var label := "M1 Edwardian"
 	match mode:
+		"bohus":
+			method = "build_bohus"
+			label = "Bohus Fortress"
 		"showcase":
 			method = "build_m0a_showcase"
 			label = "M0a Showcase"
@@ -1561,6 +1648,7 @@ func _rebuild(mode: String) -> void:
 	_apply_scene(data, true, true)
 	_refresh_agent_panel()
 	_refresh_ghosts()
+	_hud.call("set_active_castle", mode)
 	_hud.call("set_mode_label", label)
 	_hud.call("clear_error")
 
@@ -1586,9 +1674,36 @@ func _apply_scene(
 	if _timelapse_active:
 		_stop_timelapse(false)
 	_clear_world_meshes()
-	_apply_site_look(str(data.get("site_id", "m0a_promontory")))
+	var site_id := str(data.get("site_id", "m0a_promontory"))
+	_apply_site_look(site_id)
 	_spawn_terrain(data.get("terrain"))
 	_spawn_chunks(data.get("chunks"))
+
+	# Track 1B: decorative environment and castle life both derive from the
+	# authoritative scene payload, so rebuild them whenever terrain or elements
+	# change. Both are presentation-only and never saved.
+	var scene_elements: Variant = data.get("elements", [])
+	var element_array: Array = []
+	if scene_elements is Array:
+		element_array = scene_elements
+	var terrain_mesh: Variant = data.get("terrain")
+	if _environment_props != null:
+		_environment_props.call(
+			"rebuild",
+			terrain_mesh if terrain_mesh is ArrayMesh else null,
+			element_array,
+			site_id,
+			_water_level
+		)
+	if _castle_life != null:
+		_castle_life.call(
+			"rebuild",
+			element_array,
+			str(data.get("style_id", "edwardian_welsh")),
+			terrain_mesh if terrain_mesh is ArrayMesh else null
+		)
+		_castle_life.call("set_visible_for_cutaway", _cutaway_mode)
+		_castle_life.call("set_reduced_motion", _reduced_motion)
 
 	# Dollhouse furniture is derived pure data; rebuild it for every scene edit.
 	if _interior_props != null:
@@ -1642,7 +1757,13 @@ func _apply_scene(
 
 	var style_id := str(data.get("style_id", "edwardian_welsh"))
 	_hud.call("set_style_selection", style_id)
-	var palette_index := 1 if str(data.get("material_palette", "limestone")) == "red_brick" else 0
+	_hud.call("set_site_selection", site_id)
+	var palette_index := 0
+	match str(data.get("material_palette", "limestone")):
+		"red_brick":
+			palette_index = 1
+		"nordic_granite":
+			palette_index = 2
 	_set_masonry_parameter("material_palette", palette_index)
 
 	if reset_play:
@@ -1844,6 +1965,14 @@ func _frame_camera(data: Dictionary) -> void:
 			span = maxf(aabb.size.x, aabb.size.z)
 
 	focus.y = maxf(focus.y + 4.0, 6.0)
+	if str(data.get("site_id", "")) == "bohus_bagaholmen":
+		# Hero framing for Bagaholmen: a tighter push-in so Bohus Fortress fills
+		# roughly a third of the frame width on launch. The target sits just
+		# above the plateau so the curtain wall, Fars Hatt and the crag all read.
+		var bohus_target := Vector3(0.0, 22.0, 0.0)
+		_camera.call("focus_on", bohus_target, 76.0)
+		_camera.call("set_orbit_view", 42.0, 24.0, 76.0)
+		return
 	var distance := clampf(span * 0.85, 35.0, 220.0)
 	_camera.call("focus_on", focus, distance)
 
@@ -2068,6 +2197,8 @@ func _apply_cutaway() -> void:
 			instance.material_override = material
 	if _interior_props != null:
 		_interior_props.call("set_cutaway", _cutaway_mode, _cutaway_pos)
+	if _castle_life != null:
+		_castle_life.call("set_visible_for_cutaway", _cutaway_mode)
 
 
 ## Material for chunk meshes under the current cutaway state (M4b).

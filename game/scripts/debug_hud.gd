@@ -1,9 +1,13 @@
 extends CanvasLayer
-## Minimal, code-built M0b debug HUD.
+## Clean, atmospheric builder HUD for Keepwright.
 ##
-## Shows renderer counters and build statistics, drives the construction-front
-## uniform, switches between the M0a/M0b showcase and the 200k stress build, and
-## exposes the interactive undo command.
+## Track 1C layout: a compact slate-glass castle header card in the top-left
+## with a collapsible menu (castles, style, site, cutaway, session tools,
+## structural findings and a nested dev-stats foldout), plus a centred floating
+## architectural dock at the bottom carrying the tool row and build playback.
+##
+## The public surface (signals, method names and semantics) is unchanged from the
+## earlier developer wall so `main.gd` and the headless tests keep working.
 
 signal build_front_changed(value: float)
 signal playing_changed(playing: bool)
@@ -30,6 +34,57 @@ signal coplay_requested()
 const REFRESH_INTERVAL := 0.25
 const MAX_ASSESSMENT_FINDINGS := 3
 
+const HEADER_WIDTH := 310.0
+const HEADER_MAX_WIDTH := 348.0
+const MENU_MAX_HEIGHT := 560.0
+const DOCK_MARGIN := 14.0
+const PANEL_MARGIN := 12.0
+
+const SLATE_BG := Color(0.055, 0.068, 0.082, 0.90)
+const DOCK_BG := Color(0.048, 0.058, 0.070, 0.88)
+const PILL_BG := Color(0.10, 0.115, 0.132, 0.96)
+const CHIP_BG := Color(0.115, 0.130, 0.150, 0.92)
+const CHIP_HOVER := Color(0.17, 0.185, 0.20, 0.96)
+const GOLD := Color(0.80, 0.65, 0.36, 0.58)
+const GOLD_SOFT := Color(0.80, 0.65, 0.36, 0.30)
+const GOLD_TEXT := Color(0.96, 0.90, 0.74)
+const AMBER := Color(0.98, 0.76, 0.34)
+const AMBER_FILL := Color(0.34, 0.24, 0.08, 0.94)
+const TEXT := Color(0.86, 0.89, 0.87)
+const MUTED := Color(0.60, 0.65, 0.62)
+const DIM := Color(0.47, 0.52, 0.50)
+const GOOD := Color(0.62, 0.88, 0.54)
+const BAD := Color(1.0, 0.55, 0.42)
+const WARN := Color(0.96, 0.78, 0.36)
+const COOL := Color(0.72, 0.80, 0.89)
+## Muted-light tool status line: readable without competing with the castle.
+const TOOL_STATUS_TEXT := Color(0.78, 0.83, 0.88)
+## Quiet slate-blue used for playback/speed toggles so amber stays reserved for
+## the active build tool.
+const SLATE := Color(0.55, 0.68, 0.82)
+const SLATE_FILL := Color(0.17, 0.24, 0.32, 0.94)
+const SLATE_BORDER := Color(0.36, 0.44, 0.52, 0.58)
+
+const CASTLE_ENTRIES := [
+	["bohus", "Bohus Fortress"],
+	["m1", "M1 Edwardian"],
+	["m2", "M2 Baltic"],
+	["showcase", "M0a"],
+	["m0b", "M0b"],
+	["stress", "200k"],
+]
+const STYLE_ENTRIES := [
+	["nordic_granite", "Nordic Granite"],
+	["edwardian_welsh", "Welsh Stone"],
+	["baltic_brick", "Baltic Brick"],
+]
+const SITE_ENTRIES := [
+	["bohus_bagaholmen", "Bagaholmen"],
+	["m0a_promontory", "Promontory"],
+	["coastal_headland", "Headland"],
+	["lake_island", "Lake Island"],
+]
+
 var _fps_label: Label
 var _render_label: Label
 var _scene_label: Label
@@ -44,16 +99,12 @@ var _play_button: Button
 var _speed_buttons: Dictionary = {}
 var _timelapse_button: Button
 var _mute_button: Button
-var _m1_button: Button
-var _m2_button: Button
-var _showcase_button: Button
-var _m0b_button: Button
-var _stress_button: Button
 var _undo_button: Button
 var _save_button: Button
 var _load_button: Button
 var _tool_status: Label
 var _tool_buttons: Dictionary = {}
+var _castle_buttons: Dictionary = {}
 var _cutaway_buttons: Dictionary = {}
 var _cutaway_slider: HSlider
 var _cutaway_value_label: Label
@@ -61,10 +112,23 @@ var _cutaway_mode := 0
 var _assessment_label: Label
 var _historian_label: Label
 var _assessment_findings: VBoxContainer
+var _findings_section: VBoxContainer
+var _findings_header: Label
 var _style_buttons: Dictionary = {}
-var _stats_panel: Panel
-var _stats_scroll: ScrollContainer
-var _stats_column: VBoxContainer
+var _site_buttons: Dictionary = {}
+var _cutaway_slider_row: HBoxContainer
+
+var _header_card: Panel
+var _header_vbox: VBoxContainer
+var _menu_toggle: Button
+var _menu_drawer: VBoxContainer
+var _menu_scroll: ScrollContainer
+var _menu_content: VBoxContainer
+var _score_pill: PanelContainer
+var _dev_toggle: Button
+var _dev_panel: VBoxContainer
+var _dock: Panel
+var _dock_content: VBoxContainer
 
 var _playing := false
 var _speed_multiplier := 1.0
@@ -91,6 +155,11 @@ func _process(delta: float) -> void:
 		_refresh_render_stats()
 
 
+# ---------------------------------------------------------------------------
+# Construction
+# ---------------------------------------------------------------------------
+
+
 func _build_ui() -> void:
 	var root := Control.new()
 	root.name = "HudRoot"
@@ -98,230 +167,227 @@ func _build_ui() -> void:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(root)
 
-	# The stats panel is a plain Control (not a PanelContainer) so an explicit
-	# size can clamp it. Its content lives in a vertical ScrollContainer, which
-	# keeps 3+ findings and error lines usable on a 900 px screen instead of
-	# running off the bottom (M3.1 H4).
-	var panel := Panel.new()
-	panel.name = "StatsPanel"
-	panel.position = Vector2(14.0, 14.0)
-	panel.size = Vector2(360.0, 420.0)
-	panel.mouse_filter = Control.MOUSE_FILTER_STOP
-	root.add_child(panel)
-	_stats_panel = panel
+	_build_header(root)
+	_build_dock(root)
+
+
+## Top-left castle card: title + mode, always-visible score pill, one-line tool
+## status, and the collapsible drawer with all the secondary controls.
+func _build_header(root: Control) -> void:
+	var card := Panel.new()
+	card.name = "HeaderCard"
+	card.position = Vector2(14.0, 14.0)
+	card.size = Vector2(HEADER_WIDTH, 132.0)
+	card.mouse_filter = Control.MOUSE_FILTER_STOP
+	card.add_theme_stylebox_override("panel", _glass_style(SLATE_BG, GOLD, 12))
+	root.add_child(card)
+	_header_card = card
 
 	var margin := MarginContainer.new()
-	margin.name = "StatsMargin"
+	margin.name = "HeaderMargin"
 	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	margin.add_theme_constant_override("margin_left", 14)
-	margin.add_theme_constant_override("margin_right", 14)
-	margin.add_theme_constant_override("margin_top", 12)
-	margin.add_theme_constant_override("margin_bottom", 12)
-	panel.add_child(margin)
-
-	var scroll := ScrollContainer.new()
-	scroll.name = "StatsScroll"
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
-	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	margin.add_child(scroll)
-	_stats_scroll = scroll
+	margin.add_theme_constant_override("margin_left", int(PANEL_MARGIN))
+	margin.add_theme_constant_override("margin_right", int(PANEL_MARGIN))
+	margin.add_theme_constant_override("margin_top", int(PANEL_MARGIN))
+	margin.add_theme_constant_override("margin_bottom", int(PANEL_MARGIN))
+	card.add_child(margin)
 
 	var column := VBoxContainer.new()
-	column.name = "StatsColumn"
-	column.add_theme_constant_override("separation", 4)
-	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.add_child(column)
-	_stats_column = column
+	column.name = "HeaderColumn"
+	column.add_theme_constant_override("separation", 6)
+	margin.add_child(column)
+	_header_vbox = column
+
+	# Title row: KEEPWRIGHT + active castle/mode subtitle + Menu toggle.
+	var title_row := HBoxContainer.new()
+	title_row.add_theme_constant_override("separation", 7)
+	column.add_child(title_row)
 
 	var title := Label.new()
-	title.text = "KEEPWRIGHT  ·  M1"
-	title.add_theme_font_size_override("font_size", 17)
-	title.add_theme_color_override("font_color", Color(0.96, 0.89, 0.72))
-	column.add_child(title)
+	title.text = "KEEPWRIGHT"
+	title.add_theme_font_size_override("font_size", 15)
+	title.add_theme_color_override("font_color", GOLD_TEXT)
+	title_row.add_child(title)
 
 	_mode_label = Label.new()
 	_mode_label.text = "M1 Edwardian"
-	_mode_label.add_theme_font_size_override("font_size", 12)
-	_mode_label.add_theme_color_override("font_color", Color(0.72, 0.74, 0.66))
-	column.add_child(_mode_label)
+	_mode_label.add_theme_font_size_override("font_size", 10)
+	_mode_label.add_theme_color_override("font_color", MUTED)
+	_mode_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_mode_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_mode_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_mode_label.clip_text = true
+	title_row.add_child(_mode_label)
 
-	column.add_child(HSeparator.new())
+	_menu_toggle = _make_chip("Menu ▸", true)
+	_menu_toggle.toggle_mode = true
+	_menu_toggle.tooltip_text = "Show the castle, style, site and session tools"
+	_menu_toggle.toggled.connect(_on_menu_toggled)
+	title_row.add_child(_menu_toggle)
 
-	_fps_label = _make_stat_label("FPS —")
-	_render_label = _make_stat_label("Draw calls —   Primitives —   Triangles —")
-	_scene_label = _make_stat_label("Blocks —   Chunks —   Tris —")
-	_hash_label = _make_stat_label("Layout hash —")
-	_doc_hash_label = _make_stat_label("Doc hash —")
-	column.add_child(_fps_label)
-	column.add_child(_render_label)
-	column.add_child(_scene_label)
-	column.add_child(_hash_label)
-	column.add_child(_doc_hash_label)
+	# Always-visible score strip: two matching compact chips (structure and
+	# historian) inside a transparent, clickable frame that opens the menu.
+	var pill := PanelContainer.new()
+	pill.name = "ScorePill"
+	pill.custom_minimum_size = Vector2(0.0, 26.0)
+	pill.mouse_filter = Control.MOUSE_FILTER_STOP
+	pill.tooltip_text = "Structure and historian scores — click to open the builder menu"
+	pill.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
+	pill.gui_input.connect(_on_score_pill_input)
+	column.add_child(pill)
+	_score_pill = pill
 
-	column.add_child(HSeparator.new())
+	var score_row := HBoxContainer.new()
+	score_row.add_theme_constant_override("separation", 6)
+	pill.add_child(score_row)
 
-	var mode_row := HBoxContainer.new()
-	mode_row.add_theme_constant_override("separation", 6)
-	column.add_child(mode_row)
+	_assessment_label = Label.new()
+	_assessment_label.text = "Structure —"
+	_assessment_label.add_theme_font_size_override("font_size", 11)
+	_assessment_label.add_theme_color_override("font_color", GOOD)
+	_apply_score_chip(_assessment_label, GOOD)
+	score_row.add_child(_assessment_label)
 
-	_showcase_button = Button.new()
-	_showcase_button.text = "M0a"
-	_showcase_button.focus_mode = Control.FOCUS_NONE
-	_showcase_button.pressed.connect(_on_showcase_pressed)
-	mode_row.add_child(_showcase_button)
+	_historian_label = Label.new()
+	_historian_label.text = "Historian —"
+	_historian_label.add_theme_font_size_override("font_size", 11)
+	_historian_label.add_theme_color_override("font_color", COOL)
+	_apply_score_chip(_historian_label, COOL)
+	# Wide enough that "Historian 98" never ellipsises beside the structure chip.
+	_historian_label.custom_minimum_size = Vector2(104.0, 26.0)
+	_historian_label.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+	score_row.add_child(_historian_label)
 
-	_m1_button = Button.new()
-	_m1_button.text = "M1 Edwardian"
-	_m1_button.focus_mode = Control.FOCUS_NONE
-	_m1_button.pressed.connect(_on_m1_pressed)
-	mode_row.add_child(_m1_button)
+	# One-line tool status / error toast directly under the score chips.
+	_tool_status = Label.new()
+	_tool_status.text = "View · orbit the site"
+	_tool_status.add_theme_font_size_override("font_size", 11)
+	_tool_status.add_theme_color_override("font_color", TOOL_STATUS_TEXT)
+	_tool_status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_tool_status.clip_text = true
+	column.add_child(_tool_status)
 
-	_m2_button = Button.new()
-	_m2_button.text = "M2 Baltic"
-	_m2_button.focus_mode = Control.FOCUS_NONE
-	_m2_button.pressed.connect(_on_m2_pressed)
-	mode_row.add_child(_m2_button)
+	_warning_label = Label.new()
+	_warning_label.add_theme_color_override("font_color", WARN)
+	_warning_label.add_theme_font_size_override("font_size", 10)
+	_warning_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_warning_label.clip_text = true
+	_warning_label.visible = false
+	column.add_child(_warning_label)
 
-	_m0b_button = Button.new()
-	_m0b_button.text = "M0b"
-	_m0b_button.focus_mode = Control.FOCUS_NONE
-	_m0b_button.pressed.connect(_on_m0b_pressed)
-	mode_row.add_child(_m0b_button)
+	_error_label = Label.new()
+	_error_label.add_theme_color_override("font_color", BAD)
+	_error_label.add_theme_font_size_override("font_size", 10)
+	_error_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_error_label.clip_text = true
+	_error_label.visible = false
+	column.add_child(_error_label)
 
-	_stress_button = Button.new()
-	_stress_button.text = "200k"
-	_stress_button.focus_mode = Control.FOCUS_NONE
-	_stress_button.pressed.connect(_on_stress_pressed)
-	mode_row.add_child(_stress_button)
+	# Collapsible menu drawer (starts collapsed so the view is wide open).
+	_menu_drawer = VBoxContainer.new()
+	_menu_drawer.name = "MenuDrawer"
+	_menu_drawer.add_theme_constant_override("separation", 6)
+	_menu_drawer.visible = false
+	column.add_child(_menu_drawer)
 
-	_undo_button = Button.new()
-	_undo_button.text = "Undo"
-	_undo_button.focus_mode = Control.FOCUS_NONE
-	_undo_button.pressed.connect(_on_undo_pressed)
-	mode_row.add_child(_undo_button)
+	_menu_scroll = ScrollContainer.new()
+	_menu_scroll.name = "MenuScroll"
+	_menu_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_menu_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	_menu_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_menu_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_menu_drawer.add_child(_menu_scroll)
 
-	var site_row := HBoxContainer.new()
-	site_row.add_theme_constant_override("separation", 6)
-	column.add_child(site_row)
+	_menu_content = VBoxContainer.new()
+	_menu_content.name = "MenuContent"
+	_menu_content.add_theme_constant_override("separation", 5)
+	_menu_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_menu_scroll.add_child(_menu_content)
 
-	var style_label := Label.new()
-	style_label.text = "Style"
-	style_label.add_theme_font_size_override("font_size", 11)
-	style_label.add_theme_color_override("font_color", Color(0.62, 0.64, 0.58))
-	site_row.add_child(style_label)
+	_build_castle_section()
+	_build_style_section()
+	_build_site_section()
+	_build_cutaway_section()
+	_build_session_section()
+	_build_findings_section()
+	_build_dev_section()
 
-	var style_group := ButtonGroup.new()
-	style_group.allow_unpress = false
-	for style_entry in [
-		["edwardian_welsh", "Welsh Stone"],
-		["baltic_brick", "Baltic Brick"],
-	]:
-		var style_button := Button.new()
-		style_button.text = style_entry[1]
-		style_button.toggle_mode = true
-		style_button.button_group = style_group
-		style_button.focus_mode = Control.FOCUS_NONE
-		style_button.pressed.connect(_on_style_pressed.bind(style_entry[0]))
-		site_row.add_child(style_button)
-		_style_buttons[style_entry[0]] = style_button
-	_style_buttons["edwardian_welsh"].set_pressed_no_signal(true)
 
-	var site_row_2 := HBoxContainer.new()
-	site_row_2.add_theme_constant_override("separation", 6)
-	column.add_child(site_row_2)
+func _build_castle_section() -> void:
+	_menu_content.add_child(_section_label("CASTLES"))
+	var grid := _make_grid(3)
+	_menu_content.add_child(grid)
+	var group := ButtonGroup.new()
+	group.allow_unpress = false
+	for entry in CASTLE_ENTRIES:
+		var mode_id: String = entry[0]
+		var button := _make_grid_chip(entry[1])
+		button.toggle_mode = true
+		button.button_group = group
+		button.pressed.connect(_on_castle_pressed.bind(mode_id))
+		grid.add_child(button)
+		_castle_buttons[mode_id] = button
 
-	var site_label := Label.new()
-	site_label.text = "Site"
-	site_label.add_theme_font_size_override("font_size", 11)
-	site_label.add_theme_color_override("font_color", Color(0.62, 0.64, 0.58))
-	site_row_2.add_child(site_label)
 
-	for site_entry in [
-		["m0a_promontory", "Promontory"],
-		["coastal_headland", "Headland"],
-		["lake_island", "Lake Island"],
-	]:
-		var site_button := Button.new()
-		site_button.text = site_entry[1]
-		site_button.focus_mode = Control.FOCUS_NONE
-		site_button.pressed.connect(_on_site_pressed.bind(site_entry[0]))
-		site_row_2.add_child(site_button)
+func _build_style_section() -> void:
+	_menu_content.add_child(_section_label("STYLE"))
+	var grid := _make_grid(3)
+	_menu_content.add_child(grid)
+	var group := ButtonGroup.new()
+	group.allow_unpress = false
+	for entry in STYLE_ENTRIES:
+		var style_id: String = entry[0]
+		var button := _make_grid_chip(entry[1])
+		button.toggle_mode = true
+		button.button_group = group
+		button.pressed.connect(_on_style_pressed.bind(style_id))
+		grid.add_child(button)
+		_style_buttons[style_id] = button
 
-	var file_row := HBoxContainer.new()
-	file_row.add_theme_constant_override("separation", 6)
-	column.add_child(file_row)
 
-	_save_button = Button.new()
-	_save_button.text = "Save"
-	_save_button.focus_mode = Control.FOCUS_NONE
-	_save_button.pressed.connect(_on_save_pressed)
-	file_row.add_child(_save_button)
+func _build_site_section() -> void:
+	_menu_content.add_child(_section_label("SITE"))
+	var grid := _make_grid(2)
+	_menu_content.add_child(grid)
+	var group := ButtonGroup.new()
+	group.allow_unpress = false
+	for entry in SITE_ENTRIES:
+		var site_id: String = entry[0]
+		var button := _make_grid_chip(entry[1])
+		button.toggle_mode = true
+		button.button_group = group
+		button.pressed.connect(_on_site_pressed.bind(site_id))
+		grid.add_child(button)
+		_site_buttons[site_id] = button
 
-	_load_button = Button.new()
-	_load_button.text = "Load"
-	_load_button.focus_mode = Control.FOCUS_NONE
-	_load_button.pressed.connect(_on_load_pressed)
-	file_row.add_child(_load_button)
 
-	var photo_button := Button.new()
-	photo_button.text = "Photo"
-	photo_button.focus_mode = Control.FOCUS_NONE
-	photo_button.pressed.connect(func() -> void: photo_requested.emit())
-	file_row.add_child(photo_button)
-
-	var codex_button := Button.new()
-	codex_button.text = "Codex"
-	codex_button.focus_mode = Control.FOCUS_NONE
-	codex_button.pressed.connect(func() -> void: codex_requested.emit())
-	file_row.add_child(codex_button)
-
-	var commissions_button := Button.new()
-	commissions_button.text = "Commissions"
-	commissions_button.focus_mode = Control.FOCUS_NONE
-	commissions_button.pressed.connect(func() -> void: commissions_requested.emit())
-	file_row.add_child(commissions_button)
-
-	var settings_button := Button.new()
-	settings_button.text = "Settings"
-	settings_button.focus_mode = Control.FOCUS_NONE
-	settings_button.pressed.connect(func() -> void: settings_requested.emit())
-	file_row.add_child(settings_button)
-
-	var coplay_button := Button.new()
-	coplay_button.text = "Co-Play"
-	coplay_button.focus_mode = Control.FOCUS_NONE
-	coplay_button.pressed.connect(func() -> void: coplay_requested.emit())
-	file_row.add_child(coplay_button)
-
-	# Dollhouse cutaway: a plane sweep with a floor-height slider (M3.1).
-	var cutaway_row := HBoxContainer.new()
-	cutaway_row.add_theme_constant_override("separation", 6)
-	column.add_child(cutaway_row)
-
-	var cutaway_label := Label.new()
-	cutaway_label.text = "Cutaway"
-	cutaway_label.add_theme_font_size_override("font_size", 11)
-	cutaway_label.add_theme_color_override("font_color", Color(0.62, 0.64, 0.58))
-	cutaway_row.add_child(cutaway_label)
-
-	var cutaway_group := ButtonGroup.new()
-	cutaway_group.allow_unpress = false
+func _build_cutaway_section() -> void:
+	_menu_content.add_child(_section_label("CUTAWAY"))
+	var grid := _make_grid(4)
+	_menu_content.add_child(grid)
+	var group := ButtonGroup.new()
+	group.allow_unpress = false
 	for entry in [[0, "Off"], [1, "Storey"], [2, "Sec X"], [3, "Sec Z"]]:
-		var cutaway_button := Button.new()
-		cutaway_button.text = entry[1]
-		cutaway_button.toggle_mode = true
-		cutaway_button.button_group = cutaway_group
-		cutaway_button.focus_mode = Control.FOCUS_NONE
-		cutaway_button.pressed.connect(_on_cutaway_mode_pressed.bind(entry[0]))
-		cutaway_row.add_child(cutaway_button)
-		_cutaway_buttons[int(entry[0])] = cutaway_button
+		var mode: int = entry[0]
+		var button := _make_grid_chip(entry[1])
+		button.toggle_mode = true
+		button.button_group = group
+		button.pressed.connect(_on_cutaway_mode_pressed.bind(mode))
+		grid.add_child(button)
+		_cutaway_buttons[mode] = button
 	_cutaway_buttons[0].set_pressed_no_signal(true)
 
-	var cutaway_slider_row := HBoxContainer.new()
-	cutaway_slider_row.add_theme_constant_override("separation", 8)
-	column.add_child(cutaway_slider_row)
+	var slider_row := HBoxContainer.new()
+	slider_row.add_theme_constant_override("separation", 8)
+	_menu_content.add_child(slider_row)
+	_cutaway_slider_row = slider_row
+
+	var plane_label := Label.new()
+	plane_label.text = "Cut plane"
+	plane_label.add_theme_font_size_override("font_size", 10)
+	plane_label.add_theme_color_override("font_color", DIM)
+	plane_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	slider_row.add_child(plane_label)
 
 	_cutaway_slider = HSlider.new()
 	_cutaway_slider.min_value = -2.0
@@ -330,150 +396,86 @@ func _build_ui() -> void:
 	_cutaway_slider.value = 6.0
 	_cutaway_slider.editable = false
 	_cutaway_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_cutaway_slider.custom_minimum_size = Vector2(190.0, 0.0)
+	_cutaway_slider.custom_minimum_size = Vector2(140.0, 0.0)
 	_cutaway_slider.focus_mode = Control.FOCUS_NONE
 	_cutaway_slider.value_changed.connect(_on_cutaway_slider_changed)
-	cutaway_slider_row.add_child(_cutaway_slider)
+	slider_row.add_child(_cutaway_slider)
 
 	_cutaway_value_label = _make_stat_label("Cut —")
-	cutaway_slider_row.add_child(_cutaway_value_label)
+	_cutaway_value_label.custom_minimum_size = Vector2(58.0, 0.0)
+	_cutaway_value_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	slider_row.add_child(_cutaway_value_label)
+	# Dim the whole plane row while the cutaway is Off.
+	slider_row.modulate.a = 0.45
 
-	var front_row := HBoxContainer.new()
-	front_row.add_theme_constant_override("separation", 8)
-	column.add_child(front_row)
 
-	_play_button = Button.new()
-	_play_button.text = "Play"
-	_play_button.toggle_mode = true
-	_play_button.focus_mode = Control.FOCUS_NONE
-	_play_button.custom_minimum_size = Vector2(64.0, 0.0)
-	_play_button.toggled.connect(_on_play_toggled)
-	front_row.add_child(_play_button)
+func _build_session_section() -> void:
+	_menu_content.add_child(_section_label("SESSION"))
+	var grid := _make_grid(3)
+	_menu_content.add_child(grid)
 
-	_slider = HSlider.new()
-	_slider.min_value = 0.0
-	_slider.max_value = 1.0
-	_slider.step = 0.001
-	_slider.value = 1.0
-	_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_slider.custom_minimum_size = Vector2(190.0, 0.0)
-	_slider.focus_mode = Control.FOCUS_NONE
-	_slider.value_changed.connect(_on_slider_value_changed)
-	front_row.add_child(_slider)
+	_save_button = _make_grid_chip("Save")
+	_save_button.pressed.connect(_on_save_pressed)
+	grid.add_child(_save_button)
 
-	_front_label = _make_stat_label("Build front 100%")
-	column.add_child(_front_label)
+	_load_button = _make_grid_chip("Load")
+	_load_button.pressed.connect(_on_load_pressed)
+	grid.add_child(_load_button)
 
-	# Construction speed: 30 s / 7.5 s / 1.5 s rises, plus an instant snap.
-	var speed_row := HBoxContainer.new()
-	speed_row.add_theme_constant_override("separation", 6)
-	column.add_child(speed_row)
+	var photo_button := _make_grid_chip("Photo")
+	photo_button.pressed.connect(func() -> void: photo_requested.emit())
+	grid.add_child(photo_button)
 
-	var speed_label := Label.new()
-	speed_label.text = "Speed"
-	speed_label.add_theme_font_size_override("font_size", 11)
-	speed_label.add_theme_color_override("font_color", Color(0.62, 0.64, 0.58))
-	speed_row.add_child(speed_label)
+	var codex_button := _make_grid_chip("Codex")
+	codex_button.pressed.connect(func() -> void: codex_requested.emit())
+	grid.add_child(codex_button)
 
-	var speed_group := ButtonGroup.new()
-	speed_group.allow_unpress = false
-	for entry in [[1.0, "1×"], [4.0, "4×"], [20.0, "20×"], [0.0, "Instant"]]:
-		var speed_button := Button.new()
-		speed_button.text = entry[1]
-		speed_button.toggle_mode = true
-		speed_button.button_group = speed_group
-		speed_button.focus_mode = Control.FOCUS_NONE
-		speed_button.custom_minimum_size = Vector2(52.0, 0.0)
-		speed_button.pressed.connect(_on_speed_pressed.bind(entry[0]))
-		speed_row.add_child(speed_button)
-		_speed_buttons[float(entry[0])] = speed_button
-	_speed_buttons[1.0].set_pressed_no_signal(true)
+	var commissions_button := _make_grid_chip("Commissions")
+	commissions_button.pressed.connect(func() -> void: commissions_requested.emit())
+	grid.add_child(commissions_button)
 
-	_timelapse_button = Button.new()
-	_timelapse_button.text = "Timelapse"
-	_timelapse_button.toggle_mode = true
-	_timelapse_button.focus_mode = Control.FOCUS_NONE
-	_timelapse_button.pressed.connect(_on_timelapse_pressed)
-	speed_row.add_child(_timelapse_button)
+	var coplay_button := _make_grid_chip("Co-Play")
+	coplay_button.pressed.connect(func() -> void: coplay_requested.emit())
+	grid.add_child(coplay_button)
 
-	_mute_button = Button.new()
-	_mute_button.text = "Mute"
-	_mute_button.toggle_mode = true
-	_mute_button.focus_mode = Control.FOCUS_NONE
-	_mute_button.toggled.connect(_on_mute_toggled)
-	speed_row.add_child(_mute_button)
+	var settings_button := _make_grid_chip("Settings")
+	settings_button.pressed.connect(func() -> void: settings_requested.emit())
+	grid.add_child(settings_button)
 
-	column.add_child(HSeparator.new())
 
-	var tool_row := GridContainer.new()
-	tool_row.columns = 4
-	tool_row.add_theme_constant_override("h_separation", 6)
-	tool_row.add_theme_constant_override("v_separation", 4)
-	column.add_child(tool_row)
+func _build_findings_section() -> void:
+	_findings_section = VBoxContainer.new()
+	_findings_section.add_theme_constant_override("separation", 4)
+	_findings_section.visible = false
+	_menu_content.add_child(_findings_section)
 
-	var tool_group := ButtonGroup.new()
-	tool_group.allow_unpress = false
-	var tool_entries := [
-		["view", "View"],
-		["wall", "Wall"],
-		["tower", "Round Tower"],
-		["tower_d", "D-Tower"],
-		["tower_square", "Square Tower"],
-		["gatehouse", "Gatehouse"],
-		["ditch", "Ditch"],
-		["keep", "Keep"],
-		["hall", "Hall"],
-	]
-	for entry in tool_entries:
-		var tool_id: String = entry[0]
-		var button := Button.new()
-		button.text = entry[1]
-		button.toggle_mode = true
-		button.button_group = tool_group
-		button.focus_mode = Control.FOCUS_NONE
-		button.pressed.connect(_on_tool_pressed.bind(tool_id))
-		tool_row.add_child(button)
-		_tool_buttons[tool_id] = button
-	_tool_buttons["view"].set_pressed_no_signal(true)
-
-	# Terrain brushes share the tool group so only one edit tool is armed.
-	for entry in [
-		["raise", "Raise"],
-		["lower", "Lower"],
-		["flatten", "Flatten"],
-		["smooth", "Smooth"],
-	]:
-		var brush_id: String = entry[0]
-		var brush_button := Button.new()
-		brush_button.text = entry[1]
-		brush_button.toggle_mode = true
-		brush_button.button_group = tool_group
-		brush_button.focus_mode = Control.FOCUS_NONE
-		brush_button.pressed.connect(_on_terrain_tool_pressed.bind(brush_id))
-		tool_row.add_child(brush_button)
-		_tool_buttons[brush_id] = brush_button
-
-	_tool_status = _make_stat_label("Tool: View — orbit around the site")
-	_tool_status.add_theme_color_override("font_color", Color(0.90, 0.82, 0.60))
-	column.add_child(_tool_status)
-
-	column.add_child(HSeparator.new())
-
-	_assessment_label = Label.new()
-	_assessment_label.text = "Structure: —"
-	_assessment_label.add_theme_font_size_override("font_size", 13)
-	_assessment_label.add_theme_color_override("font_color", Color(0.86, 0.87, 0.80))
-	column.add_child(_assessment_label)
-
-	_historian_label = Label.new()
-	_historian_label.text = "Historian: —"
-	_historian_label.add_theme_font_size_override("font_size", 12)
-	_historian_label.add_theme_color_override("font_color", Color(0.74, 0.80, 0.88))
-	column.add_child(_historian_label)
+	_findings_header = _section_label("STRUCTURAL FINDINGS")
+	_findings_section.add_child(_findings_header)
 
 	_assessment_findings = VBoxContainer.new()
 	_assessment_findings.add_theme_constant_override("separation", 3)
-	column.add_child(_assessment_findings)
+	_findings_section.add_child(_assessment_findings)
+
+
+func _build_dev_section() -> void:
+	_dev_toggle = _make_chip("Dev Stats ▸", true)
+	_dev_toggle.toggle_mode = true
+	_dev_toggle.tooltip_text = "Renderer counters, hashes and controls"
+	_dev_toggle.toggled.connect(_on_dev_toggled)
+	_menu_content.add_child(_dev_toggle)
+
+	_dev_panel = VBoxContainer.new()
+	_dev_panel.add_theme_constant_override("separation", 2)
+	_dev_panel.visible = false
+	_menu_content.add_child(_dev_panel)
+
+	_fps_label = _make_stat_label("FPS —")
+	_render_label = _make_stat_label("Draw calls —   Primitives —   Triangles —")
+	_scene_label = _make_stat_label("Blocks —   Chunks —   Tris —")
+	_hash_label = _make_stat_label("Layout hash —")
+	_doc_hash_label = _make_stat_label("Doc hash —")
+	for label in [_fps_label, _render_label, _scene_label, _hash_label, _doc_hash_label]:
+		_dev_panel.add_child(label)
 
 	var hint := Label.new()
 	hint.text = (
@@ -482,61 +484,403 @@ func _build_ui() -> void:
 		+ "LMB drag: wall/ditch · LMB click: tower/gatehouse · Ctrl+Z undo\n"
 		+ "Raise/Lower/Flatten/Smooth: LMB sculpts ground · P photo · C codex"
 	)
-	hint.add_theme_font_size_override("font_size", 11)
-	hint.add_theme_color_override("font_color", Color(0.62, 0.64, 0.58))
-	column.add_child(hint)
-
-	_warning_label = Label.new()
-	_warning_label.add_theme_color_override("font_color", Color(0.96, 0.78, 0.36))
-	_warning_label.add_theme_font_size_override("font_size", 12)
-	_warning_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_warning_label.custom_minimum_size = Vector2(330.0, 0.0)
-	_warning_label.visible = false
-	column.add_child(_warning_label)
-
-	_error_label = Label.new()
-	_error_label.add_theme_color_override("font_color", Color(1.0, 0.46, 0.36))
-	_error_label.add_theme_font_size_override("font_size", 12)
-	_error_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_error_label.custom_minimum_size = Vector2(330.0, 0.0)
-	_error_label.visible = false
-	column.add_child(_error_label)
+	hint.add_theme_font_size_override("font_size", 9)
+	hint.add_theme_color_override("font_color", DIM)
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_dev_panel.add_child(hint)
 
 
-## Recompute the stats panel height so it always fits the current window but
-## never exceeds 840 px. The vertical ScrollContainer handles any overflow from
-## assessment findings or error lines (M3.1 H4).
+## Bottom-centre floating architectural dock: tool row plus build playback.
+func _build_dock(root: Control) -> void:
+	var dock := Panel.new()
+	dock.name = "BuildDock"
+	dock.mouse_filter = Control.MOUSE_FILTER_STOP
+	dock.add_theme_stylebox_override("panel", _glass_style(DOCK_BG, GOLD, 10))
+	root.add_child(dock)
+	_dock = dock
+
+	var margin := MarginContainer.new()
+	margin.name = "DockMargin"
+	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	margin.add_theme_constant_override("margin_left", 10)
+	margin.add_theme_constant_override("margin_right", 10)
+	margin.add_theme_constant_override("margin_top", 8)
+	margin.add_theme_constant_override("margin_bottom", 8)
+	dock.add_child(margin)
+
+	_dock_content = VBoxContainer.new()
+	_dock_content.name = "DockContent"
+	_dock_content.add_theme_constant_override("separation", 6)
+	margin.add_child(_dock_content)
+
+	_build_tool_row()
+	_build_playback_row()
+
+
+func _build_tool_row() -> void:
+	var row := HBoxContainer.new()
+	row.name = "ToolRow"
+	row.add_theme_constant_override("separation", 4)
+	_dock_content.add_child(row)
+
+	var group := ButtonGroup.new()
+	group.allow_unpress = false
+
+	# Group 1: View.
+	_add_tool_button(row, group, "view", "View", false)
+	row.add_child(VSeparator.new())
+
+	# Group 2: build tools.
+	for entry in [
+		["wall", "Wall"],
+		["tower", "Round"],
+		["tower_d", "D-Tower"],
+		["tower_square", "Square"],
+		["gatehouse", "Gatehouse"],
+		["keep", "Keep"],
+		["hall", "Hall"],
+	]:
+		_add_tool_button(row, group, entry[0], entry[1], false)
+	row.add_child(VSeparator.new())
+
+	# Group 3: ditch and terrain brushes.
+	_add_tool_button(row, group, "ditch", "Ditch", false)
+	for entry in [
+		["raise", "Raise"],
+		["lower", "Lower"],
+		["flatten", "Flatten"],
+		["smooth", "Smooth"],
+	]:
+		_add_tool_button(row, group, entry[0], entry[1], true)
+	row.add_child(VSeparator.new())
+
+	_undo_button = _make_dock_chip("Undo")
+	_undo_button.tooltip_text = "Undo the last edit (Ctrl+Z)"
+	_undo_button.pressed.connect(_on_undo_pressed)
+	row.add_child(_undo_button)
+
+	_tool_buttons["view"].set_pressed_no_signal(true)
+
+
+func _add_tool_button(
+	row: HBoxContainer, group: ButtonGroup, tool_id: String, text: String, terrain: bool
+) -> void:
+	var button := _make_dock_chip(text)
+	button.toggle_mode = true
+	button.button_group = group
+	button.tooltip_text = text
+	if terrain:
+		button.pressed.connect(_on_terrain_tool_pressed.bind(tool_id))
+	else:
+		button.pressed.connect(_on_tool_pressed.bind(tool_id))
+	row.add_child(button)
+	_tool_buttons[tool_id] = button
+
+
+func _build_playback_row() -> void:
+	var row := HBoxContainer.new()
+	row.name = "PlaybackRow"
+	row.add_theme_constant_override("separation", 5)
+	_dock_content.add_child(row)
+
+	_play_button = _make_dock_chip("Play", 11)
+	_play_button.toggle_mode = true
+	_play_button.custom_minimum_size = Vector2(58.0, 30.0)
+	_play_button.tooltip_text = "Play or pause construction"
+	_play_button.toggled.connect(_on_play_toggled)
+	_apply_slate_style(_play_button)
+	row.add_child(_play_button)
+
+	var build_label := Label.new()
+	build_label.text = "Build"
+	build_label.add_theme_font_size_override("font_size", 10)
+	build_label.add_theme_color_override("font_color", MUTED)
+	build_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	row.add_child(build_label)
+
+	_slider = HSlider.new()
+	_slider.min_value = 0.0
+	_slider.max_value = 1.0
+	_slider.step = 0.001
+	_slider.value = 1.0
+	_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_slider.custom_minimum_size = Vector2(130.0, 0.0)
+	_slider.focus_mode = Control.FOCUS_NONE
+	_slider.tooltip_text = "Build front — scrub from 0% to 100%"
+	_slider.value_changed.connect(_on_slider_value_changed)
+	row.add_child(_slider)
+
+	_front_label = Label.new()
+	_front_label.text = "100%"
+	_front_label.add_theme_font_size_override("font_size", 10)
+	_front_label.add_theme_color_override("font_color", MUTED)
+	_front_label.custom_minimum_size = Vector2(34.0, 0.0)
+	_front_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_front_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	row.add_child(_front_label)
+
+	var speed_group := ButtonGroup.new()
+	speed_group.allow_unpress = false
+	for entry in [[1.0, "1×"], [4.0, "4×"], [20.0, "20×"], [0.0, "Instant"]]:
+		var speed_button := _make_speed_chip(entry[1])
+		speed_button.toggle_mode = true
+		speed_button.button_group = speed_group
+		speed_button.tooltip_text = "%s build speed" % entry[1]
+		speed_button.pressed.connect(_on_speed_pressed.bind(entry[0]))
+		row.add_child(speed_button)
+		_speed_buttons[float(entry[0])] = speed_button
+	_speed_buttons[1.0].set_pressed_no_signal(true)
+
+	_timelapse_button = _make_dock_chip("Timelapse", 11)
+	_timelapse_button.toggle_mode = true
+	_timelapse_button.tooltip_text = "Replay construction from the ground up"
+	_timelapse_button.pressed.connect(_on_timelapse_pressed)
+	_apply_slate_style(_timelapse_button)
+	row.add_child(_timelapse_button)
+
+	_mute_button = _make_dock_chip("Mute", 11)
+	_mute_button.toggle_mode = true
+	_mute_button.pressed.connect(_on_mute_toggled)
+	_apply_slate_style(_mute_button)
+	row.add_child(_mute_button)
+
+	# Photo / Codex / Commissions / Settings are intentionally NOT duplicated
+	# here: they live in the top-left Menu drawer's SESSION section, which keeps
+	# this dock to tools and playback with generous breathing room.
+
+
+# ---------------------------------------------------------------------------
+# Sizing
+# ---------------------------------------------------------------------------
+
+
+## Fit the header to its content (menu scroll capped at 560 px) and centre the
+## floating dock along the bottom edge.
 func _update_hud_size() -> void:
-	if _stats_panel == null or _stats_column == null:
+	_fit_menu_scroll()
+	if _header_card != null and _header_vbox != null:
+		var min_size := _header_vbox.get_combined_minimum_size()
+		var width := clampf(min_size.x + PANEL_MARGIN * 2.0, HEADER_WIDTH, HEADER_MAX_WIDTH)
+		_header_card.size = Vector2(width, min_size.y + PANEL_MARGIN * 2.0)
+	_layout_dock()
+
+
+func _fit_menu_scroll() -> void:
+	if _menu_scroll == null or _menu_content == null or _menu_drawer == null:
 		return
-	var viewport_height := 900.0
+	if not _menu_drawer.visible:
+		return
+	var content_height := _menu_content.get_combined_minimum_size().y
+	var height := minf(maxf(content_height, 40.0), MENU_MAX_HEIGHT)
+	_menu_scroll.custom_minimum_size = Vector2(0.0, height)
+
+
+func _layout_dock() -> void:
+	if _dock == null or _dock_content == null:
+		return
+	var viewport_size := Vector2(1280.0, 720.0)
 	if get_viewport() != null:
-		viewport_height = get_viewport().get_visible_rect().size.y
-	var max_height := minf(viewport_height - 28.0, 840.0)
-	var column_min := _stats_column.get_combined_minimum_size()
-	var desired_width := maxf(column_min.x + 28.0, 360.0)
-	var desired_height := minf(maxf(column_min.y + 24.0, 120.0), max_height)
-	_stats_panel.size = Vector2(desired_width, desired_height)
+		viewport_size = get_viewport().get_visible_rect().size
+	var content_min := _dock_content.get_combined_minimum_size()
+	var max_width := maxf(viewport_size.x - DOCK_MARGIN * 2.0, 280.0)
+	var width := minf(maxf(content_min.x + 20.0, 360.0), max_width)
+	var height := content_min.y + 16.0
+	_dock.size = Vector2(width, height)
+	_dock.position = Vector2(
+		(viewport_size.x - width) * 0.5,
+		viewport_size.y - DOCK_MARGIN - height
+	)
+
+
+# ---------------------------------------------------------------------------
+# Small theme helpers
+# ---------------------------------------------------------------------------
+
+
+func _glass_style(fill: Color, border: Color, radius: int) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = fill
+	style.border_color = border
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(radius)
+	style.shadow_color = Color(0.0, 0.0, 0.0, 0.35)
+	style.shadow_size = 4
+	return style
+
+
+func _chip_style(fill: Color, border: Color, radius: int) -> StyleBoxFlat:
+	var style := _glass_style(fill, border, radius)
+	style.shadow_size = 0
+	style.content_margin_left = 7
+	style.content_margin_right = 7
+	style.content_margin_top = 4
+	style.content_margin_bottom = 4
+	return style
+
+
+## Compact pill button used everywhere in the new UI. `compact` tightens the
+## padding for the dense menu grids.
+func _make_chip(text: String, compact: bool = false) -> Button:
+	var button := Button.new()
+	button.text = text
+	button.focus_mode = Control.FOCUS_NONE
+	button.add_theme_font_size_override("font_size", 10 if compact else 11)
+	button.add_theme_color_override("font_color", TEXT)
+	button.add_theme_color_override("font_hover_color", Color(1.0, 1.0, 1.0))
+	button.add_theme_color_override("font_pressed_color", AMBER)
+	button.add_theme_color_override("font_hover_pressed_color", AMBER)
+	var radius := 7
+	var normal := _chip_style(CHIP_BG, Color(0.30, 0.33, 0.34, 0.55), radius)
+	var hover := _chip_style(CHIP_HOVER, GOLD, radius)
+	var pressed := _chip_style(AMBER_FILL, AMBER, radius)
+	if compact:
+		normal.content_margin_left = 5
+		normal.content_margin_right = 5
+		normal.content_margin_top = 3
+		normal.content_margin_bottom = 3
+		hover.content_margin_left = 5
+		hover.content_margin_right = 5
+		hover.content_margin_top = 3
+		hover.content_margin_bottom = 3
+		pressed.content_margin_left = 5
+		pressed.content_margin_right = 5
+		pressed.content_margin_top = 3
+		pressed.content_margin_bottom = 3
+	button.add_theme_stylebox_override("normal", normal)
+	button.add_theme_stylebox_override("hover", hover)
+	button.add_theme_stylebox_override("pressed", pressed)
+	button.add_theme_stylebox_override("hover_pressed", pressed)
+	button.add_theme_stylebox_override("focus", hover)
+	return button
+
+
+## Menu-grid chip: compact text plus equal-width columns so every row lines up
+## cleanly in the three- and four-column sections.
+func _make_grid_chip(text: String) -> Button:
+	var button := _make_chip(text, true)
+	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	return button
+
+
+## Compact score chip: the label itself carries the pill background, so the two
+## scores read as a matching pair (symmetric padding, equal height).
+func _apply_score_chip(label: Label, border: Color) -> void:
+	var style := _chip_style(PILL_BG, Color(border.r, border.g, border.b, 0.34), 8)
+	style.content_margin_left = 9
+	style.content_margin_right = 9
+	style.content_margin_top = 4
+	style.content_margin_bottom = 4
+	label.add_theme_stylebox_override("normal", style)
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	label.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	label.custom_minimum_size = Vector2(0.0, 26.0)
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+
+## Re-pad every state style of an existing chip so dense dock rows can carry a
+## uniform 30 px height and 8 px horizontal breathing room.
+func _set_chip_metrics(button: Button, horizontal: int, vertical: int) -> void:
+	for state in ["normal", "hover", "pressed", "hover_pressed", "focus"]:
+		var style := button.get_theme_stylebox(state)
+		if style is StyleBoxFlat:
+			var flat := (style as StyleBoxFlat).duplicate() as StyleBoxFlat
+			flat.content_margin_left = horizontal
+			flat.content_margin_right = horizontal
+			flat.content_margin_top = vertical
+			flat.content_margin_bottom = vertical
+			button.add_theme_stylebox_override(state, flat)
+
+
+## Large, comfortable dock chip: 30 px tall with a 12 px label.
+func _make_dock_chip(text: String, font_size: int = 12) -> Button:
+	var button := _make_chip(text, false)
+	button.add_theme_font_size_override("font_size", font_size)
+	button.custom_minimum_size = Vector2(0.0, 30.0)
+	_set_chip_metrics(button, 8, 5)
+	return button
+
+
+## Repaint a chip with the quiet slate-blue highlight used for playback and
+## speed toggles, keeping the amber/gold fill exclusively for build tools.
+func _apply_slate_style(button: Button) -> void:
+	var radius := 7
+	var normal := _chip_style(CHIP_BG, SLATE_BORDER, radius)
+	var hover := _chip_style(CHIP_HOVER, SLATE, radius)
+	var pressed := _chip_style(SLATE_FILL, SLATE, radius)
+	for style in [normal, hover, pressed]:
+		style.content_margin_left = 8
+		style.content_margin_right = 8
+		style.content_margin_top = 5
+		style.content_margin_bottom = 5
+	button.add_theme_stylebox_override("normal", normal)
+	button.add_theme_stylebox_override("hover", hover)
+	button.add_theme_stylebox_override("pressed", pressed)
+	button.add_theme_stylebox_override("hover_pressed", pressed)
+	button.add_theme_stylebox_override("focus", hover)
+	button.add_theme_color_override("font_color", TEXT)
+	button.add_theme_color_override("font_hover_color", Color(0.94, 0.97, 1.0))
+	button.add_theme_color_override("font_pressed_color", Color(0.86, 0.93, 1.0))
+	button.add_theme_color_override("font_hover_pressed_color", Color(0.94, 0.98, 1.0))
+
+
+func _make_speed_chip(text: String) -> Button:
+	var button := _make_dock_chip(text, 11)
+	button.custom_minimum_size = Vector2(40.0, 30.0)
+	_apply_slate_style(button)
+	return button
+
+
+func _make_grid(columns: int) -> GridContainer:
+	var grid := GridContainer.new()
+	grid.columns = columns
+	grid.add_theme_constant_override("h_separation", 5)
+	grid.add_theme_constant_override("v_separation", 4)
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	return grid
+
+
+func _section_label(text: String) -> Label:
+	var label := Label.new()
+	label.text = text
+	label.add_theme_font_size_override("font_size", 10)
+	label.add_theme_color_override("font_color", Color(DIM.r, DIM.g, DIM.b, 0.72))
+	return label
 
 
 func _make_stat_label(initial_text: String) -> Label:
 	var label := Label.new()
 	label.text = initial_text
-	label.add_theme_font_size_override("font_size", 12)
-	label.add_theme_color_override("font_color", Color(0.86, 0.87, 0.80))
+	label.add_theme_font_size_override("font_size", 10)
+	label.add_theme_color_override("font_color", Color(0.78, 0.82, 0.80))
+	label.add_theme_color_override("font_hover_color", TEXT)
+	label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	label.clip_text = true
 	return label
 
 
+# ---------------------------------------------------------------------------
+# Live data
+# ---------------------------------------------------------------------------
+
+
 func _refresh_render_stats() -> void:
-	var draw_calls := RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)
+	var draw_calls := RenderingServer.get_rendering_info(
+		RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME
+	)
 	# In Godot 4 this counter already reports triangles (not index primitives).
-	var primitives := RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)
-	_fps_label.text = "FPS %d" % Engine.get_frames_per_second()
-	_render_label.text = "Draw calls %s   Primitives %s   Triangles %s" % [
-		_format_int(draw_calls),
-		_format_int(primitives),
-		_format_int(primitives),
-	]
+	var primitives := RenderingServer.get_rendering_info(
+		RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME
+	)
+	if _fps_label != null:
+		_fps_label.text = "FPS %d" % Engine.get_frames_per_second()
+	if _render_label != null:
+		_render_label.text = "Draw calls %s   Primitives %s   Triangles %s" % [
+			_format_int(draw_calls),
+			_format_int(primitives),
+			_format_int(primitives),
+		]
 
 
 func set_scene_stats(
@@ -546,26 +890,49 @@ func set_scene_stats(
 	triangle_count: int,
 	document_hash: String = ""
 ) -> void:
-	_scene_label.text = "Blocks %s   Chunks %s   Tris %s" % [
-		_format_int(block_count),
-		_format_int(chunk_count),
-		_format_int(triangle_count),
-	]
-	_hash_label.text = "Layout hash %s" % (layout_hash if not layout_hash.is_empty() else "—")
-	_doc_hash_label.text = "Doc hash %s" % (document_hash if not document_hash.is_empty() else "—")
+	if _scene_label != null:
+		_scene_label.text = "Blocks %s   Chunks %s   Tris %s" % [
+			_format_int(block_count),
+			_format_int(chunk_count),
+			_format_int(triangle_count),
+		]
+	if _hash_label != null:
+		_hash_label.text = "Layout hash %s" % (
+			layout_hash if not layout_hash.is_empty() else "—"
+		)
+		_hash_label.tooltip_text = layout_hash
+	if _doc_hash_label != null:
+		_doc_hash_label.text = "Doc hash %s" % (
+			document_hash if not document_hash.is_empty() else "—"
+		)
+		_doc_hash_label.tooltip_text = document_hash
 
 
 func set_mode_label(mode_name: String) -> void:
-	_mode_label.text = mode_name
+	if _mode_label != null:
+		_mode_label.text = mode_name
+		_mode_label.tooltip_text = mode_name
 
 
-## Compact structural assessment readout. Passing shows the score line (plus a
-## warning count when informational findings remain); findings are listed up to
-## three, each fixable one with a one-click Fix button.
+## Highlight exactly one Castle chip (and release every sibling) without
+## re-emitting the pressed signal.
+func set_active_castle(mode_id: String) -> void:
+	_select_in(_castle_buttons, mode_id)
+
+
+func _select_in(buttons: Dictionary, active_id: String) -> void:
+	for key in buttons:
+		var button: Button = buttons[key]
+		button.set_pressed_no_signal(str(key) == active_id)
+
+
+## Compact structural score pill. Passing shows the score; findings are listed
+## inside the menu drawer (up to three) with one-click Fix buttons.
 func set_assessment(data: Dictionary) -> void:
 	if _assessment_label == null or _assessment_findings == null:
 		return
 	for child in _assessment_findings.get_children():
+		_assessment_findings.remove_child(child)
 		child.queue_free()
 
 	var score := int(data.get("score", 100))
@@ -574,19 +941,16 @@ func set_assessment(data: Dictionary) -> void:
 	var has_findings := findings is Array and not (findings as Array).is_empty()
 
 	if passed:
-		if has_findings:
-			_assessment_label.text = "Structure: %d/100 ✓ (%d warnings)" % [
-				score, (findings as Array).size(),
-			]
-		else:
-			_assessment_label.text = "Structure: %d/100 ✓" % score
-		_assessment_label.add_theme_color_override("font_color", Color(0.62, 0.88, 0.54))
-		if not has_findings:
-			_update_hud_size.call_deferred()
-			return
+		_assessment_label.text = "Structure %d ✓" % score
+		_assessment_label.add_theme_color_override("font_color", GOOD)
 	else:
-		_assessment_label.text = "Structure: %d/100 ✗" % score
-		_assessment_label.add_theme_color_override("font_color", Color(1.0, 0.55, 0.42))
+		_assessment_label.text = "Structure %d ✗" % score
+		_assessment_label.add_theme_color_override("font_color", BAD)
+
+	if _findings_section != null:
+		_findings_section.visible = has_findings
+	if has_findings and _findings_header != null:
+		_findings_header.text = "STRUCTURAL FINDINGS · %d" % (findings as Array).size()
 
 	if not (findings is Array):
 		_update_hud_size.call_deferred()
@@ -601,7 +965,7 @@ func set_assessment(data: Dictionary) -> void:
 		shown += 1
 
 		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 6)
+		row.add_theme_constant_override("separation", 5)
 
 		var message := Label.new()
 		var severity_name := str(finding.get("severity", "info"))
@@ -610,40 +974,41 @@ func set_assessment(data: Dictionary) -> void:
 			str(finding.get("message", finding.get("code", ""))),
 		]
 		message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		message.custom_minimum_size = Vector2(240.0, 0.0)
+		message.custom_minimum_size = Vector2(190.0, 0.0)
 		message.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		message.add_theme_font_size_override("font_size", 11)
+		message.add_theme_font_size_override("font_size", 10)
 		match severity_name:
 			"error":
-				message.add_theme_color_override("font_color", Color(1.0, 0.55, 0.42))
+				message.add_theme_color_override("font_color", BAD)
 			"warning":
-				message.add_theme_color_override("font_color", Color(0.96, 0.78, 0.36))
+				message.add_theme_color_override("font_color", WARN)
 			_:
 				message.add_theme_color_override("font_color", Color(0.78, 0.80, 0.72))
 		row.add_child(message)
 
 		if bool(finding.get("has_fix", false)):
-			var fix_button := Button.new()
-			fix_button.text = "Fix"
-			fix_button.focus_mode = Control.FOCUS_NONE
-			fix_button.custom_minimum_size = Vector2(42.0, 0.0)
+			var fix_button := _make_chip("Fix", true)
+			fix_button.custom_minimum_size = Vector2(38.0, 0.0)
 			fix_button.pressed.connect(
 				_on_fix_pressed.bind(str(finding.get("fix_json", "")))
 			)
 			row.add_child(fix_button)
 
 		_assessment_findings.add_child(row)
+	_fit_menu_scroll()
 	_update_hud_size.call_deferred()
 
 
-## Compact historian readout shown directly under the structural score.
+## Compact historian score in the pill; the full breakdown lives in a tooltip.
 func set_historian(data: Dictionary) -> void:
 	if _historian_label == null:
 		return
 	if data.is_empty():
-		_historian_label.text = "Historian: —"
+		_historian_label.text = "Historian —"
+		_historian_label.tooltip_text = ""
 		return
-	_historian_label.text = "Historian: %d/100 · Auth %d · Def %d · Dom %d" % [
+	_historian_label.text = "Historian %d" % int(data.get("overall_score", 0))
+	_historian_label.tooltip_text = "Historian %d/100 · Auth %d · Def %d · Dom %d" % [
 		int(data.get("overall_score", 0)),
 		int(data.get("authenticity_score", 0)),
 		int(data.get("defensive_score", 0)),
@@ -653,22 +1018,25 @@ func set_historian(data: Dictionary) -> void:
 
 ## Keep the style toggle in sync with the bridge's active pack.
 func set_style_selection(style_id: String) -> void:
-	if _style_buttons.has(style_id):
-		var button: Button = _style_buttons[style_id]
-		button.set_pressed_no_signal(true)
+	_select_in(_style_buttons, style_id)
+
+
+## Keep the site toggle in sync with the loaded site.
+func set_site_selection(site_id: String) -> void:
+	_select_in(_site_buttons, site_id)
 
 
 ## Reflect the active dollhouse cutaway mode and enable the plane slider only
 ## while a cut is active.
 func set_cutaway_mode(mode: int) -> void:
 	_cutaway_mode = mode
-	if _cutaway_buttons.has(mode):
-		var button: Button = _cutaway_buttons[mode]
-		button.set_pressed_no_signal(true)
+	_select_in(_cutaway_buttons, str(mode))
 	if _cutaway_slider != null:
 		_cutaway_slider.editable = mode > 0
 	if _cutaway_value_label != null:
 		_cutaway_value_label.text = "Cut —" if mode == 0 else _format_cutaway_value()
+	if _cutaway_slider_row != null:
+		_cutaway_slider_row.modulate.a = 1.0 if mode > 0 else 0.45
 
 
 ## Set the slider's usable range and current value without re-emitting, so the
@@ -695,19 +1063,23 @@ func get_cutaway_position() -> float:
 
 func set_build_front(value: float) -> void:
 	var clamped := clampf(value, 0.0, 1.0)
-	_slider.set_value_no_signal(clamped)
-	_front_label.text = "Build front %d%%" % roundi(clamped * 100.0)
+	if _slider != null:
+		_slider.set_value_no_signal(clamped)
+	if _front_label != null:
+		_front_label.text = "%d%%" % roundi(clamped * 100.0)
 
 
 func set_tool_status(text: String) -> void:
 	if _tool_status != null:
 		_tool_status.text = text
+		_tool_status.tooltip_text = text
 
 
 func set_playing(playing: bool) -> void:
 	_playing = playing
-	_play_button.set_pressed_no_signal(playing)
-	_play_button.text = "Pause" if playing else "Play"
+	if _play_button != null:
+		_play_button.set_pressed_no_signal(playing)
+		_play_button.text = "Pause" if playing else "Play"
 
 
 ## Select a construction-speed preset. 0.0 means "Instant" (snap to 1.0).
@@ -747,36 +1119,79 @@ func is_muted() -> bool:
 
 func show_error(message: String) -> void:
 	_error_label.text = message
+	_error_label.tooltip_text = message
 	_error_label.visible = true
 	_update_hud_size.call_deferred()
 
 
 func clear_error() -> void:
 	_error_label.text = ""
+	_error_label.tooltip_text = ""
 	_error_label.visible = false
 	_update_hud_size.call_deferred()
 
 
 func show_warning(message: String) -> void:
 	_warning_label.text = message
+	_warning_label.tooltip_text = message
 	_warning_label.visible = true
 	_update_hud_size.call_deferred()
 
 
 func clear_warning() -> void:
 	_warning_label.text = ""
+	_warning_label.tooltip_text = ""
 	_warning_label.visible = false
+	_update_hud_size.call_deferred()
+
+
+# ---------------------------------------------------------------------------
+# Signal handlers
+# ---------------------------------------------------------------------------
+
+
+func _on_menu_toggled(pressed: bool) -> void:
+	_apply_menu_open(pressed)
+
+
+func _on_score_pill_input(event: InputEvent) -> void:
+	if not (event is InputEventMouseButton):
+		return
+	var mouse := event as InputEventMouseButton
+	if mouse.button_index == MOUSE_BUTTON_LEFT and mouse.pressed:
+		_apply_menu_open(not _menu_drawer.visible)
+
+
+func _apply_menu_open(open: bool) -> void:
+	if _menu_toggle != null:
+		_menu_toggle.set_pressed_no_signal(open)
+		_menu_toggle.text = "Menu ▾" if open else "Menu ▸"
+	if _menu_drawer != null:
+		_menu_drawer.visible = open
+	if _menu_scroll != null:
+		_menu_scroll.visible = open
+	_update_hud_size.call_deferred()
+
+
+func _on_dev_toggled(pressed: bool) -> void:
+	if _dev_panel != null:
+		_dev_panel.visible = pressed
+	if _dev_toggle != null:
+		_dev_toggle.text = "Dev Stats ▾" if pressed else "Dev Stats ▸"
+	_update_hud_size.call_deferred()
 
 
 func _on_slider_value_changed(value: float) -> void:
-	_front_label.text = "Build front %d%%" % roundi(value * 100.0)
+	if _front_label != null:
+		_front_label.text = "%d%%" % roundi(value * 100.0)
 	build_front_changed.emit(value)
 
 
 func _on_play_toggled(pressed: bool) -> void:
 	_playing = pressed
-	_play_button.text = "Pause" if pressed else "Play"
-	if pressed and _slider.value >= 0.99:
+	if _play_button != null:
+		_play_button.text = "Pause" if pressed else "Play"
+	if pressed and _slider != null and _slider.value >= 0.99:
 		_slider.value = 0.0
 	playing_changed.emit(pressed)
 
@@ -792,8 +1207,13 @@ func _on_timelapse_pressed() -> void:
 
 func _on_mute_toggled(pressed: bool) -> void:
 	_muted = pressed
-	_mute_button.text = "Unmute" if pressed else "Mute"
+	if _mute_button != null:
+		_mute_button.text = "Unmute" if pressed else "Mute"
 	mute_toggled.emit(pressed)
+
+
+func _on_castle_pressed(mode: String) -> void:
+	mode_requested.emit(mode)
 
 
 func _on_showcase_pressed() -> void:
