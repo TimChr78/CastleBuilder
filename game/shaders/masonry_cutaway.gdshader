@@ -29,10 +29,10 @@ uniform float cutaway_band = 0.16;
 uniform vec4 cutaway_core_color : source_color = vec4(0.42, 0.37, 0.31, 1.0);
 
 // --- Limestone palette -------------------------------------------------
-uniform vec4 stone_light : source_color = vec4(0.80, 0.75, 0.63, 1.0);
-uniform vec4 stone_warm : source_color = vec4(0.69, 0.59, 0.44, 1.0);
-uniform vec4 stone_cool : source_color = vec4(0.55, 0.58, 0.57, 1.0);
-uniform vec4 mortar_color : source_color = vec4(0.47, 0.44, 0.38, 1.0);
+uniform vec4 stone_light : source_color = vec4(0.66, 0.61, 0.50, 1.0);
+uniform vec4 stone_warm : source_color = vec4(0.57, 0.49, 0.37, 1.0);
+uniform vec4 stone_cool : source_color = vec4(0.47, 0.49, 0.48, 1.0);
+uniform vec4 mortar_color : source_color = vec4(0.32, 0.30, 0.27, 1.0);
 // 0 = limestone ashlar, 1 = Baltic weathered red brick.
 uniform int material_palette = 0;
 // --- Baltic red brick palette ------------------------------------------
@@ -42,10 +42,10 @@ uniform vec4 brick_cool : source_color = vec4(0.42, 0.17, 0.13, 1.0);
 uniform vec4 brick_mortar : source_color = vec4(0.76, 0.72, 0.65, 1.0);
 // --- Nordic grey-rose granite palette (material_palette == 2) ----------
 // Cool weathered Bohus granite ashlar with warm feldspar and dark biotite.
-uniform vec4 granite_light : source_color = vec4(0.49, 0.50, 0.52, 1.0);
-uniform vec4 granite_warm : source_color = vec4(0.44, 0.42, 0.41, 1.0);
-uniform vec4 granite_cool : source_color = vec4(0.36, 0.39, 0.44, 1.0);
-uniform vec4 granite_mortar : source_color = vec4(0.68, 0.67, 0.65, 1.0);
+uniform vec4 granite_light : source_color = vec4(0.46, 0.48, 0.50, 1.0);
+uniform vec4 granite_warm : source_color = vec4(0.43, 0.43, 0.43, 1.0);
+uniform vec4 granite_cool : source_color = vec4(0.37, 0.40, 0.44, 1.0);
+uniform vec4 granite_mortar : source_color = vec4(0.20, 0.21, 0.22, 1.0);
 uniform float granite_fleck_strength : hint_range(0.0, 1.0) = 0.58;
 // Patinated copper-verdigris and warm Nordic red for intact granite roofs.
 uniform vec4 copper_patina : source_color = vec4(0.26, 0.50, 0.42, 1.0);
@@ -53,7 +53,7 @@ uniform vec4 nordic_roof_red : source_color = vec4(0.36, 0.18, 0.15, 1.0);
 // --- Medieval roof slate (shared by both palettes) ---------------------
 uniform vec4 slate_light : source_color = vec4(0.18, 0.21, 0.25, 1.0);
 uniform vec4 slate_dark : source_color = vec4(0.11, 0.13, 0.16, 1.0);
-uniform vec4 sky_fill_color : source_color = vec4(0.33, 0.45, 0.63, 1.0);
+uniform vec4 sky_fill_color : source_color = vec4(0.46, 0.50, 0.56, 1.0);
 uniform vec4 bounce_color : source_color = vec4(0.96, 0.66, 0.36, 1.0);
 
 // Warm key direction used only for the baked-looking bounce term. This is a
@@ -78,17 +78,17 @@ uniform float winter_frost : hint_range(0.0, 1.0) = 0.0;
 
 // --- Surface detail (metres) ------------------------------------------
 uniform float bevel_width : hint_range(0.0, 0.20) = 0.045;
-uniform float bevel_strength : hint_range(0.0, 2.0) = 0.90;
-uniform float mortar_width : hint_range(0.0, 0.05) = 0.012;
+uniform float bevel_strength : hint_range(0.0, 2.0) = 0.26;
+uniform float mortar_width : hint_range(0.0, 0.05) = 0.016;
 uniform float grain_scale : hint_range(0.1, 64.0) = 11.0;
 uniform float grain_strength : hint_range(0.0, 1.0) = 0.28;
 uniform float weathering_strength : hint_range(0.0, 2.0) = 0.80;
-uniform float sky_fill_strength : hint_range(0.0, 2.0) = 0.60;
-uniform float bounce_strength : hint_range(0.0, 2.0) = 0.45;
+uniform float sky_fill_strength : hint_range(0.0, 2.0) = 0.16;
+uniform float bounce_strength : hint_range(0.0, 2.0) = 0.12;
 // Ground level for the wet/damp course at the foot of the wall (metres).
 uniform float wet_base_y : hint_range(-50.0, 100.0) = 0.0;
 // Height over which dampness and moss fade out above the base (metres).
-uniform float damp_height : hint_range(0.2, 8.0) = 2.2;
+uniform float damp_height : hint_range(0.2, 8.0) = 2.8;
 
 // --- LOD shells --------------------------------------------------------
 // LOD1/LOD2 are single quads per element face whose UV spans the whole face,
@@ -97,10 +97,20 @@ uniform float damp_height : hint_range(0.2, 8.0) = 2.2;
 // world space, which also keeps courses continuous across chunk boundaries.
 // 0 = LOD0 full blocks (per-face UV), 1 = LOD1 shell, 2 = LOD2 massing proxy.
 instance uniform int lod_level = 0;
-// Defaults match keep-core's document course height (450 mm) and nominal
-// block width (950 mm), so the virtual courses line up with LOD0's real ones.
-uniform float lod_course_height : hint_range(0.10, 1.00) = 0.45;
-uniform float lod_block_width : hint_range(0.20, 2.00) = 0.95;
+// Larger historic courses than LOD0's 450 mm/950 mm brickwork: LOD shells sit
+// farther out, so expansive hand-laid granite blocks read better than a fine
+// tiled sheet, especially on curved tower drums.
+uniform float lod_course_height : hint_range(0.10, 1.00) = 0.58;
+uniform float lod_block_width : hint_range(0.20, 2.00) = 1.40;
+
+// --- Loop 16B: hardware-mipmapped ashlar textures ---------------------
+// When enabled, clean isotropic triplanar world-space UVs sample 16x
+// anisotropic mipmapped stone detail/normal maps. 7.5 m wide x 5.0 m tall
+// (massive ~0.83 m courses of 1700s fortress granite) stays 100% stretch-free on straight
+// walls AND curved tower drums, with zero screen-door shimmer at distance.
+uniform bool use_ashlar_textures = false;
+uniform sampler2D ashlar_normal_tex : hint_normal, repeat_enable, filter_linear_mipmap_anisotropic;
+uniform sampler2D ashlar_detail_tex : repeat_enable, filter_linear_mipmap_anisotropic;
 
 varying vec3 v_world_pos;
 varying vec3 v_world_normal;
@@ -155,23 +165,101 @@ float fbm3(vec3 p) {
 	return sum;
 }
 
+// Fine chisel-grain micro-relief. Three octaves are plenty for a normal-only
+// perturbation, and the finite-difference gradient is projected back into the
+// surface tangent plane so it never tilts the macro normal.
+float fbm3_micro(vec3 p) {
+	float sum = 0.0;
+	float amp = 0.5;
+	for (int i = 0; i < 3; i++) {
+		sum += amp * value_noise3(p);
+		p *= 2.03;
+		amp *= 0.5;
+	}
+	return sum;
+}
+
+vec3 stone_micro_normal(vec3 wp, vec3 wn, float footprint) {
+	float ms = grain_scale * 1.35;
+	float eps = 0.03;
+	float h0 = fbm3_micro(wp * ms);
+	float hx = fbm3_micro((wp + vec3(eps, 0.0, 0.0)) * ms);
+	float hy = fbm3_micro((wp + vec3(0.0, eps, 0.0)) * ms);
+	float hz = fbm3_micro((wp + vec3(0.0, 0.0, eps)) * ms);
+	vec3 grad = vec3(h0 - hx, h0 - hy, h0 - hz) / eps;
+	grad -= wn * dot(grad, wn);
+	// Fade to zero once one grain cell drops below half a pixel: no distant moiré.
+	float vis = 1.0 - smoothstep(0.18, 0.55, footprint * ms);
+	return grad * (0.14 * vis);
+}
+
 // Gentle weathering shared by both LOD pipelines:
 //   * damp darkening in the lowest ~2 m, strongest where the wall meets soil;
 //   * a cool, faintly mossy cast on north-facing masonry;
 //   * a warm fresh-mortar blush just behind the active construction lift.
-vec3 weathered_stone(vec3 albedo, vec3 wp, vec3 wn, float fresh_lift) {
+vec3 weathered_stone(vec3 albedo, vec3 wp, vec3 wn, float fresh_lift, out float contact_ao) {
 	float above_base = max(wp.y - wet_base_y, 0.0);
 	float damp = 1.0 - smoothstep(0.0, damp_height, above_base);
 	float north = smoothstep(0.0, 0.75, -wn.z);
 	float moss = damp * north;
+	float weather = clamp(weathering_strength, 0.0, 2.0);
 
-	albedo *= 1.0 - damp * 0.15 * weathering_strength;
+	// Broad macro stone mottling (~7 m cells). This is the large-scale tonal
+	// life that keeps a tower drum from reading as one flat CAD surface even
+	// after the per-block tint has been compressed toward the mean.
+	float macro = fbm3(wp * 0.14 + vec3(4.1, 2.3, 8.7));
+	albedo *= mix(0.88, 1.08, macro);
+
+	// --- World-space organic mineral warmth -----------------------------
+	// The per-block checkerboard is replaced by multi-metre mineral patches:
+	// warm feldspar/ochre drifts against cool damp slate hollows, each powering
+	// only +/-10% natural stone variation. Nothing here is block-sized, so a
+	// curved tower drum reads as real weathered granite rather than a tiled
+	// sheet of pixels.
+	float macro_warm = fbm3(wp * 0.22 + vec3(3.1, 7.4, 1.9));
+	float med_var = fbm3(wp * 0.85 + vec3(13.2, 2.7, 9.1));
+	float warm_patch = smoothstep(0.30, 0.74, macro_warm * 0.65 + med_var * 0.35);
+	albedo = mix(albedo, albedo * vec3(1.10, 1.045, 0.92), warm_patch * 0.30);
+	float cool_patch = smoothstep(0.32, 0.76, (1.0 - macro_warm) * 0.60 + med_var * 0.40);
+	albedo = mix(albedo, albedo * vec3(0.92, 0.97, 1.08), cool_patch * 0.28);
+
+	// Subtle warm mossy-grass bounce where the wall meets the meadow, so the
+	// base feels grounded into the turf instead of floating on it.
+	albedo = mix(albedo, albedo * vec3(1.06, 1.02, 0.86), damp * 0.22);
+
+	// Crisp vertical rain streaks carrying dirt down the wall below parapets
+	// and copings. The field varies fast in XZ and slowly in Y, so the streaks
+	// stay strictly vertical: never horizontal smeared bands.
+	float streak_field = fbm3(vec3(wp.x * 2.4, wp.y * 0.16, wp.z * 2.4) + 5.0);
+	float rain_streaks = smoothstep(0.54, 0.72, streak_field);
+	albedo *= 1.0 - rain_streaks * 0.30 * weather;
+
+	// Damp dirt band at the foot of the wall, strongest where the wall meets
+	// soil. This is the band that stops the base reading like a clean CAD solid.
+	albedo *= 1.0 - damp * 0.28 * weather;
+	// Mossy earth tint over the lowest 1.5 m above the wet base. Applied as a
+	// tint ratio over the stone albedo (mossy earth is darker and greener than
+	// the granite, never a bright band pasted onto the plinth).
+	float ground_band = 1.0 - smoothstep(0.0, 1.5, above_base);
+	vec3 mossy_earth = albedo * vec3(0.74, 0.80, 0.68);
+	albedo = mix(
+		albedo,
+		mossy_earth,
+		ground_band * damp * 0.42 * weather
+	);
+	// Strong 0.0-2.0 m ground-contact AO band so walls sit with weighty contact
+	// shadow on the terrain, not floating above it.
+	contact_ao = mix(0.54, 1.0, smoothstep(0.0, 2.0, above_base));
+	albedo *= contact_ao;
+	// Subtle dirt/moss gathers in the same contact band.
+	albedo *= mix(vec3(1.0), vec3(0.84, 0.90, 0.78), (1.0 - contact_ao) * 0.55);
+
 	albedo = mix(
 		albedo,
 		albedo * vec3(0.86, 0.97, 0.90),
-		north * 0.30 * weathering_strength
+		north * 0.30 * weather
 	);
-	albedo *= 1.0 - moss * 0.10 * weathering_strength;
+	albedo *= 1.0 - moss * 0.10 * weather;
 	albedo = mix(
 		albedo,
 		albedo * vec3(1.05, 1.01, 0.95) + vec3(0.045, 0.040, 0.030),
@@ -207,27 +295,98 @@ vec3 palette_mortar() {
 	return mortar_color.rgb;
 }
 
+// --- Hardware-mipmapped ashlar sampling (Loop 16B) --------------------
+// Isotropic triplanar world-space UVs at 7.5 m wide x 5.0 m tall: massive
+// authentic 1700s Bohuslän granite ashlar (~0.83 m tall x ~2.1 m wide blocks)
+// instead of small modern bricks. The same on-surface scale is used by every
+// projection, so straight walls, oblique facets and curved tower drums are
+// all 100% stretch-free with no seam, and the anisotropic mip chain kills
+// screen-door aliasing at every distance (including grazing rear walls).
+const vec2 ASHLAR_TEX_SCALE = vec2(1.0 / 7.5, 1.0 / 5.0);
+
+vec3 ashlar_triplanar_weights(vec3 wn) {
+	vec3 w = pow(abs(wn), vec3(6.0));
+	return w / max(w.x + w.y + w.z, 1e-5);
+}
+
+vec4 triplanar_ashlar_detail(vec3 wp, vec3 wn) {
+	vec3 w = ashlar_triplanar_weights(wn);
+	vec4 dx = texture(ashlar_detail_tex, wp.zy * ASHLAR_TEX_SCALE);
+	vec4 dy = texture(ashlar_detail_tex, wp.xz * ASHLAR_TEX_SCALE);
+	vec4 dz = texture(ashlar_detail_tex, wp.xy * ASHLAR_TEX_SCALE);
+	return dx * w.x + dy * w.y + dz * w.z;
+}
+
+// Whiteout/UDN triplanar tangent projection. Each projection rebuilds its
+// world-space normal from the decoded tangent-space map plus the geometric
+// normal, so every stone course and beveled block edge carries real relief.
+vec3 triplanar_ashlar_normal(vec3 wp, vec3 wn) {
+	vec3 w = ashlar_triplanar_weights(wn);
+	vec3 nx = texture(ashlar_normal_tex, wp.zy * ASHLAR_TEX_SCALE).xyz * 2.0 - 1.0;
+	vec3 ny = texture(ashlar_normal_tex, wp.xz * ASHLAR_TEX_SCALE).xyz * 2.0 - 1.0;
+	vec3 nz = texture(ashlar_normal_tex, wp.xy * ASHLAR_TEX_SCALE).xyz * 2.0 - 1.0;
+	nx = vec3(nx.xy + wn.zy, abs(nx.z) * wn.x);
+	ny = vec3(ny.xy + wn.xz, abs(ny.z) * wn.y);
+	nz = vec3(nz.xy + wn.xy, abs(nz.z) * wn.z);
+	return normalize(nx * w.x + ny * w.y + nz * w.z);
+}
+
 // Roof tile colouring. Both classic palettes keep the cool slate tiles;
 // Nordic granite (Bohus) gets authentic weathered clay pantiles — muted
 // red-ochre and brownish terracotta, never neon orange — so the intact Great
 // Hall, Chapel and Kitchen gables sit warmly above the cool granite walls.
-vec3 roof_albedo(float tintv, float seedv, float grainv, float patchv, vec3 wp) {
+vec3 roof_albedo(float tintv, float seedv, float grainv, float patchv, vec3 wp, out float roof_rough) {
 	vec3 slate_albedo = mix(slate_dark.rgb, slate_light.rgb, smoothstep(0.12, 0.92, tintv));
 	slate_albedo *= 0.88 + (seedv - 0.5) * 0.24;
 	slate_albedo *= mix(1.0, 0.82 + 0.36 * grainv, grain_strength * 0.7);
+	roof_rough = 0.62;
 	if (material_palette == 2) {
-		// Weathered Nordic clay pantiles. These exact tones are shared with the
-		// LOD1/LOD2 shells so the cruciform roofs stay vivid at plan altitude.
-		vec3 tile_light = vec3(0.42, 0.22, 0.17);
-		vec3 tile_dark = vec3(0.33, 0.17, 0.14);
+		// Deep fired terracotta. These are raw linear values on Forward+, so
+		// they render as authentic rich burnt clay (#9a4b33) under ACES rather
+		// than the pale pinkish salmon that high sRGB-ish reds turn into.
+		vec3 tile_light = vec3(0.28, 0.085, 0.042);
+		vec3 tile_dark = vec3(0.16, 0.045, 0.024);
 		vec3 clay = mix(tile_dark, tile_light, smoothstep(0.10, 0.90, tintv));
-		clay *= 0.86 + (seedv - 0.5) * 0.30;
-		// Fine fired-clay grain at a much higher frequency than the ashlar.
+		clay *= 0.90 + (seedv - 0.5) * 0.20;
+		// Fine fired-clay grain at a much higher spatial frequency than the
+		// ashlar grain, so pantiles read as fired clay rather than painted red panels.
 		float tile_grain = fbm3(wp * (grain_scale * 3.4) + vec3(3.0, 7.0, 1.0));
 		clay *= mix(1.0, 0.86 + 0.28 * tile_grain, 0.60);
 		clay *= mix(1.0, 0.80 + 0.38 * grainv, grain_strength * 0.7);
-		// Weathered ochre patches break up uniform red batches.
-		clay = mix(clay, vec3(0.40, 0.24, 0.17), smoothstep(0.55, 0.85, patchv) * 0.28);
+		// Weathered earthy patches break up uniform red batches.
+		clay = mix(clay, vec3(0.26, 0.16, 0.11), smoothstep(0.55, 0.85, patchv) * 0.28);
+
+		// --- Overlapping pantile ribs -----------------------------------
+		// Vertical tile channels plus horizontal course-overlap shadows. Both
+		// are band-limited with fwidth so a 130 m plan view averages them into
+		// flat terracotta instead of shimmering.
+		float course_f = wp.y / 0.34;
+		float course_frac = fract(course_f);
+		float course_px = fwidth(course_f);
+		float course_shadow = 1.0 - smoothstep(0.0, 0.085 + course_px * 1.4, course_frac);
+		course_shadow *= 1.0 - smoothstep(0.22, 0.55, course_px);
+		// The bottom sliver of each tile row sits in the shadow of the tile
+		// below it: a dark eave line that gives the courses real 3D relief.
+		float eave = 1.0 - smoothstep(0.0, 0.18, course_frac);
+		eave *= 1.0 - smoothstep(0.22, 0.55, course_px);
+
+		float channel_f = (wp.x + wp.z * 0.85) / 0.24;
+		float channel_px = fwidth(channel_f);
+		float channel = 0.5 + 0.5 * sin(channel_f * 6.2831853);
+		float rib_vis = 1.0 - smoothstep(0.22, 0.55, channel_px);
+		float rib = mix(0.5, channel, rib_vis);
+		float trough = (1.0 - rib) * rib_vis;
+
+		// Sun-baked terracotta crowns, darker crevice lows and a faint olive
+		// lichen patina gathering in the shaded channels.
+		clay = mix(clay, clay * vec3(1.12, 1.05, 0.95), rib * 0.30 * rib_vis);
+		clay = mix(clay, clay * vec3(0.72, 0.70, 0.72), trough * 0.55);
+		clay *= 1.0 - course_shadow * 0.68;
+		clay *= 1.0 - eave * 0.20;
+		clay = mix(clay, vec3(0.30, 0.33, 0.22), trough * 0.14 * smoothstep(0.35, 0.85, patchv));
+
+		// Slightly less flat than raw clay: ridge crowns catch a little sheen.
+		roof_rough = mix(0.76, 0.62, clamp(rib * rib_vis, 0.0, 1.0) * 0.75);
 		slate_albedo = clay;
 	}
 	return slate_albedo;
@@ -282,6 +441,9 @@ void fragment() {
 		// --- World-space coursed ashlar for simplified LOD shells ---------
 		vec3 wp = v_world_pos;
 		vec3 wn = normalize(v_world_normal);
+		// LOD shells keep the roof-tile flag in CUSTOM0.a.
+		bool is_roof = v_custom.a < 0.0;
+		bool ashlar_surface = use_ashlar_textures && !is_roof;
 
 		float grain = fbm3(wp * grain_scale);
 		float patches = fbm3(wp * (grain_scale * 0.17) + vec3(7.1, 3.7, 11.3));
@@ -301,13 +463,17 @@ void fragment() {
 		// Running bond: alternating courses shift by half a block.
 		float row_f = v_m / lod_course_height;
 		float row = floor(row_f);
-		float col_f = u_m / lod_block_width + mod(row, 2.0) * 0.5;
+		// Per-row stone-length jitter: hand-laid granite courses are never a
+		// uniform tiled sheet, so each course stretches or shrinks its nominal
+		// block width by up to ±18%.
+		float row_width = lod_block_width * (0.82 + 0.36 * hash21(vec2(row, 13.7)));
+		float col_f = u_m / row_width + mod(row, 2.0) * 0.5;
 		float col = floor(col_f);
 		vec2 cfrac = vec2(fract(col_f), fract(row_f));
 		vec2 cell = vec2(col, row);
 
 		float edge_m = min(
-			min(cfrac.x, 1.0 - cfrac.x) * lod_block_width,
+			min(cfrac.x, 1.0 - cfrac.x) * row_width,
 			min(cfrac.y, 1.0 - cfrac.y) * lod_course_height
 		);
 
@@ -315,19 +481,37 @@ void fragment() {
 		// fades detail once joints/bevels fall below a pixel, so far LOD2 shells
 		// soften into warm limestone instead of moiré-shimmering.
 		float aa_m = max(
-			fwidth(col_f) * lod_block_width, fwidth(row_f) * lod_course_height
+			fwidth(col_f) * row_width, fwidth(row_f) * lod_course_height
 		);
 		aa_m = max(aa_m, 1e-4);
 
-		float joint_visible = 1.0 - smoothstep(1.0, 3.0, aa_m / max(mortar_width, 1e-5));
+		float joint_visible = 1.0 - smoothstep(0.45, 1.45, aa_m / max(mortar_width, 1e-5));
 		float mortar = 1.0 - smoothstep(
 			mortar_width * 0.5, mortar_width * 0.5 + aa_m * 0.75, edge_m
 		);
 		mortar *= joint_visible;
+		// Camera-distance mortar fade: joints stay crisp on close towers and
+		// dissolve into cohesive weathered stone at hero distance, killing the
+		// mid-distance screen-door shimmer.
+		mortar *= 1.0 - smoothstep(26.0, 58.0, length(wp - CAMERA_POSITION_WORLD));
+		// When mipmapped textures are active the texture's G channel carries
+		// the recessed mortar joint, so retire the procedural un-mipmapped
+		// joint entirely (no double darkening, no screen-door dots).
+		if (use_ashlar_textures) {
+			mortar = 0.0;
+		}
 
 		float bevel_visible = 1.0 - smoothstep(0.5, 1.5, aa_m / max(bevel_width, 1e-5));
 		float bevel = 1.0 - smoothstep(0.0, max(bevel_width, aa_m), edge_m);
 		bevel *= bevel_visible;
+		// Smoothly retire the bevel relief between 18 m and 45 m. Curved tower
+		// drums were reading as a low-res pixel checkerboard because every
+		// shell cell carried a strong bevel normal; at medium distance the drum
+		// should read as smooth dressed cylindrical masonry instead.
+		bevel *= 1.0 - smoothstep(18.0, 45.0, length(wp - CAMERA_POSITION_WORLD));
+		if (use_ashlar_textures) {
+			bevel = 0.0;
+		}
 
 		// Bevel tangent frame follows the same projection as the coursing.
 		vec3 axis_u = mix(vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0), along_x);
@@ -341,22 +525,28 @@ void fragment() {
 		// same job implicitly, but shells have no per-block UVs to derive from.
 		vec3 bevel_view = (VIEW_MATRIX * vec4(bevel_world, 0.0)).xyz;
 		NORMAL = normalize(NORMAL + bevel_view * bevel * bevel_strength);
+		if (ashlar_surface) {
+			// Real mipmapped course/bevel relief on vertical walls; upward
+			// parapet tops read as clean dressed flagstone with zero crosshatch.
+			float ashlar_n = abs(wn.y) > 0.7 ? 0.0 : -0.50;
+			vec3 n_tex_w = triplanar_ashlar_normal(wp, wn);
+			vec3 n_tex_t = n_tex_w - wn * dot(n_tex_w, wn);
+			NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(n_tex_t, 0.0)).xyz * ashlar_n);
+		} else {
+			vec3 micro = stone_micro_normal(wp, wn, aa_m);
+			NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(micro, 0.0)).xyz);
+		}
 
-		// Per-virtual-stone warm/cool tint and brightness, matching LOD0's
-		// 0.15..0.90 tint palette and 0.12 seed brightness variation. Tint
-		// cells are block-sized, so they stay meaningful much further out than
-		// mortar or grain; only soften once a block is a few pixels across.
+		// Per-virtual-stone tint and brightness, compressed hard toward the
+		// mean so a curved tower drum never reads as a checkerboard. Organic
+		// variety now comes from the world-space mineral patches below.
 		float h_tint = hash21(cell);
 		float h_bright = hash21(cell + vec2(31.7, 7.3));
 		float far_soft = smoothstep(0.12, 0.50, aa_m);
-		// Bohus granite shows wide warm/cool tonal spread, but its per-block
-		// brightness swing is only +/-6%: a strong swing reads as a Minecraft
-		// checkerboard once a whole tower drum fits on screen. Brightness and
-		// course banding are also blended toward the mean granite tone with
-		// distance (40..120 m) so far shells read as cohesive weathered stone.
-		float bright_amp = (material_palette == 2) ? 0.06 : 0.12;
-		float course_amp = (material_palette == 2) ? 0.06 : 0.10;
+		float bright_amp = 0.025;
+		float course_amp = 0.03;
 		float cell_tint = mix(mix(0.10, 0.95, h_tint), 0.52, far_soft);
+		cell_tint = mix(0.5, cell_tint, 0.12);
 		float cell_bright = mix(1.0 + (h_bright - 0.5) * bright_amp, 1.0, far_soft);
 		float course_var = 1.0 + (hash21(vec2(row, 7.0)) - 0.5) * course_amp;
 		float view_dist = length(wp - CAMERA_POSITION_WORLD);
@@ -375,17 +565,23 @@ void fragment() {
 		vec3 stone = mix(pal_cool, pal_warm, smoothstep(0.12, 0.92, cell_tint));
 		stone = mix(pal_light, stone, 0.55);
 		stone *= cell_bright * course_var;
+		if (!ashlar_surface) {
+			if (!ashlar_surface) {
 		stone *= mix(1.0, 0.78 + 0.42 * grain_mix, grain_strength);
+	}
+		}
 		stone *= mix(vec3(1.0), vec3(0.86, 0.90, 0.80), age * 0.55);
-		stone *= 1.0 - streaks * 0.32 * weathering_strength;
-		if (material_palette == 2) {
+		if (material_palette == 2 && !ashlar_surface) {
 			// Slightly stronger granite mineral flecks: quartz highlights and
-			// dark biotite specks break up the ashlar at close range.
+			// dark biotite specks break up the ashlar at close range. Parapet
+			// coping top faces are damped so they do not look gritty next to
+			// the wall faces they cap.
 			float fleck = fbm3(wp * (grain_scale * 3.1) + vec3(19.0, 7.0, 2.0));
 			float bright_spot = smoothstep(0.58, 0.76, fleck);
 			float dark_spot = smoothstep(0.30, 0.46, fleck) * (1.0 - bright_spot);
-			stone = mix(stone, granite_light.rgb * 1.10, bright_spot * granite_fleck_strength * 0.55);
-			stone = mix(stone, granite_cool.rgb * 0.78, dark_spot * granite_fleck_strength * 0.50);
+			float fleck_amp = granite_fleck_strength * mix(1.0, 0.45, step(0.7, wn.y));
+			stone = mix(stone, granite_light.rgb * 1.10, bright_spot * fleck_amp * 0.55);
+			stone = mix(stone, granite_cool.rgb * 0.78, dark_spot * fleck_amp * 0.50);
 		}
 
 		vec3 granite_mean = mix(pal_light, mix(pal_warm, pal_cool, 0.5), 0.5);
@@ -395,14 +591,25 @@ void fragment() {
 		// LOD shells keep the roof-tile flag in CUSTOM0.a. Roofs take the exact
 		// same roof_albedo() path as LOD0 so the weathered clay pantiles stay
 		// unmistakably red from a 120 m bird's-eye plan view.
-		bool is_roof = v_custom.a < 0.0;
 		vec3 albedo;
+		float roof_rough = 0.62;
 		if (is_roof) {
-			albedo = roof_albedo(cell_tint, hash21(cell + vec2(11.9, 5.3)), grain_mix, patches, wp);
+			albedo = roof_albedo(cell_tint, hash21(cell + vec2(11.9, 5.3)), grain_mix, patches, wp, roof_rough);
 		} else {
-			albedo = mix(stone, joint, mortar * 0.92);
+			albedo = mix(stone, joint, mortar * 0.78);
 		}
-		albedo = weathered_stone(albedo, wp, wn, fresh_lift);
+		if (ashlar_surface) {
+			// Mipmapped stone detail: G = mortar/crevice (vertical walls only so
+			// parapet tops stay clean flagstone), B = per-block variation (+/-12%),
+			// A = subtle mineral grain (damped so blocks never read like fabric).
+			vec4 d = triplanar_ashlar_detail(wp, wn);
+			float wall_mask = 1.0 - smoothstep(0.65, 0.85, abs(wn.y));
+			albedo = mix(albedo, palette_mortar() * (0.88 + 0.24 * d.b), (1.0 - d.g) * 0.58 * wall_mask);
+			albedo *= 1.0 + (d.b - 0.5) * 0.24 * mix(0.35, 1.0, wall_mask);
+			albedo *= mix(1.0, 0.94 + 0.12 * d.a, 0.40);
+		}
+		float contact_ao = 1.0;
+		albedo = weathered_stone(albedo, wp, wn, fresh_lift, contact_ao);
 
 		ALBEDO = albedo;
 		ROUGHNESS = clamp(
@@ -410,12 +617,15 @@ void fragment() {
 			- streaks * 0.10 * weathering_strength,
 			0.0, 1.0
 		);
+		if (is_roof) {
+			ROUGHNESS = clamp(roof_rough, 0.0, 1.0);
+		}
 		SPECULAR = 0.32;
 		METALLIC = 0.0;
 
 		float baked_ao = clamp(v_color.r, 0.0, 1.0);
-		AO = clamp(baked_ao * (1.0 - 0.45 * mortar), 0.0, 1.0);
-		AO_LIGHT_AFFECT = 0.35;
+		AO = clamp(baked_ao * (1.0 - 0.62 * mortar) * contact_ao, 0.0, 1.0);
+		AO_LIGHT_AFFECT = 0.48;
 
 		float up = clamp(wn.y * 0.5 + 0.5, 0.0, 1.0);
 		float sky_vis = mix(0.35, 1.0, up);
@@ -430,6 +640,9 @@ void fragment() {
 		// --- LOD0: per-block UV bevel/mortar pipeline (unchanged) ----------
 		vec2 uv = UV;
 	vec4 custom = v_custom;
+	// Roof tiles carry a negative encoded height; only real wall/plinth
+	// surfaces take the mipmapped ashlar stone detail.
+	bool ashlar_surface = use_ashlar_textures && custom.a >= 0.0;
 
 	// Blocks may be different sizes, so convert UV distance to metres using the
 	// per-block dimensions. Roof tiles encode their height as a negative value,
@@ -453,7 +666,7 @@ void fragment() {
 	float aa_edge = max(aa_m.x, aa_m.y);
 
 	float mortar_visible = 1.0 - smoothstep(
-		1.0, 3.0, aa_edge / max(mortar_width, 1e-5)
+		0.45, 1.45, aa_edge / max(mortar_width, 1e-5)
 	);
 	// Widening the transition by the pixel footprint keeps the joint's true
 	// width up close while averaging it away once it falls below a pixel.
@@ -463,6 +676,14 @@ void fragment() {
 		edge_distance
 	);
 	mortar *= mortar_visible;
+	// Camera-distance mortar fade: crisp joints on close towers (20-45 m) and
+	// a seamless weathered stone surface at hero distance (70-95 m).
+	mortar *= 1.0 - smoothstep(26.0, 58.0, length(v_world_pos - CAMERA_POSITION_WORLD));
+	// With mipmapped textures active the G channel supplies the recessed
+	// mortar joint, so retire the procedural un-mipmapped joint entirely.
+	if (use_ashlar_textures) {
+		mortar = 0.0;
+	}
 
 	float bevel_visible = 1.0 - smoothstep(
 		0.35, 1.0, aa_edge / max(bevel_width, 1e-5)
@@ -494,11 +715,29 @@ void fragment() {
 
 	vec2 bevel_dir = uv * 2.0 - 1.0;
 	vec3 bevel_normal = tangent * bevel_dir.x + bitangent * bevel_dir.y;
+	// Fade the bevel relief out between 18 m and 45 m so curved tower drums
+	// read as smooth dressed cylindrical masonry instead of a stepped pixel
+	// grid at medium distance.
+	bevel *= 1.0 - smoothstep(18.0, 45.0, length(v_world_pos - CAMERA_POSITION_WORLD));
+	if (use_ashlar_textures) {
+		bevel = 0.0;
+	}
 	NORMAL = normalize(NORMAL + bevel_normal * bevel * bevel_strength);
 
 	// --- Procedural limestone grain, mottling and weathering streaks ---
 	vec3 wp = v_world_pos;
 	vec3 wn = normalize(v_world_normal);
+	if (ashlar_surface) {
+		// Real mipmapped course/bevel relief. Upward-facing parapet tops get a
+		// gentle 0.22 strength so coping stays crisp with zero speckle.
+		float ashlar_n = abs(wn.y) > 0.7 ? 0.0 : -0.50;
+		vec3 n_tex_w = triplanar_ashlar_normal(wp, wn);
+		vec3 n_tex_t = n_tex_w - wn * dot(n_tex_w, wn);
+		NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(n_tex_t, 0.0)).xyz * ashlar_n);
+	} else {
+		vec3 micro = stone_micro_normal(wp, wn, aa_edge);
+		NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(micro, 0.0)).xyz);
+	}
 	float grain = fbm3(wp * grain_scale);
 	float patches = fbm3(wp * (grain_scale * 0.17) + vec3(7.1, 3.7, 11.3));
 	float streak_field = fbm3(vec3(wp.x * 1.8, wp.y * 0.22, wp.z * 1.8) + 5.0);
@@ -517,11 +756,16 @@ void fragment() {
 	// --- Per-vertex data ---
 	float baked_ao = clamp(v_color.r, 0.0, 1.0);
 	float tint = clamp(v_color.g, 0.0, 1.0);
+	// Compress the per-block tint hard toward the mean stone tone (12% for
+	// both palettes) so individual 0.5 m blocks no longer read as a pixel
+	// checkerboard around curved tower drums at 30-60 m.
+	tint = mix(0.5, tint, 0.12);
 	float seed = clamp(v_color.a, 0.0, 1.0);
-	// Weathered Bohus granite varies warmly block-to-block, but its per-block
-	// brightness swing is only +/-6% so tower drums never checkerboard.
-	float bright_amp = (material_palette == 2) ? 0.06 : 0.12;
-	float course_amp = (material_palette == 2) ? 0.06 : 0.10;
+	// Per-block brightness and course banding are reduced to whisper-quiet
+	// amplitudes: the checkerboard is gone, and the broad world-space mineral
+	// patches in weathered_stone() carry the visible stone variation instead.
+	float bright_amp = 0.025;
+	float course_amp = 0.03;
 	float course_var = 1.0 + (hash21(vec2(custom.g, 5.3)) - 0.5) * course_amp;
 	float granite_mean_blend = (material_palette == 2)
 		? smoothstep(40.0, 120.0, length(wp - CAMERA_POSITION_WORLD)) * 0.85
@@ -536,43 +780,60 @@ void fragment() {
 	stone = mix(pal_light, stone, 0.55);
 	stone *= 1.0 + (seed - 0.5) * bright_amp;
 	stone *= course_var;
-	stone *= mix(1.0, 0.78 + 0.42 * grain_mix, grain_strength);
+	if (!ashlar_surface) {
+		stone *= mix(1.0, 0.78 + 0.42 * grain_mix, grain_strength);
+	}
 	stone *= mix(vec3(1.0), vec3(0.86, 0.90, 0.80), age * 0.55);
-	stone *= 1.0 - streaks * 0.32 * weathering_strength;
-	if (material_palette == 2) {
+	if (material_palette == 2 && !ashlar_surface) {
 		// Slightly stronger granite mineral flecks: quartz highlights and
-		// dark biotite specks break up the ashlar at close range.
+		// dark biotite specks break up the ashlar at close range. Parapet
+		// coping top faces are damped so they do not look gritty next to the
+		// wall faces they cap.
 		float fleck = fbm3(wp * (grain_scale * 3.1) + vec3(19.0, 7.0, 2.0));
 		float bright_spot = smoothstep(0.58, 0.76, fleck);
 		float dark_spot = smoothstep(0.30, 0.46, fleck) * (1.0 - bright_spot);
-		stone = mix(stone, granite_light.rgb * 1.10, bright_spot * granite_fleck_strength * 0.55);
-		stone = mix(stone, granite_cool.rgb * 0.78, dark_spot * granite_fleck_strength * 0.50);
+		float fleck_amp = granite_fleck_strength * mix(1.0, 0.45, step(0.7, wn.y));
+		stone = mix(stone, granite_light.rgb * 1.10, bright_spot * fleck_amp * 0.55);
+		stone = mix(stone, granite_cool.rgb * 0.78, dark_spot * fleck_amp * 0.50);
 	}
 
 	vec3 granite_mean = mix(pal_light, mix(pal_warm, pal_cool, 0.5), 0.5);
 	stone = mix(stone, granite_mean, granite_mean_blend);
 
 	vec3 joint = pal_mortar * (0.85 + 0.30 * patches_mix);
-	vec3 albedo = mix(stone, joint, mortar * 0.92);
+	vec3 albedo = mix(stone, joint, mortar * 0.78);
 
 	// Explicit roof flag: only blocks the generator tagged as slate carry the
 	// negative encoded height. Short bricks and gatehouse courses stay stone.
 	// Nordic granite roofs weather into copper-verdigris and warm red slate.
 	float slate = (custom.a < 0.0) ? 1.0 : 0.0;
-	vec3 slate_albedo = roof_albedo(tint, seed, grain_mix, patches_mix, wp);
+	float roof_rough = 0.62;
+	vec3 slate_albedo = roof_albedo(tint, seed, grain_mix, patches_mix, wp, roof_rough);
 	albedo = mix(albedo, slate_albedo, slate);
-	albedo = weathered_stone(albedo, wp, wn, fresh_lift);
+	if (ashlar_surface) {
+		// Mipmapped stone detail: G = mortar/crevice (vertical walls only so
+		// parapet tops stay clean flagstone), B = per-block variation (+/-12%),
+		// A = subtle mineral grain (damped so blocks never read like fabric).
+		vec4 d = triplanar_ashlar_detail(wp, wn);
+		float wall_mask = 1.0 - smoothstep(0.65, 0.85, abs(wn.y));
+		albedo = mix(albedo, palette_mortar() * (0.88 + 0.24 * d.b), (1.0 - d.g) * 0.58 * wall_mask);
+		albedo *= 1.0 + (d.b - 0.5) * 0.24 * mix(0.35, 1.0, wall_mask);
+		albedo *= mix(1.0, 0.94 + 0.12 * d.a, 0.40);
+	}
+	float contact_ao = 1.0;
+	albedo = weathered_stone(albedo, wp, wn, fresh_lift, contact_ao);
 
 	ALBEDO = albedo;
 	ROUGHNESS = clamp(0.58 + 0.16 * grain_mix + 0.18 * mortar + 0.12 * age - streaks * 0.10 * weathering_strength, 0.0, 1.0);
+	ROUGHNESS = mix(ROUGHNESS, clamp(roof_rough, 0.0, 1.0), slate);
 	SPECULAR = 0.32;
 	METALLIC = 0.0;
 
 	// Baked AO is applied exactly once, through Godot's AO output. Keeping it out
 	// of ALBEDO and EMISSION avoids the triple-darkening that crushed shadowed
 	// vertical faces to black; AO_LIGHT_AFFECT keeps some sky-fill on them.
-	AO = clamp(baked_ao * (1.0 - 0.45 * mortar), 0.0, 1.0);
-	AO_LIGHT_AFFECT = 0.35;
+	AO = clamp(baked_ao * (1.0 - 0.62 * mortar) * contact_ao, 0.0, 1.0);
+	AO_LIGHT_AFFECT = 0.48;
 
 	// --- Sky fill + warm directional bounce (no dynamic GI needed) ---
 	float up = clamp(wn.y * 0.5 + 0.5, 0.0, 1.0);

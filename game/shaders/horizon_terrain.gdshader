@@ -1,0 +1,122 @@
+// Keepwright — painterly horizon valley terrain.
+//
+// HorizonRing is a ring of low hills and riverbanks built in code; its vertex
+// COLOR carries the authored sRGB valley palette (riverbank, meadow, woodland,
+// ridge). This shader layers two very low-frequency world-space fields on top
+// so the distant land reads as a rich Nordic valley of pine-floor shadow,
+// olive meadow clearings, mossy hilltops and dark wet banks instead of a flat
+// painted sheet. Both fields are band-limited by the screen-space pixel
+// footprint, so there is zero shimmer even from the high plan view.
+//
+// Rendering contract: the mesh supplies only POSITION, NORMAL and COLOR. No
+// UVs, no per-frame uniforms, and no dynamic branch on materials.
+
+shader_type spatial;
+render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
+
+varying vec3 v_world_pos;
+varying vec3 v_world_normal;
+
+float hash12(vec2 p) {
+	vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+	p3 += dot(p3, p3.yzx + 33.33);
+	return fract((p3.x + p3.y) * p3.z);
+}
+
+float value_noise2(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	vec2 u = f * f * (3.0 - 2.0 * f);
+	float a = hash12(i);
+	float b = hash12(i + vec2(1.0, 0.0));
+	float c = hash12(i + vec2(0.0, 1.0));
+	float d = hash12(i + vec2(1.0, 1.0));
+	return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+float fbm2(vec2 p) {
+	float sum = 0.0;
+	float amp = 0.5;
+	for (int i = 0; i < 3; i++) {
+		sum += amp * value_noise2(p);
+		p *= 2.07;
+		amp *= 0.5;
+	}
+	return sum;
+}
+
+void vertex() {
+	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	v_world_normal = normalize(MODEL_NORMAL_MATRIX * NORMAL);
+}
+
+void fragment() {
+	vec3 wp = v_world_pos;
+	vec3 n = normalize(v_world_normal);
+
+	// HorizonRing vertex colors are authored in sRGB. Forward+ shades in
+	// linear space, so decode there (matching StandardMaterial3D's
+	// vertex_color_is_srgb); Compatibility already works in sRGB.
+#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
+	vec3 base = COLOR.rgb;
+#else
+	vec3 base = pow(max(COLOR.rgb, vec3(0.0)), vec3(2.2));
+#endif
+
+	// World-space size of one pixel, used to band-limit both noise fields.
+	float px = length(fwidth(wp));
+
+	// Broad woodland/meadow patches (~70 m features) and finer dry-olive vs
+	// deep-moss turf drifts (~19 m features). Each fades back to its mean once
+	// one feature drops below a few pixels, so distance never shimmers.
+	float broad_vis = 1.0 - smoothstep(0.10, 0.45, px * 0.014);
+	float turf_vis = 1.0 - smoothstep(0.10, 0.45, px * 0.052);
+	float broad = mix(0.5, fbm2(wp.xz * 0.014 + vec2(3.7, 11.2)), broad_vis);
+	float turf = mix(0.5, fbm2(wp.xz * 0.052 + vec2(23.4, 7.8)), turf_vis);
+
+	vec3 albedo = base;
+
+	// Deep pine-floor shadow patches against warm olive meadow clearings.
+	float woodland = smoothstep(0.36, 0.70, broad);
+	float clearing = smoothstep(0.42, 0.78, 1.0 - broad);
+	albedo = mix(albedo, albedo * vec3(0.56, 0.68, 0.56), woodland * 0.62);
+	albedo = mix(albedo, albedo * vec3(1.24, 1.12, 0.70), clearing * 0.54);
+
+	// Dry-olive turf drifts against deep, cool mossy hollows.
+	float dry = smoothstep(0.44, 0.80, turf);
+	float mossy = smoothstep(0.40, 0.76, 1.0 - turf);
+	albedo = mix(albedo, albedo * vec3(1.20, 1.08, 0.68), dry * 0.46);
+	albedo = mix(albedo, albedo * vec3(0.68, 0.94, 0.68), mossy * 0.44);
+
+	// Subtle grey-mossy hilltops: higher ground loses saturation toward a cool
+	// granite-moss tone while keeping its luminance, so ridges read sculptural
+	// rather than glowing bright green from the plan view.
+	float hill = smoothstep(7.0, 34.0, wp.y);
+	float luma = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
+	vec3 cool_moss = luma * vec3(0.78, 0.92, 0.80);
+	albedo = mix(albedo, cool_moss, hill * 0.36);
+
+	// Dark, wet riverbanks at the valley floor.
+	float bank = 1.0 - smoothstep(0.0, 1.2, wp.y);
+	albedo = mix(albedo, albedo * vec3(0.50, 0.56, 0.50), bank * 0.55);
+
+	// Desaturate valley hills ~22% so the outer countryside sits in a grounded
+	// Nordic olive-moss palette instead of flat saturated lime green.
+	float valley_luma = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
+	albedo = mix(albedo, vec3(valley_luma), 0.22);
+
+	ALBEDO = albedo;
+
+	// Matte landscape PBR: fully rough ground with a faint dielectric sheen.
+	ROUGHNESS = 0.94;
+	SPECULAR = 0.20;
+	METALLIC = 0.0;
+
+	// Slope darkening plus hollow occlusion gives the distant hills rich
+	// sculptural relief even when the sun grazes them.
+	float slope = 1.0 - clamp(n.y, 0.0, 1.0);
+	float hollow_ao = smoothstep(0.35, 0.80, 1.0 - broad) * 0.12;
+	float ao = 1.0 - slope * 0.38 - hollow_ao - bank * 0.10;
+	AO = clamp(ao, 0.0, 1.0);
+	AO_LIGHT_AFFECT = 0.30;
+}

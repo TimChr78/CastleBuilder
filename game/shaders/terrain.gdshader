@@ -12,6 +12,11 @@
 // cliffs show crisp horizontal bedding with no UV stretching, and layers
 // heather/moss micro-variation plus damp-rock sheen and crevice occlusion on
 // top of the original palette. Every original uniform name is unchanged.
+//
+// Loop 10A cools the intermediate scree path toward weathered Nordic granite
+// scree and lets authored bedrock engage on steeper crags (bedrock_slope
+// 0.56), so Bohus's fortress reads as grey-slate granite with mossy crevices,
+// dark wet shoreline rock and intact rich turf in the excavated ditches.
 
 shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
@@ -21,7 +26,7 @@ render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_sc
 // weathered granite crag instead of blending into it.
 uniform vec4 grass_lush : source_color = vec4(0.21, 0.37, 0.15, 1.0);
 uniform vec4 grass_dry : source_color = vec4(0.35, 0.43, 0.19, 1.0);
-uniform vec4 scree_color : source_color = vec4(0.31, 0.28, 0.21, 1.0);
+uniform vec4 scree_color : source_color = vec4(0.30, 0.31, 0.28, 1.0);
 uniform vec4 bedrock_color : source_color = vec4(0.44, 0.46, 0.47, 1.0);
 uniform vec4 lichen_color : source_color = vec4(0.40, 0.44, 0.32, 1.0);
 // Multi-octave mineral mottling for weathered Nordic granite: warm feldspar
@@ -43,11 +48,21 @@ uniform vec4 lakebed_color : source_color = vec4(0.29, 0.30, 0.26, 1.0);
 
 uniform float grass_slope_limit : hint_range(0.0, 1.0) = 0.30;
 uniform float scree_slope : hint_range(0.0, 1.0) = 0.45;
-uniform float bedrock_slope : hint_range(0.0, 1.0) = 0.68;
+uniform float bedrock_slope : hint_range(0.0, 1.0) = 0.56;
 uniform float bedrock_elevation_gain : hint_range(0.0, 1.0) = 0.35;
 uniform float macro_scale = 0.06;
 uniform float detail_scale = 1.0;
 uniform float bump_strength : hint_range(0.0, 2.0) = 0.45;
+
+// --- Loop 16B: mipmapped painterly meadow & rugged granite cliffs ------
+// Hardware-mipmapped 16x anisotropic textures replace un-band-limited
+// procedural turf/rock detail, so the meadow and cliffs stay crisp up close
+// and dissolve cleanly with zero moire at Bohus plan-view distance.
+uniform bool use_terrain_textures = false;
+uniform sampler2D meadow_albedo_tex : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
+uniform sampler2D meadow_normal_tex : hint_normal, repeat_enable, filter_linear_mipmap_anisotropic;
+uniform sampler2D cliff_normal_tex : hint_normal, repeat_enable, filter_linear_mipmap_anisotropic;
+uniform sampler2D cliff_detail_tex : repeat_enable, filter_linear_mipmap_anisotropic;
 
 // --- Track 1B: triplanar cliff strata & Nordic biome detail -----------
 // Horizontal bedding frequency (radians per metre of world Y) and the
@@ -56,21 +71,21 @@ uniform float bump_strength : hint_range(0.0, 2.0) = 0.45;
 // frequency (~4.5 m period) makes Bohus granite read as massive stone sheets
 // rather than fine sedimentary striping.
 uniform float strata_frequency : hint_range(0.2, 12.0) = 1.4;
-uniform float strata_strength : hint_range(0.0, 1.0) = 0.38;
-uniform float fracture_strength : hint_range(0.0, 1.0) = 0.62;
+uniform float strata_strength : hint_range(0.0, 1.0) = 0.55;
+uniform float fracture_strength : hint_range(0.0, 1.0) = 0.78;
 uniform float triplanar_sharpness : hint_range(1.0, 16.0) = 6.0;
 
 // Heather and moss read as soft painterly patches over the meadow rather than
 // a uniform green wash, especially on the damp lake island and riverbank.
-uniform vec4 heather_color : source_color = vec4(0.33, 0.23, 0.27, 1.0);
+uniform vec4 heather_color : source_color = vec4(0.27, 0.30, 0.20, 1.0);
 uniform vec4 moss_color : source_color = vec4(0.27, 0.34, 0.16, 1.0);
-uniform float heather_strength : hint_range(0.0, 1.0) = 0.55;
+uniform float heather_strength : hint_range(0.0, 1.0) = 0.18;
 uniform float moss_strength : hint_range(0.0, 1.0) = 0.60;
 
 // Damp rock near the waterline gets a crisp dark sheen instead of the dry,
 // chalky roughness of the upper cliff.
 uniform float wet_rock_sheen : hint_range(0.0, 1.0) = 0.70;
-uniform float crevice_ao_strength : hint_range(0.0, 1.0) = 0.55;
+uniform float crevice_ao_strength : hint_range(0.0, 1.0) = 0.72;
 
 // keep-core bakes the authoritative terrain fields into vertex colour:
 //   r = normalised height, g = bedrock mask, b = slope.
@@ -118,24 +133,63 @@ float tri_noise(vec3 wp, vec3 n, float scale, float sharp) {
 	return w.x * px + w.y * py + w.z * pz;
 }
 
-// Horizontal sedimentary bedding in world Y, carved by the triplanar noise.
-// `side` is how vertical the surface is: strata dominate cliffs, while flat
-// rock tops read as fractured flagstone instead of striped pancakes.
+// --- Loop 16B: hardware-mipmapped cliff rock detail -------------------
+// Triplanar world-space sampling at a fixed on-surface scale so vertical
+// crags, overhangs and flat ledges all carry the same craggy relief with no
+// projection stretching.
+const vec2 CLIFF_TEX_SCALE = vec2(0.30);
+
+vec3 cliff_triplanar_weights(vec3 n) {
+	vec3 w = pow(abs(n), vec3(6.0));
+	return w / max(w.x + w.y + w.z, 1e-5);
+}
+
+vec4 triplanar_cliff_detail(vec3 wp, vec3 n) {
+	vec3 w = cliff_triplanar_weights(n);
+	vec4 dx = texture(cliff_detail_tex, wp.zy * CLIFF_TEX_SCALE);
+	vec4 dy = texture(cliff_detail_tex, wp.xz * CLIFF_TEX_SCALE);
+	vec4 dz = texture(cliff_detail_tex, wp.xy * CLIFF_TEX_SCALE);
+	return dx * w.x + dy * w.y + dz * w.z;
+}
+
+vec3 triplanar_cliff_normal(vec3 wp, vec3 n) {
+	vec3 w = cliff_triplanar_weights(n);
+	vec3 nx = texture(cliff_normal_tex, wp.zy * CLIFF_TEX_SCALE).xyz * 2.0 - 1.0;
+	vec3 ny = texture(cliff_normal_tex, wp.xz * CLIFF_TEX_SCALE).xyz * 2.0 - 1.0;
+	vec3 nz = texture(cliff_normal_tex, wp.xy * CLIFF_TEX_SCALE).xyz * 2.0 - 1.0;
+	nx = vec3(nx.xy + n.zy, abs(nx.z) * n.x);
+	ny = vec3(ny.xy + n.xz, abs(ny.z) * n.y);
+	nz = vec3(nz.xy + n.xy, abs(nz.z) * n.z);
+	return normalize(nx * w.x + ny * w.y + nz * w.z);
+}
+
+// Angular fractured granite tone. The old crisp horizontal sine bedding has
+// been reduced to a very soft tonal drift because it smeared into stretched
+// grey bands across tall crags. The character now comes from triplanar
+// fracture planes: pinching abs(tri_high - 0.5) carves crisp dark joints in
+// three orthogonal directions, and the two scales cross to break any single
+// plane. `side` keeps bedding/fracture off the flat meadow.
 float rock_strata(vec3 wp, vec3 n, float tri_low, float tri_high) {
 	float side = 1.0 - clamp(abs(n.y), 0.0, 1.0);
-	// Verticality mask: flat and gentle slopes must never receive bedding
-	// contour seams, otherwise the meadow reads as a contoured map.
 	float verticality = smoothstep(0.10, 0.65, side);
+	// Residual bedding: ~7% tonal drift, no visible contour seams.
 	float phase = wp.y * strata_frequency + tri_low * 4.6;
-	float band = 0.5 + 0.5 * sin(phase);
-	float seam = smoothstep(0.80, 1.0, abs(sin(phase * 0.5 + 1.3))) * verticality;
-	// Subtle cool bedding rather than brown contour stripes; the granite's
-	// character now comes from mineral mottling in the fragment stage.
-	float tone = 0.90 + band * 0.10 - seam * 0.12 * fracture_strength;
-	// Fracture planes break the bedding on flat tops and add blocky joints.
-	float fracture = smoothstep(0.56, 0.86, tri_high);
-	tone = mix(tone, 0.90 + 0.10 * fracture, smoothstep(0.55, 0.92, abs(n.y)));
-	return mix(1.0, tone, smoothstep(0.10, 0.65, side));
+	float bedding = 0.5 + 0.5 * sin(phase);
+
+	// Blocky 3D fracture joints. The narrow pinch into abs(x - 0.5) turns the
+	// triplanar field into crisp dark rock joints instead of smooth blotches.
+	float joint_hi = 1.0 - smoothstep(0.0, 0.050, abs(tri_high - 0.5));
+	float joint_lo = 1.0 - smoothstep(0.0, 0.065, abs(tri_low - 0.5));
+	float crevice = max(joint_hi, joint_lo * 0.72);
+
+	// Cool-slate hollows vs warm-feldspar crowns give each block facet its own
+	// mineral tone; flat rock tops read as fractured flagstone, never stripes.
+	float facet = smoothstep(0.28, 0.72, tri_high);
+	float tone = 0.87 + bedding * 0.07 + facet * 0.10;
+	tone -= crevice * 0.26 * fracture_strength;
+	float fracture_top = smoothstep(0.56, 0.86, tri_high);
+	tone = mix(tone, 0.90 + 0.10 * fracture_top, smoothstep(0.55, 0.92, abs(n.y)));
+	return mix(1.0, tone, verticality);
 }
 
 void vertex() {
@@ -148,6 +202,11 @@ void fragment() {
 	vec3 wp = v_world_pos;
 	vec3 n = normalize(v_world_normal);
 
+	// World-space size of one pixel. Every medium/fine turf and rock detail
+	// field is faded by this footprint so nothing above the low-frequency
+	// painterly layers can alias into moiré or striping at distance.
+	float px = length(fwidth(v_world_pos));
+
 	// Authoritative fields straight from keep-core's heightfield mesh.
 	float baked_height = clamp(v_color.r, 0.0, 1.0);
 	float baked_bedrock = clamp(v_color.g, 0.0, 1.0);
@@ -158,7 +217,20 @@ void fragment() {
 	float elevation = baked_height;
 
 	float macro = fbm2(wp.xz * macro_scale + vec2(13.0, 7.0));
-	float detail = fbm2(wp.xz * (0.90 * detail_scale) + wp.y * 0.15);
+	float detail_raw = fbm2(wp.xz * (0.90 * detail_scale));
+	// Band-limit the medium turf detail: back to its mean once a 0.9 m cell
+	// drops below a couple of pixels, so mid/far meadows stay smooth.
+	float detail = mix(
+		0.5, detail_raw, 1.0 - smoothstep(0.035, 0.16, px * 0.90 * detail_scale)
+	);
+	// Domain-warped meadow field. Warp coordinates use wp.xz only: feeding
+	// elevation into grass noise paints diagonal contour stripes down every
+	// sloping meadow, so wp.y is deliberately absent from all turf layers.
+	vec2 gw = vec2(
+		fbm2(wp.xz * 0.14 + vec2(5.2, 1.3)),
+		fbm2(wp.xz * 0.14 + vec2(19.4, 8.7))
+	);
+	vec2 gwarp = (gw - 0.5) * 2.0;
 	float rock_noise = fbm2(wp.xz * 2.30 + vec2(3.1, 9.4));
 
 	// Triplanar rock fields: broad bedding, fracture blocks and fine mineral
@@ -169,7 +241,6 @@ void fragment() {
 	// Distance-aware high-frequency fade. `px` is roughly the world-space size
 	// of one pixel; once fine grain falls below a few pixels it is averaged to
 	// its mean so distant cliffs stop shimmering/moiréing.
-	float px = length(fwidth(v_world_pos));
 	float hf = 1.0 - smoothstep(0.04, 0.25, px);
 	tri_fine = mix(0.5, tri_fine, hf);
 	float strata_tone = rock_strata(wp, n, tri_low, tri_high);
@@ -178,17 +249,20 @@ void fragment() {
 	// Slope bands. Grass yields to scree, scree yields to bedrock on the steeps.
 	// A little macro/detail noise softens the slope threshold so the plateau
 	// grass edge breaks up organically instead of tracing terrain-grid diamonds.
+	// Wide noise-feathered band with a broad world-space FBM perturbation so the
+	// plateau turf rolls over the granite cliff edge instead of showing a
+	// stair-stepped heightfield rim.
 	float grass_edge = clamp(
-		grass_slope_limit + (macro - 0.5) * 0.07 + (detail - 0.5) * 0.04, 0.0, 0.95
+		grass_slope_limit + (macro - 0.5) * 0.12 + (detail - 0.5) * 0.05, 0.0, 0.95
 	);
-	float grass_mask = 1.0 - smoothstep(grass_edge, grass_edge + 0.16, slope);
+	float grass_mask = 1.0 - smoothstep(grass_edge - 0.10, grass_edge + 0.16, slope);
 	grass_mask *= 1.0 - smoothstep(0.72, 1.0, elevation) * 0.60;
 	grass_mask = clamp(grass_mask + (macro - 0.5) * 0.28, 0.0, 1.0);
 
 	float scree_mask = smoothstep(grass_slope_limit * 0.80, scree_slope, slope);
 	scree_mask *= 1.0 - smoothstep(scree_slope + 0.12, 0.95, slope);
 
-	float bedrock_mask = smoothstep(bedrock_slope, min(bedrock_slope + 0.22, 0.98), slope);
+	float bedrock_mask = smoothstep(bedrock_slope, min(bedrock_slope + 0.26, 0.98), slope);
 	bedrock_mask = max(bedrock_mask, smoothstep(0.55, 1.0, elevation) * bedrock_elevation_gain * smoothstep(0.20, 0.60, slope));
 	// keep-core's bedrock mask is authoritative: never let the procedural guess
 	// hide rock the heightfield has already exposed.
@@ -204,21 +278,98 @@ void fragment() {
 	grass *= 0.82 + 0.38 * detail;
 	grass *= grass_tint.rgb;
 
-	float heather_field = fbm2(wp.xz * 0.34 + vec2(11.7, 5.2));
-	float heather = smoothstep(0.50, 0.78, heather_field) * heather_strength;
-	float heather_micro = 0.80 + 0.40 * fbm2(wp.xz * 4.1 + wp.y * 0.9);
+	// Lush painterly meadow: emerald hollows, sunlit warm-olive drifts and
+	// soft clover patches, all in warped XZ so no elevation contour bands
+	// can form across sloping ground. Medium/fine fields fade to their mean
+	// by world-space pixel footprint so they never stripe at distance.
+	float fp_med = 1.0 - smoothstep(0.20, 0.80, px);
+	float fp_fine = 1.0 - smoothstep(0.05, 0.22, px);
+	float hollow = smoothstep(0.32, 0.72, fbm2(wp.xz * 0.22 + gwarp * 1.10));
+	hollow = mix(0.5, hollow, fp_med);
+	grass = mix(grass, grass * vec3(0.80, 1.06, 0.86), hollow * 0.34);
+	float sun_drift = smoothstep(0.34, 0.78, fbm2(wp.xz * 0.31 + gwarp * 0.80 + vec2(7.7, 2.2)));
+	sun_drift = mix(0.5, sun_drift, fp_med);
+	grass = mix(grass, grass * vec3(1.14, 1.06, 0.72), sun_drift * 0.40);
+	float clover = smoothstep(0.62, 0.80, fbm2(wp.xz * 1.70 + gwarp * 0.40 + vec2(3.3, 8.9)));
+	clover = mix(0.5, clover, fp_fine);
+	grass = mix(grass, grass * vec3(0.88, 1.10, 0.80), clover * 0.22);
+
+	float heather_field = fbm2(wp.xz * 0.34 + gwarp * 0.60 + vec2(11.7, 5.2));
+	float heather = smoothstep(0.50, 0.78, heather_field) * heather_strength * fp_med;
+	float heather_micro = 0.80 + 0.40 * mix(0.5, fbm2(wp.xz * 4.1 + gwarp * 0.55), fp_fine);
 	grass = mix(grass, heather_color.rgb * grass_tint.rgb * heather_micro, heather * 0.58);
 
-	float moss_field = fbm2(wp.xz * 0.62 + vec2(4.4, 19.2));
-	float moss = smoothstep(0.46, 0.82, moss_field) * moss_strength;
+	float moss_field = fbm2(wp.xz * 0.62 + gwarp * 0.50 + vec2(4.4, 19.2));
+	float moss = smoothstep(0.46, 0.82, moss_field) * moss_strength * fp_med;
 	grass = mix(grass, moss_color.rgb * grass_tint.rgb * (0.82 + 0.30 * detail), moss * 0.34);
 
 	// Warm-green to olive-moss meadow variation: broad, painterly drifts of
 	// drier olive turf so the meadow never reads as one flat green wash.
-	float olive_field = fbm2(wp.xz * 0.19 + vec2(31.0, 12.0));
-	float olive = smoothstep(0.48, 0.84, olive_field);
+	float olive_field = fbm2(wp.xz * 0.19 + gwarp * 0.70 + vec2(31.0, 12.0));
+	float olive = smoothstep(0.48, 0.84, olive_field) * fp_med;
 	grass = mix(grass, grass * vec3(1.10, 1.03, 0.74), olive * 0.38);
-	grass *= 0.94 + 0.12 * smoothstep(0.0, 0.35, slope);
+
+	// --- Multi-scale painterly meadow tonal depth -------------------------
+	// Very low-frequency fields that survive to the high plan view: broad
+	// dry-olive drifts, deep lush mossy hollows and warm golden-grass
+	// highlights. These give the meadow organic tonal depth from hero and
+	// aerial altitude instead of one flat green wash.
+	float fp_broad = 1.0 - smoothstep(4.0, 18.0, px);
+	float drift_field = fbm2(wp.xz * 0.045 + vec2(7.3, 19.1));
+	float dry_drift = smoothstep(0.36, 0.74, drift_field) * fp_broad;
+	grass = mix(grass, grass * vec3(1.18, 1.07, 0.70), dry_drift * 0.42);
+	float hollow_low = fbm2(wp.xz * 0.095 + vec2(29.4, 3.7));
+	float deep_hollow = smoothstep(0.38, 0.78, hollow_low) * fp_broad;
+	grass = mix(grass, grass * vec3(0.70, 0.97, 0.72), deep_hollow * 0.40);
+	float gold_field = fbm2(wp.xz * 0.072 + vec2(53.1, 11.8));
+	float gold_grass = smoothstep(0.54, 0.86, gold_field) * fp_broad;
+	grass = mix(grass, grass * vec3(1.24, 1.16, 0.74), gold_grass * 0.30);
+
+	// --- Loop 16B: mipmapped painterly meadow turf -----------------------
+	// Two incommensurate world-space XZ scales (65/35) give rich, readable,
+	// zero-moire turf structure from Headland close-up through the Bohus high
+	// plan view: the 0.11 scale carries fine painterly grass detail and the
+	// 0.031 scale broad tonal drift.
+	if (use_terrain_textures) {
+		vec3 meadow_a = texture(meadow_albedo_tex, wp.xz * 0.11).rgb;
+		// Second sample rotated 37 degrees so the dual-scale blend has ZERO
+		// repeating herringbone/streak pattern across the Headland meadow.
+		mat2 meadow_rot = mat2(vec2(0.80, -0.60), vec2(0.60, 0.80));
+		vec3 meadow_b = texture(meadow_albedo_tex, meadow_rot * wp.xz * 0.043).rgb;
+		vec3 meadow = mix(meadow_a, meadow_b, 0.35);
+		float meadow_luma = dot(meadow, vec3(0.299, 0.587, 0.114));
+		// Boost painterly turf readability: +45% contrast around the sample mean
+		// so flat Bohus courtyards read as richly textured turf, not olive paint.
+		meadow = clamp((meadow - meadow_luma) * 1.45 + meadow_luma, 0.0, 1.0);
+		// Desaturate the sampled meadow ~15% toward natural Nordic/Welsh tones.
+		meadow = mix(meadow, vec3(meadow_luma), 0.15);
+		grass *= 0.62 + 0.78 * meadow;
+		// Stronger broad two-hue macro variation: warm dry yellow-green
+		// sunlit drifts vs cool emerald-moss hollows, so grass never reads as
+		// one saturated lime green.
+		float warm_hue = smoothstep(0.42, 0.72, meadow_luma);
+		grass = mix(
+			grass * vec3(0.90, 1.04, 0.94),
+			grass * vec3(1.12, 1.05, 0.82),
+			warm_hue
+		);
+		float grass_luma = dot(grass, vec3(0.299, 0.587, 0.114));
+		grass = mix(grass, vec3(grass_luma), 0.15);
+		// Steep riverbanks: the plan-projected meadow smears vertically down the
+		// bank, so smoothly blend toward triplanar turf/moss samples on the
+		// vertical faces. This keeps bank turf from stretching into stripes.
+		float bank_w = smoothstep(0.28, 0.62, slope) * (1.0 - smoothstep(0.55, 0.78, slope));
+		if (bank_w > 0.0) {
+			vec3 tw = pow(abs(n), vec3(6.0));
+			tw /= max(tw.x + tw.y + tw.z, 1e-5);
+			vec3 bank_turf =
+				texture(meadow_albedo_tex, wp.zy * 0.043).rgb * tw.x
+				+ meadow_a * tw.y
+				+ texture(meadow_albedo_tex, wp.xy * 0.043).rgb * tw.z;
+			bank_turf = mix(bank_turf, moss_color.rgb * 1.15, 0.22);
+			grass *= mix(vec3(1.0), 0.62 + 0.78 * bank_turf, bank_w * 0.75);
+		}
+	}
 
 	// --- Scree and weathered grey-slate / mossy granite bedrock -----------
 	vec3 scree = scree_color.rgb * rock_tint.rgb;
@@ -241,14 +392,32 @@ void fragment() {
 	float slate_seam = smoothstep(0.52, 0.84, 1.0 - mineral_mid);
 	bedrock = mix(bedrock, granite_dark_color.rgb * rock_tint.rgb, slate_seam * 0.20);
 	bedrock *= mix(1.0, strata_tone, 0.34);
-	// Crisp bedding seams still catch shadow on steep faces, but stay subtle
-	// so the cliff reads as massive granite, not corrugated stripes.
-	float seam_phase = wp.y * strata_frequency + tri_low * 4.6;
-	float verticality = smoothstep(0.10, 0.65, 1.0 - abs(n.y));
-	float seam = smoothstep(0.82, 1.0, abs(sin(seam_phase * 0.5 + 1.3)));
-	seam *= verticality;
-	seam *= hf;
-	bedrock *= 1.0 - seam * 0.14 * fracture_strength;
+
+	// --- Angular fractured cool grey granite ---------------------------
+	// Only steep crag faces carry the fracture map; flat rock tops stay
+	// fractured flagstone and the meadow is never touched. `steep` is the
+	// whole island plinth turning from a smooth beige slab into rugged,
+	// craggy Nordic bedrock.
+	float steep = smoothstep(0.32, 0.62, slope);
+	float fracture_px = 1.0 - smoothstep(0.10, 0.45, px);
+	// Pinching abs(tri - 0.5) yields crisp dark rock joints in three
+	// orthogonal planes; crossing the two scales breaks a single plane and
+	// gives vertical plus diagonal crevices instead of horizontal banding.
+	float joint_hi = 1.0 - smoothstep(0.0, 0.050, abs(tri_high - 0.5));
+	float joint_lo = 1.0 - smoothstep(0.0, 0.065, abs(tri_low - 0.5));
+	float joint_noise = tri_noise(wp, n, 2.60, triplanar_sharpness);
+	float joint_line = 1.0 - smoothstep(0.0, 0.055, abs(joint_noise - 0.5));
+	float rock_joint = max(max(joint_hi, joint_lo * 0.72), joint_line * 0.85);
+	rock_joint *= steep * fracture_px;
+	bedrock *= 1.0 - rock_joint * 0.44 * fracture_strength;
+
+	// Block facets: cool-slate hollows against warm-feldspar crowns so each
+	// fractured block face carries its own mineral tone instead of a flat
+	// grey sheet.
+	float facet = smoothstep(0.28, 0.72, tri_high);
+	bedrock = mix(bedrock, granite_dark_color.rgb * rock_tint.rgb, (1.0 - facet) * steep * 0.20);
+	bedrock = mix(bedrock, granite_warm_color.rgb * rock_tint.rgb, facet * steep * 0.16);
+
 	// Damp moss and lichen creep over weathered stone, richer low and on
 	// shaded facets.
 	float granite_moss_field = fbm2(wp.xz * 0.34 + vec2(9.4, 3.1));
@@ -257,14 +426,50 @@ void fragment() {
 	bedrock = mix(
 		bedrock,
 		moss_color.rgb * rock_tint.rgb * (0.86 + 0.26 * tri_fine),
-		granite_moss * 0.28
+		granite_moss * 0.32
 	);
+
+	// Dark mossy pockets collect on the flat ledges of the crag, where rain
+	// sits instead of running off.
+	float ledge_flat = smoothstep(0.45, 0.72, n.y) * smoothstep(0.30, 0.62, bedrock_mask);
+	float ledge_moss_field = fbm2(wp.xz * 1.10 + vec2(17.0, 4.0)) * 0.55 + tri_low * 0.45;
+	float ledge_moss = smoothstep(0.50, 0.78, ledge_moss_field) * ledge_flat;
+	bedrock = mix(bedrock, moss_color.rgb * rock_tint.rgb * 0.92, ledge_moss * 0.42);
+
+	// Lichen: soft macro colonies plus crisp pale-green/grey patches on the
+	// bare steep faces.
 	float lichen = smoothstep(0.55, 0.86, macro) * (0.20 + 0.16 * tri_high);
-	bedrock = mix(bedrock, lichen_color.rgb * rock_tint.rgb * (0.90 + 0.16 * tri_fine), lichen);
+	float lichen_patch = smoothstep(
+		0.60, 0.80,
+		tri_high * 0.55 + fbm2(wp.xz * 1.65 + vec2(31.0, 9.0)) * 0.45
+	);
+	lichen = clamp(lichen + lichen_patch * steep * 0.55, 0.0, 1.0);
+	bedrock = mix(bedrock, lichen_color.rgb * rock_tint.rgb * (1.02 + 0.16 * tri_fine), lichen);
+
+	// --- Loop 16B: mipmapped craggy granite cliff relief -----------------
+	// Only the steep rock picks up the cliff detail map: G darkens crevices
+	// and A lays lichen onto the exposed crag faces.
+	if (use_terrain_textures) {
+		vec4 cd = triplanar_cliff_detail(wp, n);
+		float cliff_w = smoothstep(0.25, 0.62, bedrock_mask);
+		bedrock *= mix(1.0, 0.68 + 0.32 * cd.g, cliff_w);
+		bedrock = mix(
+			bedrock,
+			lichen_color.rgb * rock_tint.rgb * (0.92 + 0.22 * cd.r),
+			cliff_w * cd.a * 0.50
+		);
+	}
 
 	vec3 albedo = grass;
 	albedo = mix(albedo, scree, clamp(scree_mask, 0.0, 1.0));
 	albedo = mix(albedo, bedrock, bedrock_mask);
+
+	// Deep fracture crevices on steep bedrock: the triplanar high-frequency
+	// field cuts shadowed joints that read as real fissures in the granite.
+	float cliff_fracture = smoothstep(0.46, 0.80, tri_high) * bedrock_mask;
+	cliff_fracture *= smoothstep(0.45, 0.90, slope);
+	cliff_fracture = max(cliff_fracture, rock_joint * bedrock_mask);
+	albedo *= 1.0 - cliff_fracture * 0.30 * crevice_ao_strength;
 
 	// Damp shoreline: darken and desaturate ground near the site's water level,
 	// and read the submerged lakebed as wet pebbles/sediment.
@@ -285,6 +490,30 @@ void fragment() {
 	rock_moss *= smoothstep(0.15, 0.55, bedrock_mask + scree_mask * 0.5);
 	albedo = mix(albedo, moss_color.rgb * 1.02, rock_moss * 0.34);
 
+	// Dark wet shoreline rock: the lowest metre of crag that the sea laps at
+	// reads near-black slate, grounding Bagaholmen in the water instead of
+	// letting the cool granite glow right down into the foam line.
+	float wet_rock_dark = shore_valid * smoothstep(0.30, 0.85, max(bedrock_mask, scree_mask));
+	wet_rock_dark *= smoothstep(0.0, 1.1, above_water) * (1.0 - smoothstep(1.1, 2.8, above_water));
+	wet_rock_dark = max(wet_rock_dark, shore_valid * submerged * smoothstep(0.30, 0.85, max(bedrock_mask, scree_mask)));
+	albedo *= 1.0 - clamp(wet_rock_dark, 0.0, 1.0) * 0.30;
+
+	// Medium-slope turf-and-earth ditch (M1 earthworks). Where an excavated
+	// bank exposes little bedrock, bias the pale scree toward mossy loam and
+	// turf roots so the ditch reads as sculpted earth, not grey bedrock. The
+	// band stops before the crag slope so Bohus's excavated ditches stay rich
+	// mossy turf while the fortress crag above them turns to grey granite.
+	float earth_band = smoothstep(0.28, 0.36, slope) * (1.0 - smoothstep(0.48, 0.58, slope));
+	float earth_exposed = earth_band * (1.0 - smoothstep(0.10, 0.20, baked_bedrock));
+	if (earth_exposed > 0.001) {
+		float loam_field = fbm2(wp.xz * 0.72 + gwarp * 0.60 + vec2(15.3, 6.8));
+		vec3 loam = mix(scree_color.rgb * vec3(0.92, 1.02, 0.84), moss_color.rgb * 0.72, 0.42);
+		loam *= 0.82 + 0.34 * loam_field;
+		float turf_roots = smoothstep(0.52, 0.82, fbm2(wp.xz * 2.4 + gwarp * 0.35 + vec2(9.1, 27.4)));
+		loam = mix(loam, moss_color.rgb * 1.02, turf_roots * 0.30);
+		albedo = mix(albedo, loam, earth_exposed * 0.62);
+	}
+
 	// --- Crevice / slope-transition ambient occlusion ---------------------
 	// Dark seams where grass gives way to scree and where fracture noise
 	// pinches the cliff, faking contact shadow without baked occlusion.
@@ -293,6 +522,12 @@ void fragment() {
 	float slope_occl = smoothstep(grass_slope_limit, grass_slope_limit + 0.24, slope);
 	slope_occl *= 1.0 - smoothstep(0.80, 0.98, slope);
 	float crevice = smoothstep(0.44, 0.74, crevice_field) * slope_occl * crevice_ao_strength;
+	float earth_crevice = smoothstep(0.52, 0.80, crevice_field) * earth_exposed;
+	crevice = max(crevice, earth_crevice * 0.55);
+	// Suppress crevice occlusion cleanly on meadow turf: every tiny heightfield
+	// crease across gentle grass slopes was being amplified into brushed
+	// streaks. Crevice shading stays strictly on scree and rocky cliffs.
+	crevice *= 1.0 - smoothstep(0.20, 0.60, grass_mask);
 	albedo *= 1.0 - crevice * 0.24;
 
 	ALBEDO = albedo;
@@ -300,6 +535,8 @@ void fragment() {
 	float base_roughness = mix(mix(0.95, 0.82, scree_mask), 0.72, bedrock_mask);
 	float wet_rock = wet * smoothstep(0.35, 0.80, max(bedrock_mask, scree_mask * 0.65));
 	float sheen = wet_rock * wet_rock_sheen;
+	// Wet coastal granite gets an extra specular kick on steep faces.
+	sheen = clamp(sheen * (1.0 + 0.22 * bedrock_mask), 0.0, 1.0);
 	ROUGHNESS = mix(mix(base_roughness, 0.40, wet * 0.75), 0.14, sheen);
 	ROUGHNESS = mix(ROUGHNESS, 0.55, submerged);
 	SPECULAR = mix(mix(0.25, 0.48, wet), 0.66, sheen);
@@ -307,7 +544,11 @@ void fragment() {
 
 	// Darken crevices through Godot's AO channel as well, so the occlusion
 	// survives the direct-light pass and keeps cliffs readable in shadow.
-	AO = clamp(1.0 - crevice * 0.45 - submerged * 0.10, 0.0, 1.0);
+	float ao_out = clamp(
+		1.0 - crevice * 0.45 - cliff_fracture * 0.30 * crevice_ao_strength - submerged * 0.10,
+		0.0, 1.0
+	);
+	AO = ao_out;
 	AO_LIGHT_AFFECT = 0.35;
 
 	// Subtle procedural bump from the same triplanar field, so cliffs and turf
@@ -323,12 +564,32 @@ void fragment() {
 	float rock_weight = max(scree_mask, bedrock_mask);
 	float bump = bump_strength * (0.25 + 0.75 * rock_weight) * (1.0 - grass_mask * 0.65);
 	// Flat and gentle meadow grass: the 1 m heightfield plus the shadow map turn
-	// any fine bump into diagonal stripe moiré across the meadows. Smoothly
-	// collapse the procedural bump to 15% once grass_mask passes ~0.5 while
-	// leaving cliffs and scree fully bumped.
-	bump *= mix(1.0, 0.15, smoothstep(0.35, 0.75, grass_mask));
+	// any fine bump into diagonal stripe moiré across the meadows. Collapse the
+	// procedural bump completely on turf while leaving cliffs and scree fully
+	// bumped, so the meadow stays smooth and painterly.
+	bump *= mix(1.0, 0.0, smoothstep(0.25, 0.60, grass_mask));
 	bump *= hf;
 	vec3 bumped = normalize(n + grad * bump * 2.5);
 
+	// --- Loop 16B: mipmapped turf and cliff normals ----------------------
+	// Gentle meadow relief from the XZ-sampled normal map, plus genuinely
+	// craggy triplanar cliff relief on the steep rock. Both fade naturally via
+	// their masks so the mossy plateau rim stays a soft roll-off.
+	if (use_terrain_textures) {
+		float cliff_w = smoothstep(0.25, 0.62, bedrock_mask);
+		// Keep meadow normals completely smooth (zero brushed slope streaks);
+		// cliffs retain full craggy triplanar normal relief.
+		vec3 cn = triplanar_cliff_normal(wp, n);
+		vec3 cliff_pert = cn - n * dot(cn, n);
+		bumped = normalize(bumped + cliff_pert * 0.85 * cliff_w);
+	}
+
 	NORMAL = normalize((VIEW_MATRIX * vec4(bumped, 0.0)).xyz);
+
+	// Cool Nordic sky hemisphere fill so shaded meadow slopes and north-facing
+	// hills stay at ~45-50% of lit brightness instead of crushing into dark
+	// black-green pools under trees or on north slopes.
+	float sky_up = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
+	vec3 sky_fill = vec3(0.34, 0.38, 0.43) * mix(0.35, 0.85, sky_up) * AO;
+	EMISSION = albedo * sky_fill;
 }

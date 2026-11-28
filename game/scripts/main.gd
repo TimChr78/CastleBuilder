@@ -32,6 +32,7 @@ const COMMISSION_PANEL_SCRIPT := preload("res://scripts/commission_panel.gd")
 const SETTINGS_PANEL_SCRIPT := preload("res://scripts/settings_panel.gd")
 const COPLAY_NET_SCRIPT := preload("res://scripts/coplay_net.gd")
 const COPLAY_PANEL_SCRIPT := preload("res://scripts/coplay_panel.gd")
+const PROCEDURAL_TEXTURES := preload("res://scripts/procedural_textures.gd")
 
 ## Preferred loopback port for the live MCP/JSON-RPC control server.
 const CONTROL_PORT := 17731
@@ -127,6 +128,16 @@ var _mode_busy := false
 var _winter_frost := false
 var _commission_active := false
 var _commission_was_visible := false
+# Loop 17B per-site shadow rig: the Headland's wide view needs a longer cascade
+# so its trees keep crisp silhouette shadows, while the closer citadel sites
+# stay on the tight 120 m rig. _enforce_shadow_rig() re-applies these values
+# after every camera update so the orbit camera can never flatten them.
+var _site_shadow_max_distance := 105.0
+var _site_shadow_blur := 0.35
+var _site_shadow_normal_bias := 0.55
+var _site_shadow_split_1 := 0.06
+var _site_shadow_split_2 := 0.18
+var _site_shadow_split_3 := 0.42
 
 
 func _ready() -> void:
@@ -155,6 +166,7 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	if _camera != null and _sun != null:
 		_camera.call("update_shadow_splits", _sun)
+		_enforce_shadow_rig()
 
 	# Zoom-reactive procedural mix + stone-setting ticks while the build plays.
 	if _audio != null and _camera != null:
@@ -232,6 +244,25 @@ func _make_materials() -> void:
 	_water_material = ShaderMaterial.new()
 	_water_material.shader = WATER_SHADER
 
+	_apply_procedural_textures()
+
+
+## Build the deterministic, seamless, hardware-mipmapped texture set once and
+## bind it to both masonry passes and the terrain splat. Every texture carries a
+## full mip chain, so distant walls and headland turf stay crisp instead of
+## shimmering.
+func _apply_procedural_textures() -> void:
+	var tex := PROCEDURAL_TEXTURES.build_all()
+	_set_masonry_parameter("ashlar_normal_tex", tex["ashlar_normal"])
+	_set_masonry_parameter("ashlar_detail_tex", tex["ashlar_detail"])
+	_set_masonry_parameter("use_ashlar_textures", true)
+	if _terrain_material != null:
+		_terrain_material.set_shader_parameter("meadow_albedo_tex", tex["meadow_albedo"])
+		_terrain_material.set_shader_parameter("meadow_normal_tex", tex["meadow_normal"])
+		_terrain_material.set_shader_parameter("cliff_normal_tex", tex["cliff_normal"])
+		_terrain_material.set_shader_parameter("cliff_detail_tex", tex["cliff_detail"])
+		_terrain_material.set_shader_parameter("use_terrain_textures", true)
+
 
 ## Mirror a shared masonry uniform onto both render passes so a material swap
 ## never shows a stale construction front, palette, frost or light direction.
@@ -265,10 +296,25 @@ func _apply_site_look(site_id: String) -> void:
 	var grass_slope_limit := 0.30
 	var scree_slope := 0.45
 	var bedrock_slope := 0.68
-	# Coastal turf shade-maps at a very grazing angle; the extra bias and normal
-	# offset kill the faint diagonal grass moiré without softening masonry.
-	var shadow_bias := 0.06
-	var shadow_normal_bias := 1.6
+	# Loop 14B shadow rig: casters keep crisp 4096 shadow-map silhouettes while
+	# the terrain itself casts none (see _spawn_terrain), so gentle 1 m grass
+	# slopes can never self-shadow into diagonal acne stripes. The tight 0.03
+	# bias and per-site normal offset stop the silhouette drifting off its
+	# caster, so wall/roof shadows stay attached and razor-edged at every site.
+	var shadow_bias := 0.03
+	# Loop 17B: every site starts on the tight 120 m citadel rig with the steep
+	# 0.06 / 0.18 / 0.42 splits, razor 0.30 blur and 0.50 normal offset; the
+	# wide Headland view overrides this below.
+	_site_shadow_max_distance = 185.0
+	_site_shadow_blur = 0.24
+	_site_shadow_normal_bias = 0.50
+	_site_shadow_split_1 = 0.08
+	_site_shadow_split_2 = 0.22
+	_site_shadow_split_3 = 0.50
+	# Foot of this site's masonry for the weathered damp/moss course. The old
+	# 0.0 default meant Bohus (y ~ 20 m) and the headland (y ~ 9 m) masonry sat
+	# far above the band, so weathered_stone() never drew base-of-wall AO.
+	var wet_base_y := 6.0
 
 	match site_id:
 		"bohus_bagaholmen":
@@ -276,38 +322,54 @@ func _apply_site_look(site_id: String) -> void:
 			# rising straight from the Göta älv / Nordre älv fork.
 			grass_lush = Color(0.18, 0.30, 0.14)
 			grass_dry = Color(0.30, 0.32, 0.19)
-			# Deep weathered granite: mid-tone rock instead of chalk-white cliffs.
-			bedrock_color = Color(0.30, 0.29, 0.30)
-			scree_color = Color(0.27, 0.25, 0.22)
-			rock_tint = Color(0.95, 0.94, 0.96)
-			grass_slope_limit = 0.32
-			scree_slope = 0.46
-			bedrock_slope = 0.66
+			# Deep weathered granite: cool grey-slate Nordic crag instead of brown soil.
+			bedrock_color = Color(0.34, 0.35, 0.36)
+			scree_color = Color(0.26, 0.28, 0.26)
+			rock_tint = Color(0.95, 0.96, 0.98)
+			grass_slope_limit = 0.30
+			scree_slope = 0.40
+			bedrock_slope = 0.54
 			shore_height = 0.0
 			wet_band = 2.8
 			water_level = 0.0
-			water_shallow = Color(0.10, 0.28, 0.32)
-			water_deep = Color(0.05, 0.14, 0.20)
-			water_foam = Color(0.86, 0.90, 0.92)
+			# One cohesive Nordic river: the shallow band sits close in
+			# luminance to the deep channel so the forks and the basin read as
+			# a single emerald-teal water body from the plan view, never a
+			# bright turquoise band edged with white.
+			water_shallow = Color(0.11, 0.30, 0.35)
+			water_deep = Color(0.04, 0.13, 0.21)
+			water_foam = Color(0.70, 0.76, 0.76)
+			wet_base_y = 19.5
 		"coastal_headland":
 			# Lush windswept coastal turf over weathered slate-grey sea cliffs.
 			grass_tint = Color(0.92, 1.04, 0.92)
 			rock_tint = Color(0.90, 0.95, 1.00)
 			grass_lush = Color(0.23, 0.36, 0.15)
 			grass_dry = Color(0.34, 0.37, 0.20)
-			bedrock_color = Color(0.43, 0.46, 0.42)
-			scree_color = Color(0.32, 0.30, 0.24)
+			bedrock_color = Color(0.38, 0.41, 0.39)
+			scree_color = Color(0.23, 0.25, 0.19)
 			grass_slope_limit = 0.42
 			scree_slope = 0.58
 			bedrock_slope = 0.80
-			shadow_bias = 0.08
-			shadow_normal_bias = 2.2
+			wet_base_y = 8.5
 			shore_height = -0.3
 			wet_band = 2.6
 			water_level = -0.3
-			water_shallow = Color(0.16, 0.40, 0.47)
-			water_deep = Color(0.04, 0.14, 0.25)
-			water_foam = Color(0.88, 0.91, 0.90)
+			# Rich Welsh maritime sapphire: deep cold water under a golden
+			# sky, never a pale grey sky-mirror stripe.
+			water_shallow = Color(0.05, 0.17, 0.26)
+			water_deep = Color(0.02, 0.08, 0.16)
+			water_foam = Color(0.78, 0.84, 0.84)
+			# Loop 17B: the Headland's wide panorama needs a 165 m cascade, and
+			# the longer 0.06 / 0.18 / 0.45 splits plus the razor 0.22 blur and
+			# 0.45 normal offset keep every tree shadow crisp and matched to its
+			# silhouette instead of dissolving into a blurry blob at distance.
+			_site_shadow_max_distance = 165.0
+			_site_shadow_blur = 0.22
+			_site_shadow_normal_bias = 0.45
+			_site_shadow_split_1 = 0.06
+			_site_shadow_split_2 = 0.18
+			_site_shadow_split_3 = 0.45
 		"lake_island":
 			# Lush damp island grass rising out of a blue-green lake.
 			grass_tint = Color(0.94, 1.12, 0.84)
@@ -325,6 +387,7 @@ func _apply_site_look(site_id: String) -> void:
 			water_shallow = Color(0.16, 0.44, 0.40)
 			water_deep = Color(0.05, 0.19, 0.22)
 			water_foam = Color(0.80, 0.84, 0.78)
+			wet_base_y = 2.0
 		_:
 			# m0a_promontory (and any unknown id): green upland meadow, warm pale
 			# limestone cliff and a dark wet river bank in the lower shelf.
@@ -354,9 +417,24 @@ func _apply_site_look(site_id: String) -> void:
 
 	_configure_water(water_level, water_shallow, water_deep, water_foam)
 	_water_level = water_level
+	_set_masonry_parameter("wet_base_y", wet_base_y)
 	if _sun != null:
+		# Loop 17B per-site rig: the Headland rides a wider 165 m cascade with
+		# razor 0.22 blur so distant tree silhouettes stay crisp, while the
+		# citadel sites keep the tight 120 m rig. Values live on the _site_*
+		# members so _enforce_shadow_rig() can restore them every frame.
+		_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+		_sun.directional_shadow_split_1 = _site_shadow_split_1
+		_sun.directional_shadow_split_2 = _site_shadow_split_2
+		_sun.directional_shadow_split_3 = _site_shadow_split_3
+		_sun.directional_shadow_blend_splits = true
+		_sun.directional_shadow_max_distance = _site_shadow_max_distance
+		# Fade only the outermost fifth of the span (80% -> 100%) so the far
+		# cascade edge dissolves before it can smear into a hard shadow ring.
+		_sun.directional_shadow_fade_start = 0.80
 		_sun.shadow_bias = shadow_bias
-		_sun.shadow_normal_bias = shadow_normal_bias
+		_sun.shadow_normal_bias = _site_shadow_normal_bias
+		_sun.shadow_blur = _site_shadow_blur
 
 
 func _ensure_water() -> void:
@@ -396,9 +474,12 @@ func _setup_environment() -> void:
 	# would show up as a hard seam where the far hills meet the sky.
 	var horizon := Color(0.68, 0.76, 0.84)
 	var sky_material := ProceduralSkyMaterial.new()
-	sky_material.sky_top_color = Color(0.28, 0.46, 0.74)
+	# Deeper Nordic zenith over a cool pale horizon: the 0.19 curve gives a
+	# slightly richer atmospheric gradient so the high sky reads as real depth
+	# above the citadel instead of a flat blue sheet.
+	sky_material.sky_top_color = Color(0.22, 0.40, 0.70)
 	sky_material.sky_horizon_color = horizon
-	sky_material.sky_curve = 0.14
+	sky_material.sky_curve = 0.19
 	sky_material.sky_energy_multiplier = 1.0
 	# The ground hemisphere must meet the sky horizon EXACTLY at BOTH ends: the
 	# old darkened ground_bottom_color painted a grey horizontal band between
@@ -418,43 +499,66 @@ func _setup_environment() -> void:
 	_environment = environment
 	environment.background_mode = Environment.BG_SKY
 	environment.sky = sky
-	# Cool atmospheric blue-grey bounce instead of black: shadowed granite and
-	# the north wall keep their form even with a single low key light.
+	# Loop 15B: neutral cool mist-grey bounce, not saturated blue. Shadowed
+	# granite reads as cool grey stone (never navy) while the boosted golden
+	# key owns the sunlit faces for a crisp, sculptural sun/shade contrast.
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	environment.ambient_light_color = Color(0.55, 0.63, 0.74)
-	environment.ambient_light_energy = 0.90
+	environment.ambient_light_color = Color(0.56, 0.61, 0.67)
+	# Held near 0.54 (_apply_sun_time drives the 0.48..0.58 range): the
+	# desaturated fill keeps shade readable without milking the contrast, so
+	# direct sunlight pops instead of the frame flattening into an overcast wash.
+	environment.ambient_light_energy = 0.54
 	environment.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 
 	environment.tonemap_mode = Environment.TONE_MAPPER_ACES
-	environment.tonemap_exposure = 0.98
-	environment.tonemap_white = 6.0
+	# 0.92 holds the boosted sunlight rich and punchy without clipping the
+	# pale limestone faces.
+	environment.tonemap_exposure = 0.92
+	environment.tonemap_white = 5.5
+
+	# Subtle filmic glow: sunlit copper finials, gold highlights and the
+	# river's specular glints bloom gently while the HUD, stone and foliage
+	# stay crisp. Soft-light blend keeps the bloom inside the highlights
+	# instead of milking the whole frame.
+	environment.glow_enabled = true
+	environment.glow_normalized = true
+	environment.glow_intensity = 0.14
+	environment.glow_strength = 0.85
+	environment.glow_bloom = 0.05
+	environment.glow_hdr_threshold = 1.35
+	environment.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
 
 	environment.ssao_enabled = true
-	environment.ssao_radius = 1.6
-	environment.ssao_intensity = 1.8
-	environment.ssao_power = 1.6
+	# Strong contact occlusion: the shaded inner faces of courtyards, the foot
+	# of every wall and the plan-view parapets need real depth or the massing
+	# reads as flat cut-outs from above.
+	environment.ssao_radius = 1.5
+	environment.ssao_intensity = 1.45
+	environment.ssao_power = 1.5
 	environment.ssao_detail = 0.6
 	environment.ssao_horizon = 0.06
 	environment.ssao_sharpness = 0.98
-	environment.ssao_light_affect = 0.25
+	environment.ssao_light_affect = 0.22
 
 	environment.fog_enabled = true
-	# Depth fog gives real aerial perspective: the river fork and far shoreline
-	# wash into the sky horizon colour while the citadel stays crisp at 92 m.
-	# Pushed out to 240..680 m: at the old 165 m begin the river leaving the
-	# island brightened into a white streak only 170 m from the camera.
+	# Loop 15B: push the depth fog far back so the wooded valley and the
+	# layered mountain ridge stay crisp and readable instead of hazing over
+	# at 220 m. 320..920 m keeps real aerial perspective on the far horizon
+	# only while the citadel and its bastion shadows stay razor sharp.
 	environment.fog_mode = Environment.FOG_MODE_DEPTH
 	environment.fog_light_color = horizon
 	environment.fog_light_energy = 0.95
-	environment.fog_depth_begin = 240.0
-	environment.fog_depth_end = 680.0
-	environment.fog_depth_curve = 1.06
+	environment.fog_depth_begin = 320.0
+	environment.fog_depth_end = 920.0
+	environment.fog_depth_curve = 1.10
 	# Depth fog must colour the distant hills ONLY. Sky affect 0.0 stops it
 	# painting a hard horizontal band across the sky dome at the horizon line.
 	environment.fog_sky_affect = 0.0
 
 	environment.volumetric_fog_enabled = true
-	environment.volumetric_fog_density = 0.0015
+	# Loop 15B: nearly halved (was 0.0015) so the hero shot reads as a clear,
+	# crisp sunny afternoon rather than an overcast haze.
+	environment.volumetric_fog_density = 0.00075
 	environment.volumetric_fog_albedo = Color(0.74, 0.81, 0.88)
 	environment.volumetric_fog_anisotropy = 0.30
 	environment.volumetric_fog_length = 220.0
@@ -463,8 +567,8 @@ func _setup_environment() -> void:
 	environment.volumetric_fog_sky_affect = 0.12
 
 	environment.adjustment_enabled = true
-	environment.adjustment_contrast = 1.04
-	environment.adjustment_saturation = 1.05
+	environment.adjustment_contrast = 1.07
+	environment.adjustment_saturation = 1.08
 
 	var world_environment := WorldEnvironment.new()
 	world_environment.name = "WorldEnvironment"
@@ -478,28 +582,33 @@ func _setup_sun() -> void:
 	# Low warm key at golden hour: just above the horizon, raking across the wall.
 	_sun.rotation_degrees = Vector3(-11.0, 42.0, 0.0)
 	_sun.light_color = Color(1.0, 0.74, 0.46)
-	_sun.light_energy = 1.75
+	_sun.light_energy = 2.05
 	_sun.light_angular_distance = 0.6
 	_sun.shadow_enabled = true
 	_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-	_sun.directional_shadow_split_1 = 0.05
-	_sun.directional_shadow_split_2 = 0.15
+	_sun.directional_shadow_split_1 = 0.06
+	_sun.directional_shadow_split_2 = 0.18
 	_sun.directional_shadow_split_3 = 0.42
 	_sun.directional_shadow_blend_splits = true
-	_sun.directional_shadow_max_distance = 140.0
-	_sun.shadow_bias = 0.06
-	# 1.6: enough normal offset to clear grass-slope self-shadowing without
-	# rounding masonry shadow edges into blocky steps.
-	_sun.shadow_normal_bias = 1.6
-	_sun.shadow_blur = 1.2
+	# Loop 17B per-site cascade: 120 m for the citadel sites (Headland widens to
+	# 165 m in _apply_site_look). At 4096 texels each nearest-cascade texel
+	# covers only centimetres, so tower/roof/flag shadows stay razor crisp. The
+	# 0.50 normal offset holds the silhouette attached to its caster, and the
+	# 0.80 fade start dissolves the outermost fifth so no hard cutoff ring shows.
+	_sun.directional_shadow_max_distance = 120.0
+	_sun.directional_shadow_fade_start = 0.80
+	_sun.shadow_bias = 0.03
+	_sun.shadow_normal_bias = 0.50
+	_sun.shadow_blur = 0.30
 	_sun.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_AND_SKY
 	add_child(_sun)
 
-	# Adopt the photo-mode lighting rig at the default mid-afternoon time so the
+	# Adopt the photo-mode lighting rig at the default golden-hour time so the
 	# startup look, the time-of-day slider and the born-in-code shaders agree.
-	# 14.6 h rides ~26 deg above the horizon: warm Nordic sunlight with crisp,
-	# well-proportioned shadows across the curtain wall.
-	_apply_sun_time(14.6)
+	# 15.4 h rides ~31 deg above the horizon with the azimuth further west:
+	# warm golden-afternoon raking sun that throws unmistakable crisp diagonal
+	# shadows from Fars Hatt and the corner towers across the curtain walls.
+	_apply_sun_time(15.4)
 
 
 ## Position the sun, retint the sky/fog and realign the masonry bounce fill for
@@ -509,20 +618,27 @@ func _apply_sun_time(hour: float) -> void:
 		return
 	var t := clampf((hour - 6.0) / 14.5, 0.0, 1.0)
 	# A low, fast-setting arc: high and steady around noon, dropping to a warm
-	# horizon at dawn and dusk. Peaking near 33 deg rather than 45 keeps the
-	# light in the Nordic band and puts 14.6 h at ~26 deg of elevation.
+	# horizon at dawn and dusk. The 1.8 exponent lifts the whole afternoon:
+	# the 15.4 h startup rides ~31 deg up with the azimuth further west, so the
+	# terrain receives clean raking relief while the golden warmth holds.
 	var arc := sin(PI * t)
-	var elevation := 5.0 + 28.0 * pow(maxf(arc, 0.0), 7.0)
-	var azimuth := lerpf(-20.0, 66.0, t)
+	var elevation := 5.0 + 40.0 * pow(maxf(arc, 0.0), 1.8)
+	var azimuth := lerpf(10.0, 120.0, t)
 	_sun.rotation_degrees = Vector3(-elevation, azimuth, 0.0)
 
 	# 1.0 at midday, falling to 0.0 at the ends of the day.
 	var midday := clampf(1.0 - absf(hour - 13.25) / 7.25, 0.0, 1.0)
+	# Warm golden key through the 15-17 h late afternoon, cooling to a hot
+	# white noon and deepening to amber at dawn and dusk.
 	var sun_color := Color(1.0, 0.64, 0.40)
-	sun_color = sun_color.lerp(Color(1.0, 0.78, 0.50), smoothstep(0.0, 0.45, midday))
-	sun_color = sun_color.lerp(Color(1.0, 0.95, 0.88), smoothstep(0.55, 1.0, midday))
+	sun_color = sun_color.lerp(Color(1.0, 0.90, 0.76), smoothstep(0.0, 0.45, midday))
+	# 15.4 h startup lands on this warm golden-afternoon tint: golden without
+	# tipping the granite orange or washing the shade out to flat grey.
+	sun_color = sun_color.lerp(Color(1.0, 0.94, 0.84), smoothstep(0.50, 0.85, midday))
 	_sun.light_color = sun_color
-	_sun.light_energy = lerpf(1.50, 1.90, midday)
+	# Loop 17B: push the key to a crisp warm afternoon intensity so the star
+	# bastions and Edwardian towers cast strong, clean sunny-day shadows.
+	_sun.light_energy = lerpf(2.15, 2.50, midday)
 
 	# ProceduralSkyMaterial only: PhysicalSkyMaterial's turbidity / rayleigh /
 	# mie fields do not exist here, so the sky is retinted through the colours
@@ -536,9 +652,10 @@ func _apply_sun_time(hour: float) -> void:
 	if _sky_material != null:
 		# Dawn/dusk violet-blue zenith warming into the crisp Nordic noon blue.
 		_sky_material.sky_top_color = Color(0.20, 0.34, 0.62).lerp(
-			Color(0.28, 0.46, 0.74), high_noon
+			Color(0.22, 0.40, 0.70), high_noon
 		)
 		_sky_material.sky_horizon_color = horizon
+		_sky_material.sky_curve = 0.19
 		# Keep the ground hemisphere locked to the horizon at every hour: any
 		# darker band at the equator reads as a hard grey seam across the sky,
 		# so both the horizon and bottom ground colours are the horizon colour.
@@ -546,18 +663,22 @@ func _apply_sun_time(hour: float) -> void:
 		_sky_material.ground_bottom_color = horizon
 	if _environment != null:
 		# Fog mirrors the sky horizon exactly at every hour so the distant
-		# hills dissolve seamlessly into the sky with no hard white band. Fog
-		# runs from 240 m to full saturation at 680 m (matching the water
-		# shader's 320..740 m horizon melt); sky affect stays zero because depth
-		# fog must never tint the sky dome itself.
+		# hills dissolve seamlessly into the sky with no hard white band. The
+		# Loop 15B 320..920 m curve pushes the haze back so the far woodland
+		# and layered ridge stay crisp while the citadel is never fogged at
+		# all; sky affect stays zero because depth fog must never tint the sky.
 		_environment.fog_light_color = horizon
 		_environment.fog_light_energy = 0.95
-		_environment.fog_depth_begin = 240.0
-		_environment.fog_depth_end = 680.0
-		_environment.fog_depth_curve = 1.06
+		_environment.fog_depth_begin = 320.0
+		_environment.fog_depth_end = 920.0
+		_environment.fog_depth_curve = 1.10
 		_environment.fog_sky_affect = 0.0
-		_environment.ambient_light_energy = lerpf(0.72, 0.95, midday)
-		_environment.tonemap_exposure = lerpf(0.94, 0.98, midday)
+		# Neutral cool mist-grey fill against the warm crisp key: sunlit stone
+		# glows gold while shadowed flanks stay cool grey stone (never navy
+		# blue). 17B keeps the fill at 0.48..0.58 so the raking sun pops.
+		_environment.ambient_light_color = Color(0.56, 0.61, 0.67)
+		_environment.ambient_light_energy = lerpf(0.48, 0.58, midday)
+		_environment.tonemap_exposure = lerpf(0.90, 0.94, midday)
 		_environment.volumetric_fog_albedo = horizon.lerp(
 			Color(0.74, 0.81, 0.88), 0.60
 		)
@@ -575,6 +696,34 @@ func _apply_sun_time(hour: float) -> void:
 			_water_material.set_shader_parameter("sun_dir", sun_dir)
 			_water_material.set_shader_parameter("sun_color", sun_color)
 			_water_material.set_shader_parameter("sky_color", horizon)
+
+
+## Hold the per-site Forward+ shadow rig. The orbit camera used to retune the
+## cascade span, splits, normal offset and blur while zooming; the span now
+## comes from the _site_* rig that _apply_site_look() stored, and the steep
+## 0.06/0.18/0.42-0.45 splits, razor blur, tight normal offset and 0.80 fade
+## start are restored after every camera update. That keeps shadow texels sharp,
+## stops the sun bias creeping back up into smeared, detached shadows, and fades
+## the far cascade gracefully.
+func _enforce_shadow_rig() -> void:
+	if _sun == null:
+		return
+	if not is_equal_approx(_sun.directional_shadow_max_distance, _site_shadow_max_distance):
+		_sun.directional_shadow_max_distance = _site_shadow_max_distance
+	if not is_equal_approx(_sun.directional_shadow_split_1, _site_shadow_split_1):
+		_sun.directional_shadow_split_1 = _site_shadow_split_1
+	if not is_equal_approx(_sun.directional_shadow_split_2, _site_shadow_split_2):
+		_sun.directional_shadow_split_2 = _site_shadow_split_2
+	if not is_equal_approx(_sun.directional_shadow_split_3, _site_shadow_split_3):
+		_sun.directional_shadow_split_3 = _site_shadow_split_3
+	if not is_equal_approx(_sun.directional_shadow_fade_start, 0.80):
+		_sun.directional_shadow_fade_start = 0.80
+	if not is_equal_approx(_sun.shadow_bias, 0.03):
+		_sun.shadow_bias = 0.03
+	if not is_equal_approx(_sun.shadow_normal_bias, _site_shadow_normal_bias):
+		_sun.shadow_normal_bias = _site_shadow_normal_bias
+	if not is_equal_approx(_sun.shadow_blur, _site_shadow_blur):
+		_sun.shadow_blur = _site_shadow_blur
 
 
 func _setup_camera() -> void:
@@ -1873,7 +2022,11 @@ func _spawn_terrain(mesh: Variant) -> void:
 	instance.name = "Terrain"
 	instance.mesh = mesh as ArrayMesh
 	instance.material_override = _terrain_material
-	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	# Loop 13A: the gentle 1 m grass heightfield never casts shadows. Letting it
+	# self-shadow at grazing sun angles produced diagonal acne stripes across
+	# every sunlit slope; castles, towers, walls, roofs, flags, trees and
+	# boulders all still cast crisp 4096 shadows ONTO this surface.
+	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(instance)
 	_chunk_instances.append(instance)
 

@@ -9,6 +9,11 @@
 // Track 4C replaces the old periodic sine grid with domain-warped value-noise
 // FBM, so the Nordic river and sea show organic chop with ZERO repeating
 // diagonal or horizontal stripe bands. Every original uniform is unchanged.
+//
+// Loop 10A fixes the Vulkan Forward+ Reversed-Z depth read (depth_texture is
+// already [0, 1] there, unlike OpenGL Compatibility's [-1, 1]) and treats far
+// clip / open-ocean pixels as deep water, so the coastal sea and river mouths
+// keep their rich deep Nordic sapphire-teal instead of washing out to grey.
 
 shader_type spatial;
 render_mode blend_mix, cull_back, depth_draw_never, diffuse_burley, specular_schlick_ggx;
@@ -26,9 +31,9 @@ uniform float ripple_strength = 0.30;
 // Depth response. `deep_distance` is the water depth (metres) at which the
 // deep colour fully takes over; `foam_distance` is the shallow band that
 // carries the shore foam.
-uniform float deep_distance = 7.5;
-uniform float foam_distance = 1.4;
-uniform float fresnel_power = 4.0;
+uniform float deep_distance = 4.2;
+uniform float foam_distance = 0.45;
+uniform float fresnel_power = 4.2;
 uniform float min_alpha = 0.62;
 uniform float max_alpha = 0.94;
 
@@ -44,7 +49,7 @@ uniform float secondary_ripple_strength = 0.16;
 uniform vec3 sun_dir = vec3(-0.45, 0.35, 0.82);
 uniform vec3 sun_color = vec3(1.0, 0.88, 0.70);
 uniform float sun_glint_power = 190.0;
-uniform float sun_glint_strength = 1.35;
+uniform float sun_glint_strength = 0.45;
 
 uniform sampler2D depth_texture : hint_depth_texture, repeat_disable, filter_nearest;
 
@@ -132,25 +137,52 @@ void fragment() {
 	vec3 chop = vec3(s0 - sx, 0.0, s0 - sz) * secondary_ripple_strength;
 
 	// Distance-band-limit the wave field. Fine chop is invisible (and pure
-	// moiré) past ~110 m, while the primary swell flattens out toward the
-	// horizon so the surface reads as calm deep water rather than a noisy
-	// repeating grid.
+	// moiré) far out, while the primary swell and the broad ocean octave carry
+	// real rolling maritime relief all the way to the distant Welsh isles
+	// behind the Headland castle, instead of flattening to flat pale grey.
 	float cam_dist = length(CAMERA_POSITION_WORLD - v_world_pos);
-	float chop_fade = 1.0 - smoothstep(25.0, 110.0, cam_dist);
-	float swell_fade = 1.0 - smoothstep(110.0, 260.0, cam_dist);
-	n = normalize(n + swell * swell_fade + chop * chop_fade);
+	float chop_fade = 1.0 - smoothstep(55.0, 240.0, cam_dist);
+	float swell_fade = 1.0 - smoothstep(220.0, 700.0, cam_dist);
+	// Broad open-ocean swell: a very low-frequency octave that gives the
+	// Headland sea rolling swells, dark blue troughs and sunlit glints far into
+	// the distance. Fades smoothly out over 450..900 m.
+	vec2 ocean_p = p_flow * 0.075;
+	float o0 = water_swell(ocean_p, t * 0.30);
+	float ox = water_swell(ocean_p + vec2(0.045, 0.0), t * 0.30);
+	float oz = water_swell(ocean_p + vec2(0.0, 0.045), t * 0.30);
+	vec3 ocean = vec3(o0 - ox, 0.0, o0 - oz) * 0.22;
+	float ocean_fade = 1.0 - smoothstep(450.0, 900.0, cam_dist);
+	n = normalize(n + swell * swell_fade + chop * chop_fade + ocean * ocean_fade);
 
 	// Opaque depth under this water fragment, in metres. Clamped to the band
 	// this look is authored for: the heightfield steps and the far sea floor
 	// must never push a fragment past the deep colour and re-introduce a
 	// hard tonal step inside one continuous river.
+	//
+	// CRITICAL (Vulkan Forward+ vs OpenGL Compatibility): Godot's depth_texture
+	// already stores Reversed-Z in [0, 1] on Forward+ (Vulkan/Metal/D3D12).
+	// Remapping it with * 2.0 - 1.0 corrupts the reconstructed view depth on
+	// Vulkan, so the coastal ocean reads as flat pale grey-blue and the
+	// playable shoreline tears away from the horizon river arms. Only the
+	// Compatibility (OpenGL) renderer stores [-1, 1] and needs the remap.
 	float raw_depth = texture(depth_texture, SCREEN_UV).x;
-	vec3 ndc = vec3(SCREEN_UV, raw_depth) * 2.0 - 1.0;
+#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
+	vec3 ndc = vec3(SCREEN_UV * 2.0 - 1.0, raw_depth * 2.0 - 1.0);
+#else
+	vec3 ndc = vec3(SCREEN_UV * 2.0 - 1.0, raw_depth);
+#endif
 	vec4 view = INV_PROJECTION_MATRIX * vec4(ndc, 1.0);
 	view.xyz /= view.w;
 	float bottom_depth = -view.z;
 	float surface_depth = -VERTEX.z;
 	float water_depth = clamp(bottom_depth - surface_depth, 0.0, 12.0);
+	// Open ocean and river mouths beyond the terrain mesh sample the far clip
+	// (0.0 in Vulkan Reversed-Z, 1.0 in OpenGL). Those pixels must read as deep
+	// water, never as a 0 m shallow shelf that paints a bright foam band across
+	// the whole sea.
+	if (bottom_depth <= 0.0 || bottom_depth > 2000.0) {
+		water_depth = 12.0;
+	}
 	// The underlying heightfield is stepped, so a raw depth read turns shallow
 	// water into stair-stepped contour bands. Nudge the depth with a smooth
 	// domain-warped noise so the shallow/deep gradient and foam wash read as
@@ -162,53 +194,78 @@ void fragment() {
 	// Smooth Nordic river/sea depth transition: shallow teal easing into deep
 	// steel blue with no stepped contour bands. A darker rim where the water
 	// first meets land keeps the shoreline grounded.
-	vec3 water = mix(shallow_color.rgb, deep_color.rgb, smoothstep(0.0, 0.85, depth_t));
+	vec3 water = mix(shallow_color.rgb, deep_color.rgb, smoothstep(0.0, 0.78, depth_t));
 	water = mix(water, deep_color.rgb, smoothstep(0.55, 1.0, depth_t) * 0.35);
-	water *= mix(0.72, 1.0, smoothstep(0.0, 5.0, d_noisy));
+	water *= mix(0.84, 1.0, smoothstep(0.0, 2.5, d_noisy));
 
 	// Fresnel sky reflection: strong at grazing angles, faint looking down.
+	// The blend is kept slightly below full so the Headland sea keeps its rich
+	// deep sapphire-teal colour instead of washing out to flat pale grey.
 	vec3 view_dir = normalize(CAMERA_POSITION_WORLD - v_world_pos);
 	float fresnel = pow(1.0 - clamp(dot(n, view_dir), 0.0, 1.0), fresnel_power);
 	fresnel = mix(0.04, 1.0, fresnel);
 	vec3 sky = sky_color.rgb;
-	vec3 col = mix(water, sky, fresnel * 0.55);
+	vec3 col = mix(water, sky, fresnel * 0.42);
 
 	// Crisp sun glint: a tight Blinn-style highlight broken up by the fine
 	// ripple field so it reads as scattered sparkles rather than a blob.
 	vec3 sun = normalize(sun_dir);
+	// Subsurface teal-turquoise scatter on sunlit wave crests keeps the near
+	// water luminous rather than a flat opaque sheet.
+	float crest = smoothstep(-0.05, 0.45, h0);
+	float sun_face = clamp(dot(n, sun), 0.0, 1.0);
+	col += vec3(0.10, 0.32, 0.28) * (crest * sun_face * (1.0 - fresnel) * 0.20);
 	vec3 halfway = normalize(sun + view_dir);
 	float glint = pow(max(dot(n, halfway), 0.0), sun_glint_power);
 	float sparkle = 0.55 + 0.75 * smoothstep(-0.15, 0.65, s0);
 	glint *= sun_glint_strength * sparkle * (0.35 + 0.65 * fresnel);
+	// Calm overhead plan-view specular so the river never flashes chrome/ice
+	// when viewed nearly straight down, while keeping hero/headland waves crisp.
+	float top_down = smoothstep(0.55, 0.92, abs(view_dir.y));
+	glint *= (1.0 - top_down * 0.90);
 	col += sun_color.rgb * glint;
 
-	// Softer shoreline foam: a wide, feathered wash modulated by two octaves of
-	// FBM so the rocky island waterline dissolves organically into the rock
-	// instead of drawing a hard bright ring (the old stepped depth read made
-	// that ring look like a sawtooth comb along the crag).
-	float foam = 1.0 - smoothstep(0.02, foam_distance * 1.9, d_noisy);
-	foam = pow(clamp(foam, 0.0, 1.0), 1.6);
-	float foam_noise = fbm2(p_flow * 1.35 + vec2(t * 0.8, -t * 0.6));
-	float foam_fine = fbm2(p_flow * 4.6 + vec2(-t * 1.1, t * 0.9));
+	// Thin, broken shoreline foam. The band is narrow and heavily masked by the
+	// warped noise, so roughly 60% of the rock edge keeps NO foam at all and
+	// only delicate natural lapping wisps survive — never a glowing white skirt.
+	float foam = 1.0 - smoothstep(0.02, foam_distance * 1.1, d_noisy);
+	foam = pow(clamp(foam, 0.0, 1.0), 1.9);
+	// Domain warp the foam field so lapping water reads as delicate organic
+	// lace rather than bright painted stripes along both banks.
+	vec2 foam_warp = vec2(
+		fbm2(p_flow * 0.60 + vec2(t * 0.20, 3.7)),
+		fbm2(p_flow * 0.60 + vec2(8.2, -t * 0.18))
+	) - 0.5;
+	float foam_noise = fbm2(p_flow * 1.35 + foam_warp * 0.90 + vec2(t * 0.8, -t * 0.6));
+	float foam_fine = fbm2(p_flow * 4.6 + foam_warp * 0.50 + vec2(-t * 1.1, t * 0.9));
 	foam_noise = mix(foam_noise, foam_fine, 0.32);
 	foam_noise = mix(0.5, foam_noise, 0.85);
-	foam *= 0.30 + 0.70 * smoothstep(0.15, 0.85, foam_noise);
-	col = mix(col, foam_color.rgb, clamp(foam, 0.0, 1.0) * 0.42);
+	// Hard noise gate: below ~0.52 there is no foam, so the band breaks into
+	// scattered wisps instead of tracing the whole coastline in white.
+	foam *= smoothstep(0.52, 0.84, foam_noise);
+	foam = clamp(foam, 0.0, 1.0);
+	// Capped well below the sunlit stone so the foam never glows.
+	col = mix(col, foam_color.rgb * 0.92, foam * 0.24);
 
 	// Melt into the horizon: distant water converges on the exact sky horizon
-	// colour (main.gd keeps sky_color synced to it). The blend is pushed out to
-	// 320..740 m to match the 240..680 m depth fog, so the moat around
-	// Bagaholmen and the east/west river arms keep ONE continuous rich
-	// blue-teal surface with no pale pasted-lake seam in plan view.
-	float horizon = smoothstep(320.0, 740.0, cam_dist);
+	// colour (main.gd keeps sky_color synced to it). The 420..960 m blend sits
+	// inside the depth fog, so the rich deep maritime sapphire-teal stays
+	// across the whole midground behind the castle instead of washing out, and
+	// only the far water dissolves into the distant isles and sky. The gentle
+	// pow(horizon, 0.90) curve keeps the near/mid sea deep while letting the
+	// far water lift smoothly.
+	float horizon = smoothstep(420.0, 960.0, cam_dist);
+	horizon = pow(horizon, 0.90);
 	col = mix(col, sky_color.rgb, horizon);
 
 	ALBEDO = col;
-	ROUGHNESS = mix(0.08, 0.30, depth_t);
-	ROUGHNESS = mix(ROUGHNESS, 0.05, clamp(glint, 0.0, 1.0));
-	SPECULAR = 0.65;
+	ROUGHNESS = mix(0.20, 0.36, depth_t);
+	ROUGHNESS = mix(ROUGHNESS, 0.14, clamp(glint, 0.0, 0.70));
+	ROUGHNESS = mix(ROUGHNESS, 0.68, top_down * 0.88);
+	SPECULAR = mix(0.38, 0.12, top_down);
 	METALLIC = 0.0;
-	ALPHA = clamp(mix(min_alpha, max_alpha, max(depth_t, fresnel)) + foam * 0.16, 0.0, 0.96);
+	ALPHA = clamp(mix(min_alpha, max_alpha, max(depth_t, fresnel)) + foam * 0.10, 0.0, 0.96);
 
-	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
+	vec3 final_n = normalize(mix(n, v_world_normal, top_down * 0.58));
+	NORMAL = normalize((VIEW_MATRIX * vec4(final_n, 0.0)).xyz);
 }
