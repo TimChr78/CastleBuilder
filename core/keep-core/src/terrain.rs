@@ -7,7 +7,7 @@
 //! ground, and so sampling is cheap enough to bake vertex AO at 200k blocks.
 
 use crate::document::{Ditch, TerrainBrushKind, TerrainSculpt, CASTLE_SEED};
-use libm::{cos, floor, round, sin, sqrt};
+use libm::{floor, round, sqrt};
 use serde::{Deserialize, Serialize};
 
 /// Default spacing of the cached height grid.
@@ -355,13 +355,11 @@ fn analytic_sample(kind: SiteKind, seed: u64, x_mm: i64, z_mm: i64) -> (i64, u8)
     }
 }
 
-/// The original M0a promontory, byte-for-byte unchanged so existing layout and
-/// terrain hash tests keep passing.
+/// The original M0a promontory: a broad rock plateau with an organic, gently
+/// undulating surface and a rugged cliff falling to the river shelf.
 fn promontory_sample(seed: u64, x_mm: i64, z_mm: i64) -> (i64, u8) {
     let x = x_mm as f64 / 1000.0;
     let z = z_mm as f64 / 1000.0;
-    let phase = (seed % 9973) as f64 * 0.000_731;
-    let phase2 = (seed % 7919) as f64 * 0.000_913;
 
     // Elliptical plateau: slightly longer east-west than north-south.
     let r = sqrt((x * 0.82) * (x * 0.82) + (z * 1.18) * (z * 1.18));
@@ -369,10 +367,20 @@ fn promontory_sample(seed: u64, x_mm: i64, z_mm: i64) -> (i64, u8) {
     let s = t * t * (3.0 - 2.0 * t);
 
     let plateau = 10_500.0 - 17_000.0 * s;
-    let undulation = 210.0 * sin(x * 0.21 + phase) * cos(z * 0.17 - phase2) * (1.0 - s);
-    let cliff_detail = 650.0 * sin(x * 0.55 + z * 0.33 + phase) * t * (1.0 - t);
+    // Organic value-noise relief replaces the old `sin x * cos z` term, which
+    // read as diagonal corrugated stripes across the whole plateau.
+    // The broad court inside the old curtain footprint stays level so masonry
+    // courses seat cleanly; organic relief fades in across the plateau rim.
+    let undulation = 240.0
+        * fbm2(seed ^ 0x0000_0000_0000_A11A, x, z)
+        * (1.0 - s)
+        * smoothstep((r - 22.0) / 14.0);
+    let cliff_detail = 620.0 * fbm2(seed ^ 0x0000_0000_0000_B22B, x * 2.7, z * 2.7) * t * (1.0 - t);
     let river_shelf = -6_200.0 * s * s;
-    let h = plateau + undulation + cliff_detail + river_shelf;
+    // A barely perceptible crown sheds water off the level court; it drops only
+    // a centimetre or so across the old curtain footprint.
+    let court_crown = -0.06 * r * r * (1.0 - s);
+    let h = plateau + undulation + cliff_detail + river_shelf + court_crown;
 
     let bedrock = if s < 0.62 { 255u8 } else { 0u8 };
     (round(h) as i64, bedrock)
@@ -380,22 +388,33 @@ fn promontory_sample(seed: u64, x_mm: i64, z_mm: i64) -> (i64, u8) {
 
 /// A steep coastal headland: a broad upper shelf with sharp cliffs on the east
 /// and south sides and a gentler landward approach to the west and north.
+///
+/// The grassy upper shelf carries only soft, low-frequency FBM hills, while the
+/// cliff faces get higher-frequency rocky outcrops. Nothing here is periodic in
+/// X and Z, so the ground reads as natural ground rather than a sine-wave grid.
 fn coastal_headland_sample(seed: u64, x_mm: i64, z_mm: i64) -> (i64, u8) {
     let x = x_mm as f64 / 1000.0;
     let z = z_mm as f64 / 1000.0;
-    let phase = (seed % 7919) as f64 * 0.000_433;
-    let phase2 = (seed % 6151) as f64 * 0.000_271;
 
     let east = smoothstep((x - 34.0) / 22.0);
     let south = smoothstep((-z - 30.0) / 24.0);
     let cliff = east.max(south);
     let shelf = 17_500.0 - 31_000.0 * cliff;
-    let undulation = 180.0 * sin(x * 0.18 + phase) * cos(z * 0.15 - phase2) * (1.0 - cliff);
-    let cliff_detail = 520.0 * sin(x * 0.47 - z * 0.39 + phase2) * cliff * (1.0 - cliff);
+    let rolling = 520.0 * fbm2(seed ^ 0x0000_0000_00C0_A57A, x, z) * (1.0 - cliff);
+    let outcrops =
+        1_050.0 * fbm2(seed ^ 0x0000_0000_00C1_5F00, x * 1.9, z * 1.9) * cliff * (1.0 - cliff);
     let sea_shelf = -2_500.0 * cliff * cliff;
-    let h = shelf + undulation + cliff_detail + sea_shelf;
+    let h = shelf + rolling + outcrops + sea_shelf;
 
-    let bedrock = if cliff < 0.35 { 255u8 } else { 0u8 };
+    // Grass turf (24) across the upper shelf, bare rock (255) only where the
+    // sea cliffs are actually steep, and soft sediment on the sea floor.
+    let bedrock = if cliff < 0.32 {
+        24u8
+    } else if cliff < 0.97 {
+        255u8
+    } else {
+        16u8
+    };
     (round(h) as i64, bedrock)
 }
 
@@ -403,14 +422,12 @@ fn coastal_headland_sample(seed: u64, x_mm: i64, z_mm: i64) -> (i64, u8) {
 fn lake_island_sample(seed: u64, x_mm: i64, z_mm: i64) -> (i64, u8) {
     let x = x_mm as f64 / 1000.0;
     let z = z_mm as f64 / 1000.0;
-    let phase = (seed % 6007) as f64 * 0.000_577;
-    let phase2 = (seed % 5003) as f64 * 0.000_811;
 
     let r = sqrt(x * x + z * z);
     let shore = smoothstep((r - 26.0) / 26.0);
     let plateau = 4_200.0 - 7_600.0 * shore;
-    let undulation = 120.0 * sin(x * 0.26 + phase) * cos(z * 0.22 - phase2) * (1.0 - shore);
-    let lake_ripple = 45.0 * sin(x * 0.9 + z * 0.7 + phase) * shore;
+    let undulation = 250.0 * fbm2(seed ^ 0x0000_0000_004E_15A0, x, z) * (1.0 - shore);
+    let lake_ripple = 55.0 * fbm2(seed ^ 0x0000_0000_004E_15B0, x * 2.4, z * 2.4) * shore;
     let h = plateau + undulation + lake_ripple;
 
     // The limestone island is rock; the shallow lake bed is soft sediment.
@@ -418,92 +435,249 @@ fn lake_island_sample(seed: u64, x_mm: i64, z_mm: i64) -> (i64, u8) {
     (round(h) as i64, bedrock)
 }
 
+/// Plan outline of the 1771 Bohus star-bastion enceinte, in metres, tracing the
+/// outer wall centreline. The 17 vertices run clockwise from the NW gate at
+/// `[-34, 6]` around the acute Svingelen arrowhead, the Nederplatt salient, the
+/// sharp Skarpe Nord horn, the Våghals ramparts and the Kyrkotornet salient,
+/// closing back at the gate.
+///
+/// The analytic terrain seats this entire footprint on solid granite, so the
+/// terrain module owns the shape as data rather than importing the fixture.
+const BOHUS_STAR_POLYGON_M: [[f64; 2]; 17] = [
+    [-34.0, 6.0],
+    [-52.0, -6.0],
+    [-32.0, -18.0],
+    [-22.0, -14.0],
+    [-16.0, -34.0],
+    [6.0, -28.0],
+    [10.0, -16.0],
+    [20.0, -20.0],
+    [28.0, -30.0],
+    [52.0, -36.0],
+    [38.0, -4.0],
+    [34.0, 10.0],
+    [14.0, 12.0],
+    [4.0, 30.0],
+    [-32.0, 28.0],
+    [-38.0, 18.0],
+    [-30.0, 12.0],
+];
+
+/// Level granite shelf that surrounds every wall segment and corner, in metres.
+///
+/// The wall centreline sits on the polygon itself, so a ten-metre margin means
+/// that even a battered curtain with its plinth and a gatehouse drum are always
+/// fully on rock: there is no cliff undercut beneath any part of the enceinte.
+const BOHUS_SHELF_MARGIN_M: f64 = 10.0;
+
+/// Horizontal run over which the crag falls away from the shelf to the river,
+/// in metres. A fourteen-metre rocky hillside replaces the old near-vertical
+/// cake-mesa wall, so the island reads as a natural granite crag.
+const BOHUS_CRAG_SLOPE_M: f64 = 14.0;
+
+/// The star-bastion plan outline, exposed for terrain tests.
+fn bohus_star_polygon() -> &'static [[f64; 2]; 17] {
+    &BOHUS_STAR_POLYGON_M
+}
+
+/// Even-odd ray cast: true when `(x, z)` lies inside `polygon`.
+fn point_in_polygon(x: f64, z: f64, polygon: &[[f64; 2]]) -> bool {
+    let mut inside = false;
+    let n = polygon.len();
+    let mut j = n - 1;
+    for i in 0..n {
+        let [xi, zi] = polygon[i];
+        let [xj, zj] = polygon[j];
+        if (zi > z) != (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi) + xi {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
+}
+
+/// Shortest distance from `(px, pz)` to one line segment.
+fn segment_distance(px: f64, pz: f64, ax: f64, az: f64, bx: f64, bz: f64) -> f64 {
+    let abx = bx - ax;
+    let abz = bz - az;
+    let denom = abx * abx + abz * abz;
+    let t = if denom <= f64::EPSILON {
+        0.0
+    } else {
+        (((px - ax) * abx + (pz - az) * abz) / denom).clamp(0.0, 1.0)
+    };
+    let dx = ax + abx * t - px;
+    let dz = az + abz * t - pz;
+    sqrt(dx * dx + dz * dz)
+}
+
+/// Shortest distance from `(x, z)` to the polygon boundary, in metres.
+fn polygon_distance(x: f64, z: f64, polygon: &[[f64; 2]]) -> f64 {
+    let mut best = f64::INFINITY;
+    let n = polygon.len();
+    for i in 0..n {
+        let [ax, az] = polygon[i];
+        let [bx, bz] = polygon[(i + 1) % n];
+        best = best.min(segment_distance(x, z, ax, az, bx, bz));
+    }
+    best
+}
+
+/// How much of the fortified granite top covers `(x, z)`.
+///
+/// The 1771 star-bastion footprint sits exactly on the polygon, so every wall
+/// and gatehouse point is guaranteed a level seat. The mask is `1.0` for the
+/// whole wall line plus a ten-metre level rocky margin on each side, then ramps
+/// down across a fourteen-metre rocky hillside to the river bed. The wide shelf
+/// keeps every wall segment and corner — including the acute salient tips — on
+/// solid rock with no cliff undercut.
+fn bohus_star_ground_mask(x: f64, z: f64) -> f64 {
+    let polygon = bohus_star_polygon();
+    let distance = polygon_distance(x, z, polygon);
+    let outside = if point_in_polygon(x, z, polygon) {
+        0.0
+    } else {
+        distance
+    };
+    smoothstep((BOHUS_SHELF_MARGIN_M + BOHUS_CRAG_SLOPE_M - outside) / BOHUS_CRAG_SLOPE_M)
+}
+
+/// Height of the granite top in metres at the along-axis coordinate `a`.
+///
+/// The SW inner citadel (a ≤ 14 m) is a flat `+18.0 m` summit; the NE outer
+/// ward and the Konsten shelf (a ≥ 22 m) are a flat `+14.0 m` terrace. The
+/// eight-metre band between them is a smooth terrace step.
+fn bohus_terrace_height_m(a: f64) -> f64 {
+    14.0 + 4.0 * (1.0 - smoothstep((a - 14.0) / 8.0))
+}
+
 /// The Bagaholmen crag at the fork of the Göta älv and Nordre älv.
 ///
-/// A dramatic granite island rises steeply from the river bed (`-5.5 m`, with
-/// the water surface at `0.0 m`) to a broad fortified summit plateau at
-/// `+18.0 m`. A lower eastern terrace at `+10.0 m` carries the approach and
-/// gate, while the two wide river channels wrap around the crag in a winding
-/// fork and gently rising forested Nordic riverbanks frame the 240 m site on
-/// every outer edge.
+/// Two directional river channels flank the elongated granite island:
+/// *Nordre älv* runs along the north side and *Göta älv* along the south side.
+/// Both channels run the full width of the 240 x 240 m tile, so the water flows
+/// off the east and west edges rather than closing into a rectangular lake. The
+/// far banks are organic, FBM-wobbled slopes rather than straight lines. The
+/// island is tilted about 18° NE-SW, and its top is derived directly from the
+/// 1771 star-bastion plan: the entire enceinte plus a ten-metre level rocky
+/// margin sits on solid granite, with the SW inner citadel at `+18.0 m` and the
+/// NE outer ward and Konsten shelf at `+14.0 m`. Beyond the shelf the crag falls
+/// away across a fourteen-metre rocky hillside of bare granite ledges, tapering
+/// to mossy granite and grass at the waterline, and rolling forested banks rise
+/// on both the north and south shores.
 fn bohus_bagaholmen_sample(seed: u64, x_mm: i64, z_mm: i64) -> (i64, u8) {
     let x = x_mm as f64 / 1000.0;
     let z = z_mm as f64 / 1000.0;
-    let phase = (seed % 7919) as f64 * 0.000_431;
-    let phase2 = (seed % 6151) as f64 * 0.000_673;
 
-    // Elliptical crag measure: roughly 38 m east-west by 28 m north-south.
-    let ex = x / 38.0;
-    let ez = z / 28.0;
-    let r = sqrt(ex * ex + ez * ez);
+    // Elongated island axis, tilted 18° NE-SW. `a` runs from the SW inner
+    // citadel (negative) to the NE outer ward (positive).
+    let cos_tilt = 0.951_056_516_295_153_6_f64;
+    let sin_tilt = 0.309_016_994_374_947_45_f64;
+    let a = x * cos_tilt - z * sin_tilt;
 
-    // Unit direction from the site centre. The fork of the Göta älv and Nordre
-    // älv is not a circle, so the crag rim and both channel banks breathe
-    // smoothly with the compass angle instead of forming a crater ring.
-    let rho = sqrt(x * x + z * z);
-    let (nx, nz) = if rho > 1.0e-6 {
-        (x / rho, z / rho)
-    } else {
-        (0.0, 0.0)
-    };
-    // sin(2θ) = 2 nx nz and cos θ = nx, evaluated without `atan2` so the
-    // sample stays bit-identical on every platform.
-    let sin_2theta = 2.0 * nx * nz;
-    let cos_theta = nx;
-    let sin_theta = nz;
+    // Every point on or within the star-bastion plan sits on level granite.
+    let island = bohus_star_ground_mask(x, z);
+    let terrace = 1000.0 * bohus_terrace_height_m(a);
+    // Rocky ledges break up the hillside: the detail is strongest half way down
+    // the slope and vanishes on both the level shelf and the river bed.
+    let ledges =
+        1_250.0 * fbm2(seed ^ 0x0000_B0A5_0000_0006, x * 1.35, z * 1.35) * island * (1.0 - island);
+    let top = terrace + ledges;
 
-    // Winding granite rim: a gentle `sin(2θ)`/`cos(θ)` wander plus a low ridge.
-    let rim_shape = 0.045 * sin_2theta + 0.030 * cos_theta - 0.020 * sin_theta;
-    let r_rim = r + rim_shape;
+    // Rolling forested banks beyond the two channels. The bank line is pushed
+    // out by low-frequency noise so the shore is a natural, wavy edge instead of
+    // a rectangular lake wall; the river itself stays wide and flat.
+    let bank_relief = fbm2(seed ^ 0x0000_B0A5_0000_0003, x * 0.8, z * 0.8);
+    let bank_height = (9_000.0 + 5_000.0 * bank_relief).clamp(5_000.0, 14_000.0);
+    let north_wobble = 8.0 * (0.5 + 0.5 * fbm2(seed ^ 0x0000_B0A5_0000_0007, x * 0.32, z * 0.04));
+    let south_wobble = 8.0 * (0.5 + 0.5 * fbm2(seed ^ 0x0000_B0A5_0000_0008, x * 0.31, z * 0.04));
+    let north_bank = smoothstep((-z - 74.0 - north_wobble) / 26.0);
+    let south_bank = smoothstep((z - 74.0 - south_wobble) / 26.0);
+    let bank = north_bank.max(south_bank);
 
-    // Summit plateau at +18 m, then a steep granite cliff down to the river bed
-    // at -5.5 m. The plateau holds inside r_rim = 0.92 so the whole curtain
-    // footprint sits on level bedrock.
-    let cliff = smoothstep((r_rim - 0.92) / 0.46);
-    let mut h = 18_000.0 - 23_500.0 * cliff;
+    let river_ripple = 90.0 * fbm2(seed ^ 0x0000_B0A5_0000_0004, x * 1.6, z * 1.6) * (1.0 - island);
+    let riverbed = -5_500.0 + river_ripple;
 
-    // Lower eastern approach terrace: a flat shelf at +10 m running from the
-    // east side of the plateau out to the river, about x = 34..54 m and
-    // z = -14..14 m. Its edge blends back into the cliff and river.
-    let terrace_x = smoothstep((x - 30.0) / 4.0) * (1.0 - smoothstep((x - 54.0) / 8.0));
-    let terrace_z = 1.0 - smoothstep((z.abs() - 11.0) / 5.0);
-    let terrace = terrace_x * terrace_z;
-    h += (10_000.0 - h) * terrace;
-
-    // Wide river channels at -5.5 m wrap the island. Their onset moves with the
-    // angle so the two arms meander around the elongated crag as a natural
-    // Y-shaped fork. Beyond that the ground climbs organically into gentle
-    // rolling granite-and-pine riverbanks around +10.5 m. The wide 38 m ramp
-    // keeps the outer banks forested rather than a bare >45° rock wall, so an
-    // orbiting camera always sees lush Nordic banks rather than an empty void.
-    let bank_onset = 74.0 + 7.0 * sin_2theta - 5.0 * cos_theta + 3.0 * sin_theta;
-    let bank = smoothstep((rho - bank_onset) / 38.0);
-    let hills = 2_000.0 * sin(x * 0.055 + phase) * cos(z * 0.047 - phase2)
-        + 1_000.0 * sin((x + z) * 0.031 + phase2);
-    let bank_height = (-5_500.0 + 16_000.0 * bank + hills * bank).min(12_000.0);
-    h += (bank_height - h) * bank;
-
-    // Faint ripple on the river bed keeps the water surface from reading as a
-    // perfectly flat plane, but never lifts it above the waterline.
-    let river_ripple =
-        120.0 * sin(x * 0.21 + z * 0.18 + phase) * cliff * (1.0 - bank) * (1.0 - terrace);
-    h += river_ripple;
+    let crag = riverbed + (top - riverbed) * island;
+    let shore = riverbed + (bank_height - riverbed) * bank;
+    let h = crag.max(shore);
 
     // Rock palette, tuned for the terrain shader's `max(mask, baked)` blend:
-    // outer banks are lush forest floor (18), the summit is mossy turf with
-    // granite outcrops (85), only the steep cliff rim is bare granite (255),
-    // and the river bed is soft sediment (40).
-    let cliff_rim = terrace < 0.5 && cliff > 0.04 && cliff < 0.96;
-    let bedrock = if bank > 0.30 {
-        18u8
-    } else if r_rim < 0.92 {
-        85u8
-    } else if cliff_rim {
+    // the level island top is mossy granite (80), the steep upper ledges of the
+    // hillside are bare granite (255), the lower apron grades from mossy granite
+    // to grass at the waterline, the outer banks are lush forest floor (14), and
+    // the river bed is soft sediment (40).
+    let bedrock = if island >= 0.985 {
+        80u8
+    } else if island > 0.42 {
         255u8
+    } else if island > 0.05 {
+        if h < 2_000.0 {
+            24u8
+        } else {
+            80u8
+        }
+    } else if bank > 0.35 {
+        14u8
     } else {
         40u8
     };
     (round(h) as i64, bedrock)
+}
+
+/// Deterministic 2D value noise plus four-octave fractional Brownian motion,
+/// returning a value in `[-1.0, 1.0]`.
+///
+/// The lattice hash is pure integer mixing and the interpolation uses
+/// [`libm::floor`] only, so `fbm2` is bit-identical on every platform. It
+/// replaces the old `sin(x) * cos(z)` terrain ripples, which produced obvious
+/// diagonal corrugated stripes across every site.
+pub fn fbm2(seed: u64, x_m: f64, z_m: f64) -> f64 {
+    // Base wavelength ~28 m, four octaves down to ~3.5 m detail.
+    let mut x = x_m * (1.0 / 28.0);
+    let mut z = z_m * (1.0 / 28.0);
+    let mut amplitude = 0.5;
+    let mut total = 0.0;
+    let mut norm = 0.0;
+    for octave in 0..4u64 {
+        total += amplitude * value_noise2(seed ^ octave.wrapping_mul(0x9E37_79B9_7F4A_7C15), x, z);
+        norm += amplitude;
+        amplitude *= 0.5;
+        x *= 2.0;
+        z *= 2.0;
+    }
+    total / norm
+}
+
+/// Bilinearly interpolated value noise on the integer lattice, `[-1.0, 1.0]`.
+fn value_noise2(seed: u64, x: f64, z: f64) -> f64 {
+    let xi = floor(x) as i64;
+    let zi = floor(z) as i64;
+    let tx = smoothstep(x - xi as f64);
+    let tz = smoothstep(z - zi as f64);
+
+    let n00 = hash2(seed, xi, zi);
+    let n10 = hash2(seed, xi + 1, zi);
+    let n01 = hash2(seed, xi, zi + 1);
+    let n11 = hash2(seed, xi + 1, zi + 1);
+
+    let top = n00 + (n10 - n00) * tx;
+    let bottom = n01 + (n11 - n01) * tx;
+    top + (bottom - top) * tz
+}
+
+/// Hash one integer lattice point to a deterministic value in `[-1.0, 1.0]`.
+fn hash2(seed: u64, ix: i64, iz: i64) -> f64 {
+    let mut h = seed
+        ^ (ix as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ (iz as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F);
+    h ^= h >> 30;
+    h = h.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    h ^= h >> 27;
+    h = h.wrapping_mul(0x94D0_49BB_1331_11EB);
+    h ^= h >> 31;
+    // Top 53 bits give an exact double in [0, 1), mapped to [-1, 1).
+    (h >> 11) as f64 * (1.0 / 9_007_199_254_740_992.0) * 2.0 - 1.0
 }
 
 fn smoothstep(value: f64) -> f64 {
@@ -717,27 +891,30 @@ mod tests {
     }
 
     #[test]
-    fn bohus_bagaholmen_has_a_plateau_river_and_forested_banks() {
+    fn bohus_bagaholmen_has_a_tilted_crag_forked_rivers_and_forested_banks() {
         let terrain = SiteTerrain::for_site("bohus_bagaholmen").unwrap();
-        // Summit plateau at +18 m, flat across the whole curtain footprint.
+        // SW inner-citadel summit at +18 m, level across the court.
         assert_eq!(terrain.height_mm(0, 0), 18_000);
-        assert_eq!(terrain.height_mm(-22_000, -14_000), 18_000);
-        assert_eq!(terrain.height_mm(22_000, 14_000), 18_000);
+        assert_eq!(terrain.height_mm(-22_000, 14_000), 18_000);
+        assert_eq!(terrain.height_mm(-30_000, -10_000), 18_000);
 
-        // Rock palette: mossy summit turf (85) over the court, lush forest
-        // banks (18), bare granite only on the steep cliff rim (255), and soft
-        // sediment in the river bed (40) — not beige rock everywhere.
-        assert_eq!(bedrock_value(&terrain, 0, 0), 85);
-        assert_eq!(bedrock_value(&terrain, -22_000, 14_000), 85);
-        assert_eq!(bedrock_value(&terrain, 105_000, 105_000), 18);
-        assert_eq!(bedrock_value(&terrain, 0, 34_000), 255);
-        assert_eq!(bedrock_value(&terrain, 65_000, 0), 40);
+        // NE outer ward / Konsten terrace at +14 m, wide enough for the 1771
+        // pointed star-bastions.
+        assert_eq!(terrain.height_mm(20_000, -10_000), 14_000);
+        assert_eq!(terrain.height_mm(28_000, -20_000), 14_000);
+        assert_eq!(terrain.height_mm(30_000, -21_000), 14_000);
 
-        // Eastern approach terrace at +10 m.
-        assert_eq!(terrain.height_mm(45_000, 0), 10_000);
-
-        // The river channels sit at -5.5 m all around the crag.
-        for (x, z) in [(65_000, 0), (-62_000, 0), (0, 60_000), (0, -60_000)] {
+        // Two directional channels: Nordre älv north and Göta älv south run all
+        // the way off the east, west, and outer tile edges instead of closing
+        // into a circular pond.
+        for (x, z) in [
+            (0, -70_000),
+            (0, 70_000),
+            (110_000, 0),
+            (-110_000, 0),
+            (75_000, 0),
+            (-75_000, 0),
+        ] {
             let height = terrain.height_mm(x, z);
             assert!(
                 (-6_500..=-4_500).contains(&height),
@@ -745,15 +922,93 @@ mod tests {
             );
         }
 
-        // Outer edges climb into gentle forested riverbanks instead of an empty
-        // void, capped at +12 m so no bank becomes a bare rock wall.
-        for (x, z) in [(105_000, 105_000), (-105_000, 105_000), (110_000, 0)] {
+        // The fork closes west and east of the elongated island: no dry ridge
+        // joins the crag to the tile edge.
+        assert!(terrain.height_mm(75_000, 0) < 0);
+        assert!(terrain.height_mm(-75_000, 0) < 0);
+
+        // Rolling forested banks north and south of the channels, between +5 m
+        // and +14 m so no bank becomes a bare rock wall.
+        for (x, z) in [(0, 110_000), (0, -110_000)] {
             let height = terrain.height_mm(x, z);
             assert!(
-                (4_000..=12_000).contains(&height),
+                (5_000..=14_000).contains(&height),
                 "bank sample at ({x}, {z}) was {height}"
             );
         }
+
+        // Rock palette: mossy granite (80) on the island top, bare granite
+        // (255) only on the steep crag faces, forest floor (14) on the outer
+        // banks, and soft sediment (40) in the river beds.
+        assert_eq!(bedrock_value(&terrain, 0, 0), 80);
+        assert_eq!(bedrock_value(&terrain, 20_000, -10_000), 80);
+        assert_eq!(bedrock_value(&terrain, 0, -110_000), 14);
+        assert_eq!(bedrock_value(&terrain, 0, 110_000), 14);
+        assert_eq!(bedrock_value(&terrain, 0, -70_000), 40);
+        assert_eq!(bedrock_value(&terrain, 0, 70_000), 40);
+        let mut cliff_found = false;
+        for z in (-48_000..=-30_000).step_by(1_000) {
+            if bedrock_value(&terrain, 0, z) == 255 {
+                cliff_found = true;
+                break;
+            }
+        }
+        assert!(cliff_found, "the north crag face is not bare granite");
+    }
+
+    #[test]
+    fn bohus_star_bastion_footprint_seats_on_solid_level_granite() {
+        let terrain = SiteTerrain::for_site("bohus_bagaholmen").unwrap();
+        let polygon = bohus_star_polygon();
+        let cos_tilt = 0.951_056_516_295_153_6_f64;
+        let sin_tilt = 0.309_016_994_374_947_45_f64;
+
+        let n = polygon.len();
+        for i in 0..n {
+            let [ax, az] = polygon[i];
+            let [bx, bz] = polygon[(i + 1) % n];
+            let mx = (ax + bx) * 0.5;
+            let mz = (az + bz) * 0.5;
+            // Outward-ish perpendicular to the wall, 4 m clear of the line.
+            let dx = bx - ax;
+            let dz = bz - az;
+            let len = sqrt(dx * dx + dz * dz);
+            let nx = -dz / len;
+            let nz = dx / len;
+
+            for (sx, sz) in [
+                (ax, az),
+                (mx, mz),
+                (mx + nx * 4.0, mz + nz * 4.0),
+                (mx - nx * 4.0, mz - nz * 4.0),
+            ] {
+                let a = sx * cos_tilt - sz * sin_tilt;
+                let expected = round(1000.0 * bohus_terrace_height_m(a)) as i64;
+                let height = terrain.height_mm((sx * 1000.0) as i64, (sz * 1000.0) as i64);
+                assert!(
+                    (height - expected).abs() <= 150,
+                    "star-bastion point ({sx}, {sz}) sat at {height} mm, expected {expected} mm"
+                );
+                assert_eq!(
+                    bedrock_value(&terrain, (sx * 1000.0) as i64, (sz * 1000.0) as i64),
+                    80,
+                    "star-bastion point ({sx}, {sz}) is not on the granite top"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn fbm2_is_deterministic_bounded_and_non_periodic() {
+        for (x, z) in [(0.0, 0.0), (12.5, -7.25), (103.0, 44.0)] {
+            let value = fbm2(42, x, z);
+            assert!((-1.0..=1.0).contains(&value), "fbm2({x}, {z}) was {value}");
+            assert_eq!(value, fbm2(42, x, z), "fbm2 must be deterministic");
+        }
+        // Neighbouring samples must genuinely differ: this is what removes the
+        // regular diagonal bands the old sine terms produced.
+        assert_ne!(fbm2(42, 10.0, 0.0), fbm2(42, 20.0, 0.0));
+        assert_ne!(fbm2(42, 0.0, 10.0), fbm2(42, 0.0, 20.0));
     }
 
     #[test]

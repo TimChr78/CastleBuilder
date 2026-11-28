@@ -260,6 +260,15 @@ func _apply_site_look(site_id: String) -> void:
 	var water_shallow := Color(0.16, 0.42, 0.40)
 	var water_deep := Color(0.05, 0.18, 0.23)
 	var water_foam := Color(0.84, 0.88, 0.84)
+	# Slope thresholds are per-site so lush turf can hold the flat coastal
+	# shelves while real granite cliffs still expose bare stone.
+	var grass_slope_limit := 0.30
+	var scree_slope := 0.45
+	var bedrock_slope := 0.68
+	# Coastal turf shade-maps at a very grazing angle; the extra bias and normal
+	# offset kill the faint diagonal grass moiré without softening masonry.
+	var shadow_bias := 0.06
+	var shadow_normal_bias := 1.6
 
 	match site_id:
 		"bohus_bagaholmen":
@@ -271,20 +280,28 @@ func _apply_site_look(site_id: String) -> void:
 			bedrock_color = Color(0.30, 0.29, 0.30)
 			scree_color = Color(0.27, 0.25, 0.22)
 			rock_tint = Color(0.95, 0.94, 0.96)
+			grass_slope_limit = 0.32
+			scree_slope = 0.46
+			bedrock_slope = 0.66
 			shore_height = 0.0
 			wet_band = 2.8
 			water_level = 0.0
-			water_shallow = Color(0.12, 0.34, 0.38)
-			water_deep = Color(0.04, 0.13, 0.22)
+			water_shallow = Color(0.10, 0.28, 0.32)
+			water_deep = Color(0.05, 0.14, 0.20)
 			water_foam = Color(0.86, 0.90, 0.92)
 		"coastal_headland":
-			# Windswept coastal turf over slate-grey sea cliffs.
-			grass_tint = Color(0.90, 1.02, 0.94)
-			rock_tint = Color(0.88, 0.94, 1.03)
-			grass_lush = Color(0.24, 0.33, 0.17)
-			grass_dry = Color(0.36, 0.35, 0.21)
-			bedrock_color = Color(0.40, 0.43, 0.45)
-			scree_color = Color(0.30, 0.27, 0.22)
+			# Lush windswept coastal turf over weathered slate-grey sea cliffs.
+			grass_tint = Color(0.92, 1.04, 0.92)
+			rock_tint = Color(0.90, 0.95, 1.00)
+			grass_lush = Color(0.23, 0.36, 0.15)
+			grass_dry = Color(0.34, 0.37, 0.20)
+			bedrock_color = Color(0.43, 0.46, 0.42)
+			scree_color = Color(0.32, 0.30, 0.24)
+			grass_slope_limit = 0.42
+			scree_slope = 0.58
+			bedrock_slope = 0.80
+			shadow_bias = 0.08
+			shadow_normal_bias = 2.2
 			shore_height = -0.3
 			wet_band = 2.6
 			water_level = -0.3
@@ -299,6 +316,9 @@ func _apply_site_look(site_id: String) -> void:
 			grass_dry = Color(0.32, 0.38, 0.20)
 			bedrock_color = Color(0.42, 0.45, 0.43)
 			scree_color = Color(0.31, 0.28, 0.21)
+			grass_slope_limit = 0.34
+			scree_slope = 0.48
+			bedrock_slope = 0.70
 			shore_height = -1.6
 			wet_band = 3.0
 			water_level = -1.6
@@ -326,20 +346,27 @@ func _apply_site_look(site_id: String) -> void:
 		_terrain_material.set_shader_parameter("rock_tint", rock_tint)
 		_terrain_material.set_shader_parameter("bedrock_color", bedrock_color)
 		_terrain_material.set_shader_parameter("scree_color", scree_color)
+		_terrain_material.set_shader_parameter("grass_slope_limit", grass_slope_limit)
+		_terrain_material.set_shader_parameter("scree_slope", scree_slope)
+		_terrain_material.set_shader_parameter("bedrock_slope", bedrock_slope)
 		_terrain_material.set_shader_parameter("shore_height", shore_height)
 		_terrain_material.set_shader_parameter("wet_shore_band", wet_band)
 
 	_configure_water(water_level, water_shallow, water_deep, water_foam)
 	_water_level = water_level
+	if _sun != null:
+		_sun.shadow_bias = shadow_bias
+		_sun.shadow_normal_bias = shadow_normal_bias
 
 
 func _ensure_water() -> void:
 	if _water_instance != null and is_instance_valid(_water_instance):
 		return
 	var plane := PlaneMesh.new()
-	# Large enough to reach the fog/horizon from any orbit position; the
-	# terrain mesh itself only spans 240 m.
-	plane.size = Vector2(900.0, 900.0)
+	# 3.6 km: the ocean/river runs cleanly past the 680 m depth fog and the
+	# 2600 m far clip so coastal_headland and the Bagaholmen river mouths reach
+	# the fogged horizon with no black/white plane edge anywhere.
+	plane.size = Vector2(3600.0, 3600.0)
 	_water_instance = MeshInstance3D.new()
 	_water_instance.name = "Water"
 	_water_instance.mesh = plane
@@ -365,13 +392,19 @@ func _setup_environment() -> void:
 	# ProceduralSkyMaterial, not PhysicalSkyMaterial: it renders identically and
 	# crisply in BOTH Forward+ and the OpenGL3 Compatibility renderer, so the
 	# Nordic sky never falls back to a flat gradient on low-end targets.
+	# One shared horizon colour for sky and fog: any drift between the two
+	# would show up as a hard seam where the far hills meet the sky.
+	var horizon := Color(0.68, 0.76, 0.84)
 	var sky_material := ProceduralSkyMaterial.new()
 	sky_material.sky_top_color = Color(0.28, 0.46, 0.74)
-	sky_material.sky_horizon_color = Color(0.74, 0.80, 0.86)
+	sky_material.sky_horizon_color = horizon
 	sky_material.sky_curve = 0.14
 	sky_material.sky_energy_multiplier = 1.0
-	sky_material.ground_horizon_color = Color(0.56, 0.62, 0.64)
-	sky_material.ground_bottom_color = Color(0.18, 0.24, 0.22)
+	# The ground hemisphere must meet the sky horizon EXACTLY at BOTH ends: the
+	# old darkened ground_bottom_color painted a grey horizontal band between
+	# the water plane edge and the sky equator in all four views.
+	sky_material.ground_horizon_color = horizon
+	sky_material.ground_bottom_color = horizon
 	sky_material.ground_curve = 0.05
 	sky_material.sun_angle_max = 18.0
 	sky_material.sun_curve = 0.08
@@ -407,16 +440,18 @@ func _setup_environment() -> void:
 
 	environment.fog_enabled = true
 	# Depth fog gives real aerial perspective: the river fork and far shoreline
-	# wash into the sky horizon colour while the citadel stays crisp at 76 m.
-	# The horizon ring now reaches 600 m, so the fog begins at 220 m and carries
-	# a cool Nordic blue-slate tint instead of washing the far pines out white.
+	# wash into the sky horizon colour while the citadel stays crisp at 92 m.
+	# Pushed out to 240..680 m: at the old 165 m begin the river leaving the
+	# island brightened into a white streak only 170 m from the camera.
 	environment.fog_mode = Environment.FOG_MODE_DEPTH
-	environment.fog_light_color = Color(0.62, 0.70, 0.78)
+	environment.fog_light_color = horizon
 	environment.fog_light_energy = 0.95
-	environment.fog_depth_begin = 220.0
-	environment.fog_depth_end = 600.0
+	environment.fog_depth_begin = 240.0
+	environment.fog_depth_end = 680.0
 	environment.fog_depth_curve = 1.06
-	environment.fog_sky_affect = 0.50
+	# Depth fog must colour the distant hills ONLY. Sky affect 0.0 stops it
+	# painting a hard horizontal band across the sky dome at the horizon line.
+	environment.fog_sky_affect = 0.0
 
 	environment.volumetric_fog_enabled = true
 	environment.volumetric_fog_density = 0.0015
@@ -451,11 +486,11 @@ func _setup_sun() -> void:
 	_sun.directional_shadow_split_2 = 0.15
 	_sun.directional_shadow_split_3 = 0.42
 	_sun.directional_shadow_blend_splits = true
-	_sun.directional_shadow_max_distance = 180.0
-	_sun.shadow_bias = 0.08
-	# 1.0 (down from 2.5): large normal offsets were rounding off shadow edges
-	# into blocky steps against the flat masonry faces.
-	_sun.shadow_normal_bias = 1.0
+	_sun.directional_shadow_max_distance = 140.0
+	_sun.shadow_bias = 0.06
+	# 1.6: enough normal offset to clear grass-slope self-shadowing without
+	# rounding masonry shadow edges into blocky steps.
+	_sun.shadow_normal_bias = 1.6
 	_sun.shadow_blur = 1.2
 	_sun.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_AND_SKY
 	add_child(_sun)
@@ -496,7 +531,7 @@ func _apply_sun_time(hour: float) -> void:
 	var evening := clampf((hour - 13.25) / 5.0, 0.0, 1.0)
 	var warm_horizon := Color(0.90, 0.74, 0.62).lerp(Color(0.84, 0.64, 0.56), evening)
 	var horizon := warm_horizon.lerp(
-		Color(0.74, 0.80, 0.86), smoothstep(0.0, 0.60, midday)
+		Color(0.68, 0.76, 0.84), smoothstep(0.0, 0.60, midday)
 	)
 	if _sky_material != null:
 		# Dawn/dusk violet-blue zenith warming into the crisp Nordic noon blue.
@@ -504,17 +539,23 @@ func _apply_sun_time(hour: float) -> void:
 			Color(0.28, 0.46, 0.74), high_noon
 		)
 		_sky_material.sky_horizon_color = horizon
-		_sky_material.ground_horizon_color = Color(0.40, 0.42, 0.44).lerp(
-			Color(0.56, 0.62, 0.64), smoothstep(0.0, 0.55, midday)
-		)
-		_sky_material.ground_bottom_color = Color(0.13, 0.17, 0.18).lerp(
-			Color(0.18, 0.24, 0.22), high_noon
-		)
+		# Keep the ground hemisphere locked to the horizon at every hour: any
+		# darker band at the equator reads as a hard grey seam across the sky,
+		# so both the horizon and bottom ground colours are the horizon colour.
+		_sky_material.ground_horizon_color = horizon
+		_sky_material.ground_bottom_color = horizon
 	if _environment != null:
-		# Fog mirrors the sky horizon but stays cool and blue-slate rather than
-		# warm, so the far pine ridge reads as layered Nordic distance instead
-		# of a flat white wash.
-		_environment.fog_light_color = horizon.lerp(Color(0.62, 0.70, 0.78), 0.60)
+		# Fog mirrors the sky horizon exactly at every hour so the distant
+		# hills dissolve seamlessly into the sky with no hard white band. Fog
+		# runs from 240 m to full saturation at 680 m (matching the water
+		# shader's 320..740 m horizon melt); sky affect stays zero because depth
+		# fog must never tint the sky dome itself.
+		_environment.fog_light_color = horizon
+		_environment.fog_light_energy = 0.95
+		_environment.fog_depth_begin = 240.0
+		_environment.fog_depth_end = 680.0
+		_environment.fog_depth_curve = 1.06
+		_environment.fog_sky_affect = 0.0
 		_environment.ambient_light_energy = lerpf(0.72, 0.95, midday)
 		_environment.tonemap_exposure = lerpf(0.94, 0.98, midday)
 		_environment.volumetric_fog_albedo = horizon.lerp(
@@ -527,10 +568,13 @@ func _apply_sun_time(hour: float) -> void:
 		var sun_dir := _sun.global_transform.basis.z.normalized()
 		_set_masonry_parameter("sun_bounce_dir", sun_dir)
 		_set_masonry_parameter("bounce_color", sun_color)
-		# Keep the river's sunlit specular glints locked to the same sun.
+		# Keep the river's sunlit specular glints locked to the same sun, and
+		# tint its Fresnel reflection with the exact sky horizon so the distant
+		# water plane melts into the sky with no grey strip.
 		if _water_material != null:
 			_water_material.set_shader_parameter("sun_dir", sun_dir)
 			_water_material.set_shader_parameter("sun_color", sun_color)
+			_water_material.set_shader_parameter("sky_color", horizon)
 
 
 func _setup_camera() -> void:
@@ -539,7 +583,11 @@ func _setup_camera() -> void:
 	add_child(_camera)
 	_camera.current = true
 	_camera.connect("auto_orbit_cancelled", Callable(self, "_on_camera_auto_orbit_cancelled"))
-	_camera.call("focus_on", Vector3(0.0, 8.0, 0.0), 90.0)
+	# Hero framing for real Bohus: from the south-east looking down 26 degrees
+	# across the whole 1771 star-bastion ring, Fars Hatt and the cruciform West
+	# Royal Wing, with the forested Göta älv / Nordre älv fork beyond.
+	_camera.call("focus_on", Vector3(0.0, 18.0, 0.0), 92.0)
+	_camera.call("set_orbit_view", 34.0, 26.0, 92.0)
 
 
 func _setup_hud() -> void:
@@ -594,6 +642,8 @@ func _setup_feel() -> void:
 	_design_tool.connect("range_committed", Callable(self, "_on_range_committed"))
 	_design_tool.connect("snap_feedback", Callable(self, "_on_snap_feedback"))
 	_design_tool.call("set_mode", DESIGN_TOOL_SCRIPT.Mode.NONE)
+	# Startup is the View tool: no preview ghost should ever hover at spawn.
+	_design_tool.visible = false
 
 
 func _setup_bridge() -> void:
@@ -2212,6 +2262,7 @@ func _on_hud_terrain_tool_requested(kind: String) -> void:
 	_terrain_tool = kind
 	if _design_tool != null:
 		_design_tool.call("set_mode", DESIGN_TOOL_SCRIPT.Mode.NONE)
+		_design_tool.visible = false
 	if _hud != null:
 		_hud.call(
 			"set_tool_status",
@@ -2438,6 +2489,10 @@ func _on_hud_tool_requested(tool: String) -> void:
 	_terrain_tool = ""
 	if _design_tool == null:
 		return
+	# View (Mode.NONE) must never leave a translucent build ghost or snap ring
+	# standing on the meadow. Hide the preview root before switching; arming a
+	# construction tool reveals it again through set_mode().
+	_design_tool.visible = tool != "view"
 	match tool:
 		"wall":
 			_design_tool.call("set_mode", DESIGN_TOOL_SCRIPT.Mode.WALL)

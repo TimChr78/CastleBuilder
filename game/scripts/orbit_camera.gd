@@ -64,6 +64,10 @@ var _last_shadow_span := -1.0
 
 
 func _ready() -> void:
+	# The 3.6 km water plane must survive the far clip out past the 680 m fog:
+	# a far plane inside the plane's diagonal would slice the ocean off in a
+	# hard line at the horizon. 2600 m covers the whole plane with margin.
+	far = maxf(far, 2600.0)
 	_sync_immediate()
 
 
@@ -325,8 +329,17 @@ func update_shadow_splits(sun: DirectionalLight3D) -> void:
 
 	# Coarse quantisation: the shadow distance only ever takes 25 m steps, so
 	# slow directional changes cannot resample the shadow map every frame.
-	var raw_span := clampf(80.0 + altitude * 7.0 + _distance * 0.8, 80.0, 700.0)
-	var span := clampf(roundf(raw_span / SHADOW_SPAN_STEP) * SHADOW_SPAN_STEP, 75.0, 700.0)
+	# Hard cap at 145 m: stretching the map to 300+ m when zoomed out makes
+	# each shadow texel cover metres of grass slope, which is what produced
+	# the fine diagonal scanline acne.
+	var raw_span := clampf(80.0 + altitude * 7.0 + _distance * 0.8, 65.0, 145.0)
+	var span := clampf(roundf(raw_span / SHADOW_SPAN_STEP) * SHADOW_SPAN_STEP, 65.0, 145.0)
+	# A gentle distance-scaled normal offset keeps flat masonry faces crisp up
+	# close while pushing the shadow sample off the grass slopes far out. It is
+	# updated before the span bail so bias still tracks continuous zoom.
+	sun.shadow_normal_bias = lerpf(
+		1.4, 2.4, clampf((_distance - 40.0) / 100.0, 0.0, 1.0)
+	)
 	if is_equal_approx(span, _last_shadow_span):
 		return
 
@@ -334,7 +347,7 @@ func update_shadow_splits(sun: DirectionalLight3D) -> void:
 	_last_shadow_distance = _distance
 	_last_shadow_span = span
 
-	sun.directional_shadow_max_distance = span
+	sun.directional_shadow_max_distance = clampf(span, 65.0, 145.0)
 
 	# Splits are a pure function of the quantised span, so they only change
 	# when the span steps — never per frame.

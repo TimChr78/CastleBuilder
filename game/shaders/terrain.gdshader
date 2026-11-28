@@ -16,14 +16,18 @@
 shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
 
-// Meadow green, mossy dry grass, earthy scree and cool grey limestone.
+// Meadow green, mossy dry grass, earthy scree and cool grey-slate granite.
 // Rich Nordic mossy greens: saturated enough to read vividly against the cool
-// grey granite crag instead of blending into it.
-uniform vec4 grass_lush : source_color = vec4(0.20, 0.38, 0.14, 1.0);
+// weathered granite crag instead of blending into it.
+uniform vec4 grass_lush : source_color = vec4(0.21, 0.37, 0.15, 1.0);
 uniform vec4 grass_dry : source_color = vec4(0.35, 0.43, 0.19, 1.0);
-uniform vec4 scree_color : source_color = vec4(0.32, 0.26, 0.19, 1.0);
-uniform vec4 bedrock_color : source_color = vec4(0.46, 0.48, 0.49, 1.0);
-uniform vec4 lichen_color : source_color = vec4(0.40, 0.44, 0.31, 1.0);
+uniform vec4 scree_color : source_color = vec4(0.31, 0.28, 0.21, 1.0);
+uniform vec4 bedrock_color : source_color = vec4(0.44, 0.46, 0.47, 1.0);
+uniform vec4 lichen_color : source_color = vec4(0.40, 0.44, 0.32, 1.0);
+// Multi-octave mineral mottling for weathered Nordic granite: warm feldspar
+// patches and cool damp slate hollows keep the stone alive, never purple.
+uniform vec4 granite_warm_color : source_color = vec4(0.51, 0.48, 0.43, 1.0);
+uniform vec4 granite_dark_color : source_color = vec4(0.33, 0.36, 0.38, 1.0);
 
 // Per-site tint multipliers keep the same palette while giving each site its
 // own character (warm upland, windswept slate coast, lush damp island).
@@ -52,8 +56,8 @@ uniform float bump_strength : hint_range(0.0, 2.0) = 0.45;
 // frequency (~4.5 m period) makes Bohus granite read as massive stone sheets
 // rather than fine sedimentary striping.
 uniform float strata_frequency : hint_range(0.2, 12.0) = 1.4;
-uniform float strata_strength : hint_range(0.0, 1.0) = 0.72;
-uniform float fracture_strength : hint_range(0.0, 1.0) = 0.80;
+uniform float strata_strength : hint_range(0.0, 1.0) = 0.38;
+uniform float fracture_strength : hint_range(0.0, 1.0) = 0.62;
 uniform float triplanar_sharpness : hint_range(1.0, 16.0) = 6.0;
 
 // Heather and moss read as soft painterly patches over the meadow rather than
@@ -124,12 +128,13 @@ float rock_strata(vec3 wp, vec3 n, float tri_low, float tri_high) {
 	float verticality = smoothstep(0.10, 0.65, side);
 	float phase = wp.y * strata_frequency + tri_low * 4.6;
 	float band = 0.5 + 0.5 * sin(phase);
-	float seam = smoothstep(0.76, 1.0, abs(sin(phase * 0.5 + 1.3))) * verticality;
-	// Keep the bedding tone under 1.0 so sunlit granite never clips to white.
-	float tone = 0.80 + band * 0.18 - seam * 0.20 * fracture_strength;
+	float seam = smoothstep(0.80, 1.0, abs(sin(phase * 0.5 + 1.3))) * verticality;
+	// Subtle cool bedding rather than brown contour stripes; the granite's
+	// character now comes from mineral mottling in the fragment stage.
+	float tone = 0.90 + band * 0.10 - seam * 0.12 * fracture_strength;
 	// Fracture planes break the bedding on flat tops and add blocky joints.
 	float fracture = smoothstep(0.56, 0.86, tri_high);
-	tone = mix(tone, 0.84 + 0.14 * fracture, smoothstep(0.55, 0.92, abs(n.y)));
+	tone = mix(tone, 0.90 + 0.10 * fracture, smoothstep(0.55, 0.92, abs(n.y)));
 	return mix(1.0, tone, smoothstep(0.10, 0.65, side));
 }
 
@@ -208,23 +213,54 @@ void fragment() {
 	float moss = smoothstep(0.46, 0.82, moss_field) * moss_strength;
 	grass = mix(grass, moss_color.rgb * grass_tint.rgb * (0.82 + 0.30 * detail), moss * 0.34);
 
-	// --- Scree and layered granite bedrock -------------------------------
+	// Warm-green to olive-moss meadow variation: broad, painterly drifts of
+	// drier olive turf so the meadow never reads as one flat green wash.
+	float olive_field = fbm2(wp.xz * 0.19 + vec2(31.0, 12.0));
+	float olive = smoothstep(0.48, 0.84, olive_field);
+	grass = mix(grass, grass * vec3(1.10, 1.03, 0.74), olive * 0.38);
+	grass *= 0.94 + 0.12 * smoothstep(0.0, 0.35, slope);
+
+	// --- Scree and weathered grey-slate / mossy granite bedrock -----------
 	vec3 scree = scree_color.rgb * rock_tint.rgb;
-	scree *= (0.80 + 0.40 * rock_noise) * (0.85 + 0.25 * detail);
-	scree *= mix(1.0, strata_tone, 0.55);
+	scree *= (0.82 + 0.36 * rock_noise) * (0.88 + 0.22 * detail);
+	scree *= mix(1.0, strata_tone, 0.30);
+	// Natural earthy soil transition between turf and exposed stone.
+	float soil_blend = smoothstep(0.32, 0.64, fbm2(wp.xz * 0.46 + vec2(6.3, 14.1)));
+	scree = mix(scree, scree * vec3(1.10, 1.02, 0.86), soil_blend * 0.45);
 
 	vec3 bedrock = bedrock_color.rgb * rock_tint.rgb;
-	bedrock *= 0.78 + 0.42 * tri_fine;
-	bedrock *= strata_tone;
-	// Crisp bedding seams: dark wet-looking lines between strata.
+	// Multi-octave mineral mottling: cool slate/granite body with warm
+	// weathered feldspar patches and dark damp hollows. No purple-brown bands.
+	float mineral_low = fbm2(wp.xz * 0.55 + wp.y * 0.11);
+	float mineral_mid = fbm2(wp.xz * 2.10 + vec2(13.7, 4.9));
+	bedrock *= 0.84 + 0.26 * mineral_low;
+	bedrock *= 0.90 + 0.20 * mineral_mid;
+	bedrock *= 0.92 + 0.16 * tri_fine;
+	float feldspar = smoothstep(0.55, 0.86, mineral_mid * 0.6 + mineral_low * 0.4);
+	bedrock = mix(bedrock, granite_warm_color.rgb * rock_tint.rgb, feldspar * 0.30);
+	float slate_seam = smoothstep(0.52, 0.84, 1.0 - mineral_mid);
+	bedrock = mix(bedrock, granite_dark_color.rgb * rock_tint.rgb, slate_seam * 0.20);
+	bedrock *= mix(1.0, strata_tone, 0.34);
+	// Crisp bedding seams still catch shadow on steep faces, but stay subtle
+	// so the cliff reads as massive granite, not corrugated stripes.
 	float seam_phase = wp.y * strata_frequency + tri_low * 4.6;
 	float verticality = smoothstep(0.10, 0.65, 1.0 - abs(n.y));
-	float seam = smoothstep(0.80, 1.0, abs(sin(seam_phase * 0.5 + 1.3)));
+	float seam = smoothstep(0.82, 1.0, abs(sin(seam_phase * 0.5 + 1.3)));
 	seam *= verticality;
 	seam *= hf;
-	bedrock *= 1.0 - seam * 0.20 * fracture_strength;
-	float lichen = smoothstep(0.52, 0.84, macro) * (0.22 + 0.18 * tri_high);
-	bedrock = mix(bedrock, lichen_color.rgb * rock_tint.rgb * (0.88 + 0.18 * tri_fine), lichen);
+	bedrock *= 1.0 - seam * 0.14 * fracture_strength;
+	// Damp moss and lichen creep over weathered stone, richer low and on
+	// shaded facets.
+	float granite_moss_field = fbm2(wp.xz * 0.34 + vec2(9.4, 3.1));
+	float granite_moss = smoothstep(0.50, 0.80, granite_moss_field);
+	granite_moss *= smoothstep(0.20, 0.62, slope + baked_bedrock * 0.25);
+	bedrock = mix(
+		bedrock,
+		moss_color.rgb * rock_tint.rgb * (0.86 + 0.26 * tri_fine),
+		granite_moss * 0.28
+	);
+	float lichen = smoothstep(0.55, 0.86, macro) * (0.20 + 0.16 * tri_high);
+	bedrock = mix(bedrock, lichen_color.rgb * rock_tint.rgb * (0.90 + 0.16 * tri_fine), lichen);
 
 	vec3 albedo = grass;
 	albedo = mix(albedo, scree, clamp(scree_mask, 0.0, 1.0));
@@ -286,6 +322,11 @@ void fragment() {
 	grad -= n * dot(grad, n);
 	float rock_weight = max(scree_mask, bedrock_mask);
 	float bump = bump_strength * (0.25 + 0.75 * rock_weight) * (1.0 - grass_mask * 0.65);
+	// Flat and gentle meadow grass: the 1 m heightfield plus the shadow map turn
+	// any fine bump into diagonal stripe moiré across the meadows. Smoothly
+	// collapse the procedural bump to 15% once grass_mask passes ~0.5 while
+	// leaving cliffs and scree fully bumped.
+	bump *= mix(1.0, 0.15, smoothstep(0.35, 0.75, grass_mask));
 	bump *= hf;
 	vec3 bumped = normalize(n + grad * bump * 2.5);
 

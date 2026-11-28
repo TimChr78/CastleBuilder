@@ -19,22 +19,33 @@ extends Node3D
 const COPPER := Color(0.26, 0.40, 0.35)
 const COPPER_DARK := Color(0.19, 0.31, 0.28)
 const SLATE := Color(0.16, 0.19, 0.23)
-const CHARCOAL_SLATE := Color(0.18, 0.20, 0.23)
 const TERRACOTTA := Color(0.46, 0.20, 0.14)
 const TIMBER := Color(0.34, 0.23, 0.13)
 const GOLD := Color(0.84, 0.66, 0.24)
 const CRIMSON := Color(0.56, 0.13, 0.15)
 const NORDIC_BLUE := Color(0.16, 0.29, 0.52)
+# Authentic royal Swedish flag of the 1771 Bohus Fortress period: deep Nordic
+# blue field with a bold golden-yellow cross.
+const SWEDISH_BLUE := Color(0.06, 0.28, 0.56)
+const SWEDISH_YELLOW := Color(0.95, 0.78, 0.14)
 const STONE := Color(0.55, 0.54, 0.50)
+# Cool dressed limestone for Edwardian battlement merlons: distinct from the
+# warmer rubble wall stone so the crenellated rim reads crisply from above.
+const LIMESTONE := Color(0.58, 0.59, 0.56)
 const SMOKE := Color(0.76, 0.77, 0.74)
 
 const CLOTH_COLUMNS := 9
 const CLOTH_ROWS := 3
 
+## The same procedural water shader the river uses, so the *Konsten* basin is a
+## real rippling reservoir surface rather than a flat blue tarp.
+const WATER_SHADER := preload("res://shaders/water.gdshader")
+
 var _roof_nodes: Array[Node3D] = []
 var _banner_nodes: Array[Node3D] = []
 var _chimney_nodes: Array[Node3D] = []
 var _puff_nodes: Array[Node3D] = []
+var _basin_nodes: Array[Node3D] = []
 var _banner_states: Array[Dictionary] = []
 var _puff_states: Array[Dictionary] = []
 
@@ -43,12 +54,14 @@ var _cutaway_mode := 0
 var _time := 0.0
 
 var _copper_material: StandardMaterial3D
+var _copper_trim_material: StandardMaterial3D
 var _slate_material: StandardMaterial3D
-var _charcoal_slate_material: StandardMaterial3D
 var _terracotta_material: StandardMaterial3D
 var _timber_material: StandardMaterial3D
+var _timber_dark_material: StandardMaterial3D
 var _gold_material: StandardMaterial3D
 var _stone_material: StandardMaterial3D
+var _limestone_material: StandardMaterial3D
 var _cloth_material: StandardMaterial3D
 
 
@@ -80,11 +93,21 @@ func rebuild(elements: Array, style_id: String, terrain_mesh: ArrayMesh = null) 
 		# spire and weathered copper lantern that define the Bohus silhouette.
 		var tallest_index := _tallest_tower_index(towers)
 		for i in range(towers.size()):
-			_add_tower_cap(towers[i], i, i == tallest_index)
+			var apex := _add_tower_cap(towers[i], i, i == tallest_index)
+			(towers[i] as Dictionary)["cap_apex"] = apex
 		# Intact Bohus keeps read as roofed royal citadel towers rather than
 		# flat-topped masonry boxes.
 		for i in range(keeps.size()):
-			_add_keep_roof(keeps[i], i, terrain_mesh)
+			var apex := _add_keep_roof(keeps[i], i, terrain_mesh)
+			(keeps[i] as Dictionary)["cap_apex"] = apex
+		# The *Konsten* reservoir: a calm stone-rimmed sheet of water in the
+		# north-east ward, legible from both the hero camera and the plan view.
+		_add_konsten_basin(terrain_mesh)
+	else:
+		# Edwardian and Baltic drums are open-topped: without a cap the tower
+		# would otherwise read as an empty, bottomless tube from above.
+		for i in range(towers.size()):
+			_add_tower_floor(towers[i], i)
 
 	# Pennants fly from the tallest tower(s) and from the keep. Sorting is
 	# deterministic (top height then world position) so a reload keeps the same
@@ -104,7 +127,7 @@ func rebuild(elements: Array, style_id: String, terrain_mesh: ArrayMesh = null) 
 	)
 	var banner_count := mini(2, banner_candidates.size())
 	for i in range(banner_count):
-		_add_banner(banner_candidates[i], i)
+		_add_banner(banner_candidates[i], i, style_id)
 
 	for element in elements:
 		if not (element is Dictionary):
@@ -134,47 +157,72 @@ func set_visible_for_cutaway(cutaway_mode: int) -> void:
 # Tower caps
 # ---------------------------------------------------------------------------
 
-func _add_tower_cap(tower: Dictionary, index: int, is_tallest: bool) -> void:
+## Build one round-tower cap and return the world Y of its apex so flags can be
+## mounted on the finial instead of piercing the roof.
+func _add_tower_cap(tower: Dictionary, index: int, is_tallest: bool) -> float:
 	var centre: Vector2 = tower["centre"]
 	var radius := maxf(float(tower["radius"]), 1.2)
 	var base_y := float(tower["base_y"])
 	var height := maxf(float(tower["height"]), 2.0)
 	var top_y := base_y + height
-	# Sleek, steep caps: standard drums get a tall cone, while the tallest
-	# tower (*Fars Hatt*) rises into a dramatic dark-slate spire.
-	var cap_height := maxf(radius * 1.85, 1.35)
-	if is_tallest:
-		cap_height = maxf(radius * 2.45, 1.8)
+	# Authentic Bohus proportions. *Fars Hatt* carries the low-to-medium
+	# patinated copper dome (height ≈ 0.85 × radius); the other drums
+	# (*Röda Tornet*, *Mors Mössa*, the south-east tower) get sleek medium
+	# conical slate/copper caps at 1.15 × radius with a 0.20 m overhang.
+	var dome := is_tallest
+	var cap_height := maxf(radius * (0.85 if dome else 1.15), 1.4)
+	var overhang := 0.12 if dome else 0.20
+	var segments := 24 if dome else 20
+	# Seat the eaves flush: the cap base sits 0.15 m below the parapet top so
+	# the drum and the copper fascia overlap with zero visible air gap.
+	var seat_y := top_y - 0.15
+	var cap_radius := radius + overhang
 
 	var root := Node3D.new()
 	root.name = "TowerCap_%d" % index
-	root.position = Vector3(centre.x, top_y, centre.y)
+	root.position = Vector3(centre.x, seat_y, centre.y)
 	add_child(root)
 	_roof_nodes.append(root)
 
-	# Patinated sage-verdigris copper for most drums, charcoal slate for the
-	# tallest spire and occasional dark-slate accents.
+	# Patinated sage-verdigris copper for the dome, weathered copper or
+	# dark-slate for the conical caps, with occasional slate accents.
 	var material := _copper_material
-	if is_tallest:
-		material = _charcoal_slate_material
-	elif index % 4 == 3:
+	if not dome and index % 4 == 3:
 		material = _slate_material
 
-	# Custom ribbed cone: flat radial facets darken toward each seam, giving the
-	# copper cap subtle vertical standing-seam ribs instead of a smooth shell.
-	var cone := _build_ribbed_cap(radius + 0.25, 0.08, cap_height, 16)
-	var cone_instance := _add_mesh_instance(
-		root, cone, material, Vector3(0.0, cap_height * 0.5, 0.0), "Cone", true
+	# Custom lathed shell: flat radial facets darken toward each seam, giving
+	# the cap subtle vertical standing-seam ribs instead of a smooth shell.
+	var shell := _build_ribbed_cap(cap_radius, cap_height, segments, dome)
+	_add_mesh_instance(root, shell, material, Vector3.ZERO, "Cap", true)
+
+	# Horizontal eaves fascia sitting on the parapet, then a solid dark-timber
+	# soffit disc closing the cap from below — never a hollow shell.
+	var fascia := CylinderMesh.new()
+	fascia.top_radius = cap_radius + 0.03
+	fascia.bottom_radius = cap_radius + 0.03
+	fascia.height = 0.16
+	fascia.radial_segments = segments
+	fascia.rings = 1
+	_add_mesh_instance(
+		root, fascia, _copper_trim_material, Vector3(0.0, -0.02, 0.0), "EavesFascia", true
 	)
-	cone_instance.rotation.y = float(index) * 0.37
+	var soffit := CylinderMesh.new()
+	soffit.top_radius = cap_radius
+	soffit.bottom_radius = cap_radius
+	soffit.height = 0.12
+	soffit.radial_segments = segments
+	soffit.rings = 1
+	_add_mesh_instance(
+		root, soffit, _timber_dark_material, Vector3(0.0, 0.02, 0.0), "Soffit", false
+	)
 
 	# Finial spike and orb at the apex. The tallest tower is crowned with a
 	# weathered copper lantern/finial; other caps keep the gold accent.
 	var finial_material := _gold_material
 	var spike_height := 0.95
 	var orb_radius := 0.13
-	if is_tallest:
-		finial_material = _copper_material
+	if dome:
+		finial_material = _copper_trim_material
 		spike_height = 1.25
 		orb_radius = 0.17
 	var spike := CylinderMesh.new()
@@ -204,7 +252,7 @@ func _add_tower_cap(tower: Dictionary, index: int, is_tallest: bool) -> void:
 		"FinialOrb",
 		false
 	)
-	if is_tallest:
+	if dome:
 		# Small weathered copper lantern drum beneath the finial orb.
 		var lantern := CylinderMesh.new()
 		lantern.top_radius = 0.16
@@ -215,11 +263,12 @@ func _add_tower_cap(tower: Dictionary, index: int, is_tallest: bool) -> void:
 		_add_mesh_instance(
 			root,
 			lantern,
-			_copper_material,
+			_copper_trim_material,
 			Vector3(0.0, cap_height + 0.46, 0.0),
 			"Lantern",
 			false
 		)
+	return seat_y + cap_height
 
 
 ## Deterministic index of the highest round tower, with a position tie-break so
@@ -240,20 +289,149 @@ func _tallest_tower_index(towers: Array) -> int:
 	return best
 
 
+## Solid recessed stone wall-walk floor inside an uncapped round tower. Without
+## it an Edwardian/Baltic drum is an empty bottomless tube when seen from above;
+## the disc drops 1.1 m below the parapet so it reads as a real mural gallery.
+func _add_tower_floor(tower: Dictionary, index: int) -> void:
+	var centre: Vector2 = tower["centre"]
+	var radius := maxf(float(tower["radius"]), 1.2)
+	var top_y := float(tower["base_y"]) + maxf(float(tower["height"]), 2.0)
+	var floor_radius := maxf(radius - 0.3, 0.5)
+
+	var root := Node3D.new()
+	root.name = "TowerFloor_%d" % index
+	root.position = Vector3(centre.x, top_y - 1.1, centre.y)
+	add_child(root)
+	_roof_nodes.append(root)
+
+	var disc := CylinderMesh.new()
+	disc.top_radius = floor_radius
+	disc.bottom_radius = floor_radius
+	disc.height = 0.24
+	disc.radial_segments = 24
+	disc.rings = 1
+	_add_mesh_instance(root, disc, _stone_material, Vector3.ZERO, "WallWalk", true)
+	# A dark inner ring fakes the shadowed wall joint around the walkway.
+	var joint := CylinderMesh.new()
+	joint.top_radius = floor_radius
+	joint.bottom_radius = floor_radius + 0.16
+	joint.height = 0.10
+	joint.radial_segments = 24
+	joint.rings = 1
+	_add_mesh_instance(
+		root, joint, _timber_dark_material, Vector3(0.0, -0.08, 0.0), "WallJoint", false
+	)
+
+	# Edwardian crenellations: a ring of low dressed-limestone merlons on the
+	# parapet so an uncapped round tower reads as a fortified battlement rather
+	# than a hollow pipe seen from above. 8-10 merlons keep the rhythm varied.
+	var merlon_count := 8 + (index % 3)
+	var merlon_size := Vector3(0.9, 0.85, 0.65)
+	var merlon := BoxMesh.new()
+	merlon.size = merlon_size
+	var rim_radius := maxf(radius - merlon_size.z * 0.5, 0.5)
+	for i in range(merlon_count):
+		var angle := TAU * float(i) / float(merlon_count)
+		var position := Vector3(
+			cos(angle) * rim_radius,
+			1.1 + merlon_size.y * 0.5,
+			sin(angle) * rim_radius
+		)
+		var merlon_instance := _add_mesh_instance(
+			root,
+			merlon,
+			_limestone_material,
+			position,
+			"Merlon_%d" % i,
+			true
+		)
+		# Long face tangent to the drum, depth radial across the wall head.
+		merlon_instance.rotation.y = -(angle + PI * 0.5)
+
+
+## The *Konsten* reservoir at Bohus: a crisp stone-coped basin of calm dark
+## water in the north-east ward, placed to be unmistakable from both the hero
+## viewpoint and the bird's-eye plan view.
+func _add_konsten_basin(terrain_mesh: ArrayMesh = null) -> void:
+	# The 1771 plan's major north-east outer-ward water basin: a broad sheet
+	# twice the area of the old 15 x 11 m pool so it is unmistakable from the
+	# hero view and reads as a deliberate reservoir in plan.
+	var centre := Vector2(23.0, -10.0)
+	var size := Vector2(22.0, 15.0)
+	# The authored reservoir level is 12.6 m, but the local heightfield can sit
+	# above that; seat the basin on the terrain there so it can never be buried
+	# and invisible under the ground mesh.
+	var basin_y := 12.6
+	var ground_max := _terrain_max_in_rect(centre, size, terrain_mesh)
+	if ground_max > -INF:
+		basin_y = maxf(basin_y, ground_max + 0.02)
+	var root := Node3D.new()
+	root.name = "KonstenBasin"
+	root.position = Vector3(centre.x, basin_y, centre.y)
+	add_child(root)
+	_basin_nodes.append(root)
+
+	var water := PlaneMesh.new()
+	water.size = size
+	# Real water, not a flat tarp: the shared river shader with a deep, calm
+	# reservoir palette so the basin reads as standing teal water from both the
+	# hero view and the bird's-eye plan.
+	var water_material := ShaderMaterial.new()
+	water_material.shader = WATER_SHADER
+	water_material.set_shader_parameter("shallow_color", Color(0.08, 0.24, 0.29))
+	water_material.set_shader_parameter("deep_color", Color(0.04, 0.12, 0.18))
+	water_material.set_shader_parameter("ripple_strength", 0.12)
+	water_material.set_shader_parameter("secondary_ripple_strength", 0.06)
+	water_material.set_shader_parameter("ripple_speed", 0.28)
+	water_material.set_shader_parameter("sky_color", Color(0.42, 0.52, 0.60))
+	var surface := MeshInstance3D.new()
+	surface.name = "KonstenWater"
+	surface.mesh = water
+	surface.material_override = water_material
+	surface.position = Vector3(0.0, 0.04, 0.0)
+	surface.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	surface.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+	root.add_child(surface)
+
+	# Substantial weathered granite coping: a 0.75 m wide, 0.65 m tall kerb
+	# all round the basin, so it reads unmistakably as a stone-walled water
+	# reservoir and not a painted rectangle on the grass.
+	var rim := 0.75
+	var rim_height := 0.65
+	var long_kerb := BoxMesh.new()
+	long_kerb.size = Vector3(size.x + rim * 2.0, rim_height, rim)
+	var short_kerb := BoxMesh.new()
+	short_kerb.size = Vector3(rim, rim_height, size.y)
+	var half_y := size.y * 0.5 + rim * 0.5
+	var half_x := size.x * 0.5 + rim * 0.5
+	_add_mesh_instance(
+		root, long_kerb, _stone_material, Vector3(0.0, rim_height * 0.5, -half_y), "CopingN", true
+	)
+	_add_mesh_instance(
+		root, long_kerb, _stone_material, Vector3(0.0, rim_height * 0.5, half_y), "CopingS", true
+	)
+	_add_mesh_instance(
+		root, short_kerb, _stone_material, Vector3(-half_x, rim_height * 0.5, 0.0), "CopingW", true
+	)
+	_add_mesh_instance(
+		root, short_kerb, _stone_material, Vector3(half_x, rim_height * 0.5, 0.0), "CopingE", true
+	)
+
+
 # ---------------------------------------------------------------------------
 # Keep roofs
 # ---------------------------------------------------------------------------
 
 ## Steep pitched hipped roof atop an intact keep so the inner royal citadel
 ## reads as a roofed tower rather than a flat-topped masonry box. The roof is
-## inset by the wall thickness so it rises cleanly inside the parapet.
-func _add_keep_roof(keep: Dictionary, index: int, terrain_mesh: ArrayMesh = null) -> void:
+## inset by the wall thickness so it rises cleanly inside the parapet. Returns
+## the world Y of the ridge so flags can rise from the peak.
+func _add_keep_roof(keep: Dictionary, index: int, terrain_mesh: ArrayMesh = null) -> float:
 	var centre: Vector2 = keep["centre"]
 	var base_y := float(keep.get("base_y", 0.0))
 	var height := float(keep.get("height", 10.0))
 	var width := maxf(float(keep.get("width", 12.0)), 3.0)
 	var depth := maxf(float(keep.get("depth", 10.0)), 3.0)
-	var thickness := clampf(float(keep.get("thickness", 2.4)), 0.4, 4.0)
 	var yaw := float(keep.get("yaw", 0.0))
 	# keep-core tops the masonry at the highest ground under the footprint, while
 	# the element export only carries the mid-edge terrain height. Sample the
@@ -263,21 +441,29 @@ func _add_keep_roof(keep: Dictionary, index: int, terrain_mesh: ArrayMesh = null
 
 	var root := Node3D.new()
 	root.name = "KeepRoof_%d" % index
-	root.position = Vector3(centre.x, top_y - 0.02, centre.y)
+	# Seat the roof on the OUTER parapet, not inset inside it. The eaves sit a
+	# hair below the battlement top and overhang the merlons by 0.25 m, and the
+	# ridge is always at least 3 m above the eaves, so the hipped roof can never
+	# be buried below the merlons and read as a flat-topped box.
+	root.position = Vector3(centre.x, top_y - 0.1, centre.y)
 	root.rotation.y = yaw
 	add_child(root)
 	_roof_nodes.append(root)
 
-	# Inset the eaves to the inner face of the parapet so the roof rises inside
-	# the battlements rather than resting on top of them.
-	var inner_w := maxf(width - (thickness + 0.2) * 2.0, 2.0)
-	var inner_d := maxf(depth - (thickness + 0.2) * 2.0, 2.0)
-	var span := minf(inner_w, inner_d)
-	var roof_height := maxf(span * 0.85, 1.2)
-	var mesh := _build_hipped_roof(inner_w, inner_d, roof_height)
+	var outer_w := width + 0.5
+	var outer_d := depth + 0.5
+	var roof_height := maxf(outer_w * 0.55, 3.0)
+	var mesh := _build_hipped_roof(outer_w, outer_d, roof_height)
 	# The central keep always wears crisp dark slate, matching Fars Hatt's
 	# spire and setting off the terracotta hall gables around it.
 	_add_mesh_instance(root, mesh, _slate_material, Vector3.ZERO, "HippedRoof", true)
+	# Solid timber soffit closes the roof from below so the underside can never
+	# read as a hollow shell through the parapet opening.
+	var soffit := _build_roof_soffit(outer_w, outer_d)
+	_add_mesh_instance(
+		root, soffit, _timber_dark_material, Vector3(0.0, -0.01, 0.0), "RoofSoffit", false
+	)
+	return root.position.y + roof_height
 
 
 ## Highest terrain vertex under a keep footprint, in world Y. Falls back to the
@@ -309,39 +495,108 @@ func _keep_ground_max(keep: Dictionary, terrain_mesh: ArrayMesh) -> float:
 	return fallback if best == -INF else best
 
 
-## Flat-faceted cone with a subtle darker seam every other radial face, used for
-## the weathered copper tower caps. Vertex colours carry the rib shading.
+## Highest terrain vertex inside an axis-aligned rectangle, or -INF when no
+## mesh/sample is available. Used to seat terrain-bound features like the
+## *Konsten* basin so they can never sink under the ground mesh.
+func _terrain_max_in_rect(
+	centre: Vector2, size: Vector2, terrain_mesh: ArrayMesh
+) -> float:
+	if terrain_mesh == null or terrain_mesh.get_surface_count() == 0:
+		return -INF
+	var arrays: Array = terrain_mesh.surface_get_arrays(0)
+	if arrays.size() <= Mesh.ARRAY_VERTEX:
+		return -INF
+	var verts: Variant = arrays[Mesh.ARRAY_VERTEX]
+	if not (verts is PackedVector3Array):
+		return -INF
+	var half := size * 0.5
+	var best := -INF
+	for vertex in (verts as PackedVector3Array):
+		if absf(vertex.x - centre.x) <= half.x and absf(vertex.z - centre.y) <= half.y:
+			best = maxf(best, vertex.y)
+	return best
+
+
+## Lathed cap shell with a subtle darker seam every other radial face. The dome
+## profile is the rounded *Fars Hatt* copper dome; the cone profile is the sleek
+## slate/copper caps of the other Bohus drums. Vertex colours carry the rib
+## shading and every triangle is explicitly wound to face outward.
 func _build_ribbed_cap(
-	bottom_radius: float, top_radius: float, height: float, segments: int
+	base_radius: float, height: float, segments: int, dome: bool
 ) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var half_height := height * 0.5
-	segments = maxi(segments, 6)
+	segments = maxi(segments, 8)
+	height = maxf(height, 0.05)
+	# Profile points are (radius factor, height factor), base → apex.
+	var profile: Array = []
+	if dome:
+		profile = [
+			Vector2(1.0, 0.0),
+			Vector2(0.985, 0.18),
+			Vector2(0.93, 0.38),
+			Vector2(0.84, 0.58),
+			Vector2(0.68, 0.76),
+			Vector2(0.42, 0.90),
+			Vector2(0.0, 1.0),
+		]
+	else:
+		profile = [
+			Vector2(1.0, 0.0),
+			Vector2(0.72, 0.30),
+			Vector2(0.42, 0.62),
+			Vector2(0.0, 1.0),
+		]
 	for segment in range(segments):
 		var a0 := TAU * float(segment) / float(segments)
 		var a1 := TAU * float(segment + 1) / float(segments)
-		var b0 := Vector3(cos(a0) * bottom_radius, -half_height, sin(a0) * bottom_radius)
-		var b1 := Vector3(cos(a1) * bottom_radius, -half_height, sin(a1) * bottom_radius)
-		var t0 := Vector3(cos(a0) * top_radius, half_height, sin(a0) * top_radius)
-		var t1 := Vector3(cos(a1) * top_radius, half_height, sin(a1) * top_radius)
-		# Alternate face shade plus a dark seam vertex pair keeps the ribs
-		# crisp at close range but disappears into the silhouette at distance.
-		var face_shade := 1.0 if segment % 2 == 0 else 0.86
-		_add_colored_rib_quad(st, b0, b1, t1, t0, face_shade)
+		var mid := (a0 + a1) * 0.5
+		var face_shade := 1.0 if segment % 2 == 0 else (0.94 if dome else 0.86)
+		var color := Color(face_shade, face_shade, face_shade, 1.0)
+		for ring in range(profile.size() - 1):
+			var p0: Vector2 = profile[ring]
+			var p1: Vector2 = profile[ring + 1]
+			var y0 := p0.y * height
+			var y1 := p1.y * height
+			var r0 := p0.x * base_radius
+			var r1 := p1.x * base_radius
+			var rise := y1 - y0
+			if rise <= 1e-5:
+				continue
+			# Outward normal of a lathe surface: radial direction tilted by the
+			# profile slope (dr/dy is negative for a rising cap).
+			var slope := (r1 - r0) / rise
+			var outward := Vector3(cos(mid), -slope, sin(mid))
+			if outward.length_squared() < 1e-9:
+				continue
+			var v00 := Vector3(cos(a0) * r0, y0, sin(a0) * r0)
+			var v01 := Vector3(cos(a1) * r0, y0, sin(a1) * r0)
+			if r1 <= 1e-4:
+				var apex := Vector3(0.0, y1, 0.0)
+				_add_outward_tri(st, v00, v01, apex, outward, color)
+			else:
+				var v10 := Vector3(cos(a0) * r1, y1, sin(a0) * r1)
+				var v11 := Vector3(cos(a1) * r1, y1, sin(a1) * r1)
+				_add_outward_tri(st, v00, v01, v11, outward, color)
+				_add_outward_tri(st, v00, v11, v10, outward, color)
 	return st.commit()
 
 
-func _add_colored_rib_quad(
-	st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, shade: float
+## Emit a triangle guaranteed to face `outward`. Godot renders clockwise
+## triangles as front faces, so the right-hand normal (b−a)×(c−a) of a front
+## face points *into* the solid; swap two vertices whenever it points out.
+func _add_outward_tri(
+	st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, outward: Vector3, color: Color
 ) -> void:
-	# Winding a→d→c→b faces outward on the cone surface.
-	var normal := (d - a).cross(c - a)
-	if normal.length_squared() < 1e-12:
+	var right_hand := (b - a).cross(c - a)
+	if right_hand.length_squared() < 1e-12:
 		return
-	normal = normal.normalized()
-	var color := Color(shade, shade, shade, 1.0)
-	for vertex in [a, d, c, a, c, b]:
+	var normal := outward.normalized()
+	if right_hand.dot(normal) > 0.0:
+		var swap := b
+		b = c
+		c = swap
+	for vertex in [a, b, c]:
 		st.set_color(color)
 		st.set_normal(normal)
 		st.add_vertex(vertex)
@@ -352,105 +607,189 @@ func _build_hipped_roof(width: float, depth: float, height: float) -> ArrayMesh:
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var half_w := width * 0.5
 	var half_d := depth * 0.5
+	height = maxf(height, 0.1)
 	var b0 := Vector3(-half_w, 0.0, -half_d)
 	var b1 := Vector3(half_w, 0.0, -half_d)
 	var b2 := Vector3(half_w, 0.0, half_d)
 	var b3 := Vector3(-half_w, 0.0, half_d)
-	var ridge := 0.0
-	var r0 := Vector3.ZERO
-	var r1 := Vector3.ZERO
+	# Any interior point works for a convex solid; this one keeps every face
+	# normal pointing reliably away from the volume.
+	var interior := Vector3(0.0, height * 0.3, 0.0)
 	if width >= depth:
-		ridge = (width - depth) * 0.5
-		r0 = Vector3(-ridge, height, 0.0)
-		r1 = Vector3(ridge, height, 0.0)
+		var ridge := (width - depth) * 0.5
+		var r0 := Vector3(-ridge, height, 0.0)
+		var r1 := Vector3(ridge, height, 0.0)
+		_add_solid_quad(st, b0, b1, r1, r0, interior)  # back slope
+		_add_solid_quad(st, b3, b2, r1, r0, interior)  # front slope
+		_add_solid_tri(st, b0, b3, r0, interior)  # left hip
+		_add_solid_tri(st, b1, b2, r1, interior)  # right hip
 	else:
-		ridge = (depth - width) * 0.5
-		r0 = Vector3(0.0, height, -ridge)
-		r1 = Vector3(0.0, height, ridge)
-	# Winding is outward-facing for both ridge orientations.
-	_add_roof_quad(st, b1, b0, r0, r1)  # back slope
-	_add_roof_quad(st, b3, b2, r1, r0)  # front slope
-	_add_roof_tri(st, b0, b3, r0)       # left hip
-	_add_roof_tri(st, b1, r1, b2)       # right hip
+		var ridge := (depth - width) * 0.5
+		var r0 := Vector3(0.0, height, -ridge)
+		var r1 := Vector3(0.0, height, ridge)
+		_add_solid_quad(st, b0, b3, r1, r0, interior)  # left slope
+		_add_solid_quad(st, b1, b2, r1, r0, interior)  # right slope
+		_add_solid_tri(st, b0, b1, r0, interior)  # back hip
+		_add_solid_tri(st, b3, b2, r1, interior)  # front hip
 	return st.commit()
 
 
-func _add_roof_tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3) -> void:
-	var normal := (b - a).cross(c - a)
-	if normal.length_squared() < 1e-12:
-		return
-	normal = normal.normalized()
-	st.set_normal(normal)
-	st.add_vertex(a)
-	st.set_normal(normal)
-	st.add_vertex(b)
-	st.set_normal(normal)
-	st.add_vertex(c)
+## Flat underside closing the hipped roof volume, facing down.
+func _build_roof_soffit(width: float, depth: float) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var half_w := width * 0.5
+	var half_d := depth * 0.5
+	var down := Vector3.DOWN
+	var white := Color.WHITE
+	var b0 := Vector3(-half_w, 0.0, -half_d)
+	var b1 := Vector3(half_w, 0.0, -half_d)
+	var b2 := Vector3(half_w, 0.0, half_d)
+	var b3 := Vector3(-half_w, 0.0, half_d)
+	_add_outward_tri(st, b0, b1, b2, down, white)
+	_add_outward_tri(st, b0, b2, b3, down, white)
+	return st.commit()
 
 
-func _add_roof_quad(
-	st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3
+func _add_solid_tri(
+	st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, interior: Vector3
 ) -> void:
-	_add_roof_tri(st, a, b, c)
-	_add_roof_tri(st, a, c, d)
+	var centroid := (a + b + c) / 3.0
+	var outward := centroid - interior
+	if outward.length_squared() < 1e-9:
+		return
+	_add_outward_tri(st, a, b, c, outward, Color.WHITE)
+
+
+func _add_solid_quad(
+	st: SurfaceTool,
+	a: Vector3,
+	b: Vector3,
+	c: Vector3,
+	d: Vector3,
+	interior: Vector3
+) -> void:
+	_add_solid_tri(st, a, b, c, interior)
+	_add_solid_tri(st, a, c, d, interior)
 
 
 # ---------------------------------------------------------------------------
 # Banners / pennants
 # ---------------------------------------------------------------------------
 
-func _add_banner(candidate: Dictionary, index: int) -> void:
+func _add_banner(candidate: Dictionary, index: int, style_id: String = "") -> void:
 	var centre: Vector2 = candidate["centre"]
-	var base_y := float(candidate["top"])
-	var mast_height := 3.0
+	var kind := str(candidate.get("kind", "tower"))
+	var anchor := centre
+	var anchor_y := float(candidate.get("top", 0.0))
+	var mast_height := 3.2
+	# Deterministic bearing per site position. It only picks WHERE on the rim
+	# the mast is seated; the cloth itself always flies along world +X (the
+	# prevailing wind), so no pennant can ever render edge-on to the camera.
+	var bearing := fmod(absf(centre.x * 1.37 + centre.y * 0.73), TAU)
+	if candidate.has("cap_apex"):
+		# Roof-capped: the mast rises from the finial tip so it can never pierce
+		# the cone or float inside the hollow drum.
+		anchor_y = float(candidate["cap_apex"])
+		mast_height = 4.0
+	else:
+		# Open parapet: stand the pole on the solid wall rim, never in the
+		# hollow centre of the tower well.
+		var rim := 0.4
+		if kind == "keep":
+			rim = maxf(
+				minf(float(candidate.get("width", 8.0)), float(candidate.get("depth", 8.0))) * 0.5
+				- 0.9,
+				0.4
+			)
+		else:
+			rim = maxf(float(candidate.get("radius", 3.0)) - 0.6, 0.4)
+		anchor = centre + Vector2(cos(bearing), sin(bearing)) * rim
 
 	var root := Node3D.new()
 	root.name = "Banner_%d" % index
-	root.position = Vector3(centre.x, base_y + 0.35, centre.y)
-	# Deterministic yaw per site position so the pennant faces a plausible
-	# breeze direction without depending on call order.
-	root.rotation.y = fmod(absf(centre.x * 1.37 + centre.y * 0.73), TAU)
+	root.position = Vector3(anchor.x, anchor_y, anchor.y)
+	# Every flag streams along world +X with zero yaw: a consistent wind
+	# direction at hero and close-up distance, never a flat edge-on sliver.
+	root.rotation.y = 0.0
 	add_child(root)
 	_banner_nodes.append(root)
 
-	var mast := CylinderMesh.new()
-	mast.top_radius = 0.045
-	mast.bottom_radius = 0.075
-	mast.height = mast_height
-	mast.radial_segments = 6
-	mast.rings = 1
+	# Copper/iron collar seating the mast on the apex/parapet instead of
+	# hovering, plus a thick mast that stays readable against the bright sky.
+	var collar := CylinderMesh.new()
+	collar.top_radius = 0.18
+	collar.bottom_radius = 0.24
+	collar.height = 0.36
+	collar.radial_segments = 10
+	collar.rings = 1
 	_add_mesh_instance(
+		root, collar, _copper_trim_material, Vector3(0.0, 0.18, 0.0), "MastCollar", true
+	)
+
+	var mast := CylinderMesh.new()
+	# 3x the old 0.05/0.09 m pole: clearly visible as a real flagstaff from the
+	# hero viewpoint without turning into a ship's spar.
+	mast.top_radius = 0.11
+	mast.bottom_radius = 0.15
+	mast.height = mast_height
+	mast.radial_segments = 10
+	mast.rings = 1
+	var mast_instance := _add_mesh_instance(
 		root, mast, _timber_material, Vector3(0.0, mast_height * 0.5, 0.0), "Mast", true
 	)
+	# Strictly vertical flagstaff at every site: no inherited lean, so no mast
+	# can read as a crooked spar against the sky.
+	mast_instance.rotation = Vector3.ZERO
 	var cap := SphereMesh.new()
-	cap.radius = 0.10
-	cap.height = 0.20
+	cap.radius = 0.13
+	cap.height = 0.26
 	cap.radial_segments = 8
 	cap.rings = 4
 	_add_mesh_instance(
 		root, cap, _gold_material, Vector3(0.0, mast_height + 0.06, 0.0), "MastCap", false
 	)
 
-	var primary := GOLD
-	var secondary := CRIMSON
-	var accent := NORDIC_BLUE
-	match index % 3:
-		1:
-			primary = CRIMSON
-			secondary = GOLD
-		2:
-			primary = NORDIC_BLUE
-			secondary = GOLD
-			accent = CRIMSON
+	var cloth: Dictionary
+	var cloth_material: Material = _cloth_material
+	if style_id == "nordic_granite":
+		# 1771 Bohus flew the Swedish flag, not a generic heraldic pennant.
+		# The texture is painted in code (32x20 px), so no external asset ships.
+		var flag_material := StandardMaterial3D.new()
+		flag_material.albedo_texture = _make_swedish_flag_texture()
+		flag_material.vertex_color_use_as_albedo = false
+		flag_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+		flag_material.roughness = 0.84
+		flag_material.metallic = 0.0
+		cloth_material = flag_material
+		cloth = _build_cloth(2.35, 1.35, Color.WHITE, Color.WHITE, Color.WHITE)
+	else:
+		# Crimson/gold Welsh and Baltic heraldry keeps its banded cloth.
+		var primary := GOLD
+		var secondary := CRIMSON
+		var accent := NORDIC_BLUE
+		match index % 3:
+			1:
+				primary = CRIMSON
+				secondary = GOLD
+			2:
+				primary = NORDIC_BLUE
+				secondary = GOLD
+				accent = CRIMSON
+		cloth = _build_cloth(2.35, 1.35, primary, secondary, accent)
 
-	var cloth := _build_cloth(2.35, 1.35, primary, secondary, accent)
 	var cloth_instance := MeshInstance3D.new()
 	cloth_instance.name = "Cloth"
 	cloth_instance.mesh = cloth["mesh"]
-	cloth_instance.material_override = _cloth_material
+	cloth_instance.material_override = cloth_material
 	cloth_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	cloth_instance.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
-	cloth_instance.position = Vector3(0.04, mast_height - 0.18, 0.0)
+	# The cloth mesh hangs downward from its transform. Clamp the hem to at
+	# least 0.6 m above the cone/roof apex the mast is seated on, so the waving
+	# fly end can never clip into a cap, finial or roof ridge.
+	var cloth_height := 1.35
+	var cloth_y := maxf(mast_height - 0.18, 0.6 + cloth_height)
+	cloth_instance.position = Vector3(0.04, cloth_y, 0.0)
 	root.add_child(cloth_instance)
 
 	cloth["instance"] = cloth_instance
@@ -459,18 +798,45 @@ func _add_banner(candidate: Dictionary, index: int) -> void:
 	_deform_cloth(cloth)
 
 
+## Authentic Swedish flag painted into a tiny ImageTexture entirely in code:
+## royal blue field with a bold golden-yellow Nordic cross, the vertical arm set
+## toward the hoist. No external image file is ever needed.
+func _make_swedish_flag_texture() -> ImageTexture:
+	var width := 32
+	var height := 20
+	var image := Image.create(width, height, false, Image.FORMAT_RGBA8)
+	image.fill(SWEDISH_BLUE)
+	# Authentic proportions: the vertical arm is set toward the hoist and both
+	# arms are a bold but not bloated fraction of the field.
+	var cross_x := int(round(float(width) * 0.30))
+	var cross_w := 5
+	var bar_y := int(round(float(height) * 0.5))
+	var bar_h := 4
+	var arm_half := floori(float(cross_w) * 0.5)
+	var bar_half := floori(float(bar_h) * 0.5)
+	for y in range(height):
+		for x in range(width):
+			var vertical := x >= cross_x - arm_half and x < cross_x - arm_half + cross_w
+			var horizontal := y >= bar_y - bar_half and y < bar_y - bar_half + bar_h
+			if vertical or horizontal:
+				image.set_pixel(x, y, SWEDISH_YELLOW)
+	return ImageTexture.create_from_image(image)
+
+
 func _build_cloth(
 	length: float, height: float, primary: Color, secondary: Color, accent: Color
 ) -> Dictionary:
 	var base := PackedVector3Array()
 	var colors := PackedColorArray()
 	var indices := PackedInt32Array()
+	var uvs := PackedVector2Array()
 
 	for row in range(CLOTH_ROWS + 1):
 		for column in range(CLOTH_COLUMNS + 1):
 			var u := float(column) / float(CLOTH_COLUMNS)
 			var v := float(row) / float(CLOTH_ROWS)
 			base.append(Vector3(u * length, -v * height, 0.0))
+			uvs.append(Vector2(u, v))
 			var color := primary
 			if row == CLOTH_ROWS - 1:
 				color = secondary
@@ -499,6 +865,7 @@ func _build_cloth(
 		"mesh": mesh,
 		"base": base,
 		"colors": colors,
+		"uvs": uvs,
 		"indices": indices,
 		"length": length,
 		"height": height,
@@ -539,6 +906,7 @@ func _write_cloth_surface(state: Dictionary, wave_time: float) -> void:
 	arrays[Mesh.ARRAY_VERTEX] = vertices
 	arrays[Mesh.ARRAY_NORMAL] = normals
 	arrays[Mesh.ARRAY_COLOR] = state["colors"]
+	arrays[Mesh.ARRAY_TEX_UV] = state["uvs"]
 	arrays[Mesh.ARRAY_INDEX] = state["indices"]
 	var mesh: ArrayMesh = state["mesh"]
 	mesh.clear_surfaces()
@@ -659,6 +1027,33 @@ func _collect_towers(elements: Array) -> Array:
 
 func _collect_keeps(elements: Array) -> Array:
 	var keeps: Array = []
+	# Preferred path: keep-gd publishes a dedicated keep summary in real metres.
+	for element in elements:
+		if not (element is Dictionary):
+			continue
+		if str(element.get("kind", "")) != "keep":
+			continue
+		var centre: Variant = _element_centre(element)
+		if centre == null:
+			continue
+		var base_y := float(element.get("base_y", 0.0))
+		var height := maxf(float(element.get("height", 10.0)), 1.0)
+		keeps.append({
+			"centre": centre,
+			"base_y": base_y,
+			"height": height,
+			"width": maxf(float(element.get("width", 12.0)), 1.0),
+			"depth": maxf(float(element.get("depth", 10.0)), 1.0),
+			"thickness": float(element.get("thickness", 2.4)),
+			# Plan degrees clockwise from +X map to a Godot yaw of -degrees.
+			"yaw": -deg_to_rad(float(element.get("orientation_deg", 0.0))),
+			"top": base_y + height,
+			"kind": "keep",
+		})
+	if not keeps.is_empty():
+		return keeps
+
+	# Legacy fallback: reconstruct the footprint from four closed wall segments.
 	var index := 0
 	while index + 3 < elements.size():
 		var quad := _keep_quad_at(elements, index)
@@ -728,12 +1123,6 @@ func _keep_quad_at(elements: Array, start_index: int) -> Dictionary:
 	var centre := (c0 + c1 + c2 + c3) * 0.25
 	var raw_width := c0.distance_to(c1)
 	var raw_depth := c1.distance_to(c2)
-	# keep-gd currently feeds the rect helper half-extents in millimetres while
-	# the centre is already metres, so keep/range wall corners arrive scaled by
-	# 1000. Normalise any clearly millimetre-sized quad back to metres.
-	if maxf(raw_width, raw_depth) > 500.0:
-		raw_width /= 1000.0
-		raw_depth /= 1000.0
 	# The four outer battered curtain walls also close into a rectangle; a real
 	# keep footprint is compact, so reject the much larger bailey loop.
 	if maxf(raw_width, raw_depth) > 30.0:
@@ -756,7 +1145,9 @@ func _keep_quad_at(elements: Array, start_index: int) -> Dictionary:
 
 func _is_heated_room(element: Dictionary) -> bool:
 	var kind := str(element.get("kind", "")).to_lower()
-	if kind == "keep" or kind == "hall" or kind == "kitchen":
+	# The keep summary is roofed by castle_life itself; a flue at parapet height
+	# would sit inside that hipped roof, so only domestic ranges smoke here.
+	if kind == "hall" or kind == "kitchen":
 		return true
 	if kind != "range":
 		return false
@@ -778,6 +1169,10 @@ func _element_centre(element: Dictionary) -> Variant:
 		var value: Variant = element.get(key, null)
 		if value is Vector2:
 			return value
+		if value is Vector3:
+			# Keep summaries publish a world-space Vector3 (x, base_y, z).
+			var point: Vector3 = value
+			return Vector2(point.x, point.z)
 	var start: Variant = element.get("start", null)
 	var end: Variant = element.get("end", null)
 	if start is Vector2 and end is Vector2:
@@ -796,18 +1191,24 @@ func _ensure_materials() -> void:
 		# architectural copper instead of smooth mint plastic.
 		_copper_material = _make_material(COPPER, 0.70, 0.12)
 		_copper_material.vertex_color_use_as_albedo = true
+	if _copper_trim_material == null:
+		# Eaves fascia and finials use plain copper (no vertex-colour ribs).
+		_copper_trim_material = _make_material(COPPER_DARK, 0.62, 0.18)
 	if _slate_material == null:
 		_slate_material = _make_material(SLATE, 0.62, 0.10)
-	if _charcoal_slate_material == null:
-		_charcoal_slate_material = _make_material(CHARCOAL_SLATE, 0.58, 0.12)
 	if _terracotta_material == null:
 		_terracotta_material = _make_material(TERRACOTTA, 0.86, 0.0)
 	if _timber_material == null:
 		_timber_material = _make_material(TIMBER, 0.94, 0.0)
+	if _timber_dark_material == null:
+		# Soffits and mast steps: deep shadowed timber.
+		_timber_dark_material = _make_material(TIMBER.darkened(0.45), 0.96, 0.0)
 	if _gold_material == null:
 		_gold_material = _make_material(GOLD, 0.34, 0.65)
 	if _stone_material == null:
 		_stone_material = _make_material(STONE, 0.95, 0.0)
+	if _limestone_material == null:
+		_limestone_material = _make_material(LIMESTONE, 0.92, 0.0)
 	if _cloth_material == null:
 		_cloth_material = StandardMaterial3D.new()
 		_cloth_material.vertex_color_use_as_albedo = true
@@ -821,6 +1222,9 @@ func _make_material(color: Color, roughness: float, metallic: float) -> Standard
 	material.albedo_color = color
 	material.roughness = roughness
 	material.metallic = metallic
+	# Caps are closed solids with verified outward winding, so back faces stay
+	# culled; disabled culling would only hide inverted geometry.
+	material.cull_mode = BaseMaterial3D.CULL_BACK
 	return material
 
 
@@ -857,12 +1261,14 @@ func _apply_visibility() -> void:
 		node.visible = life_visible
 	for node in _puff_nodes:
 		node.visible = life_visible and not _reduced_motion
+	# The *Konsten* reservoir is terrain-bound water, not a roof or banner, so
+	# it stays present in every cutaway/view mode for the plan view.
 
 
 func _clear() -> void:
 	_banner_states.clear()
 	_puff_states.clear()
-	for list in [_roof_nodes, _banner_nodes, _chimney_nodes, _puff_nodes]:
+	for list in [_roof_nodes, _banner_nodes, _chimney_nodes, _puff_nodes, _basin_nodes]:
 		for node in list:
 			if is_instance_valid(node):
 				remove_child(node)

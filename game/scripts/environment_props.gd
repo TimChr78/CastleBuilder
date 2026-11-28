@@ -1,11 +1,11 @@
 extends Node3D
-## Track 1B — procedural MultiMesh environment props.
+## Track 4C — lush procedural MultiMesh environment props.
 ##
 ## The castle document owns the world; this node only decorates the terrain
-## mesh that keep-core already handed us. It deterministically scatters four
-## high-impact low-poly layers around the site with one seeded RNG per
-## `site_id`, so every reload of a saved castle shows exactly the same pines,
-## birches, boulders and heather tufts.
+## mesh that keep-core already handed us. It deterministically scatters the
+## full Nordic woodland palette around the site with one seeded RNG per
+## `site_id`, so every reload of a saved castle shows exactly the same trees,
+## shrubs, boulders and heather tufts.
 ##
 ## Everything is generated in code: no textures, no imported meshes, no
 ## external assets. The public API is deliberately tiny:
@@ -13,18 +13,25 @@ extends Node3D
 ##   rebuild(terrain_mesh, elements, site_id, water_level)
 ##   get_instance_counts()
 ##
-## Castle exclusion zones are padded 4.5 m around walls, towers, gatehouses,
-## keeps, ranges and ditches so no tree ever grows through masonry.
+## Castle exclusion zones are padded 3.5 m around walls, towers, gatehouses,
+## keeps, ranges and ditches so no tree ever grows through masonry while the
+## woodland still presses close to the outer star bastions.
 
-const EXCLUSION_PADDING := 4.5
+const EXCLUSION_PADDING := 3.5
+## Cleared glacis outside an intact fortress enceinte: no tree may stand within
+## this distance of the outer rampart foot, and none inside the wards at all.
+const FORTRESS_GLACIS := 10.0
 
-# Far-ground horizon ring: outside the 240 m playable site, out to deep fog.
-# The inner edge sits just inside the terrain's 120 m radius so no dark water
-# band shows between the playable heightfield and the distant pine ridge.
-const HORIZON_INNER_RADIUS := 118.0
-const HORIZON_OUTER_RADIUS := 680.0
-const HORIZON_SEGMENTS := 96
-const HORIZON_RINGS := 16
+# Far-ground horizon ring: starts at the 240 m playable site border, overlaps
+# the heightfield smoothly, and carries the eye out to 920 m where depth fog
+# dissolves the rolling pine hills into the sky horizon.
+const HORIZON_INNER_RADIUS := 116.0
+const HORIZON_OUTER_RADIUS := 920.0
+# 192 segments keep the 68 m-wide river mouths readable all the way out to
+# 920 m (the far ring spacing stays near 30 m), and 24 rings give the FBM
+# ridges enough vertices to shade as real 3D relief from the plan view.
+const HORIZON_SEGMENTS := 192
+const HORIZON_RINGS := 24
 
 const PINE_TRUNK := Color(0.28, 0.18, 0.10)
 const PINE_TRUNK_LIGHT := Color(0.38, 0.25, 0.14)
@@ -41,20 +48,36 @@ const BIRCH_LEAF_DARK := Color(0.38, 0.52, 0.22)
 const BIRCH_LEAF_MID := Color(0.43, 0.55, 0.24)
 const BIRCH_LEAF_GOLD := Color(0.48, 0.58, 0.26)
 
+# Lush rounded Bohus broadleaf wood: oaks, alders and birches carpet the lower
+# island slopes and the opposite riverbanks in real Bagaholmen. Each crown is
+# five overlapping faceted lobes with a sunlit-top to shaded-bottom gradient.
+const BROADLEAF_BARK := Color(0.29, 0.21, 0.14)
+const BROADLEAF_BARK_LIGHT := Color(0.39, 0.30, 0.20)
+const BROADLEAF_LEAF_BOTTOM := Color(0.19, 0.30, 0.13)
+const BROADLEAF_LEAF_DARK := Color(0.25, 0.38, 0.16)
+const BROADLEAF_LEAF_MID := Color(0.32, 0.46, 0.19)
+const BROADLEAF_LEAF_SUN := Color(0.46, 0.58, 0.25)
+const BROADLEAF_LEAF_HIGHLIGHT := Color(0.55, 0.65, 0.30)
+
 const GRANITE_DARK := Color(0.36, 0.37, 0.38)
 const GRANITE_MID := Color(0.47, 0.47, 0.46)
 const GRANITE_LIGHT := Color(0.57, 0.56, 0.54)
 const GRANITE_MOSS := Color(0.33, 0.38, 0.29)
 
-const TUFT_BASE := Color(0.16, 0.23, 0.10)
-const TUFT_MID := Color(0.29, 0.35, 0.14)
-const TUFT_TIP := Color(0.45, 0.43, 0.20)
-const HEATHER_TIP := Color(0.46, 0.31, 0.34)
+# Meadow-green grass/heather blades: a deep shaded root rising to a sunlit
+# olive-green tip. The old yellow-brown card colours read as scattered cubes.
+const TUFT_BASE := Color(0.18, 0.30, 0.14)
+const TUFT_MID := Color(0.23, 0.36, 0.16)
+const TUFT_TIP := Color(0.28, 0.42, 0.18)
+const HEATHER_TIP := Color(0.42, 0.30, 0.34)
 
-var _counts: Dictionary = {"pines": 0, "birches": 0, "boulders": 0, "tufts": 0}
+var _counts: Dictionary = {
+	"pines": 0, "birches": 0, "broadleaf": 0, "boulders": 0, "tufts": 0
+}
 var _layer_nodes: Array[Node3D] = []
 var _pine_mesh: ArrayMesh
 var _birch_mesh: ArrayMesh
+var _broadleaf_mesh: ArrayMesh
 var _boulder_mesh: ArrayMesh
 var _tuft_mesh: ArrayMesh
 
@@ -64,7 +87,7 @@ func rebuild(
 	terrain_mesh: ArrayMesh, elements: Array, site_id: String, water_level: float
 ) -> void:
 	_clear()
-	_counts = {"pines": 0, "birches": 0, "boulders": 0, "tufts": 0}
+	_counts = {"pines": 0, "birches": 0, "broadleaf": 0, "boulders": 0, "tufts": 0}
 
 	if terrain_mesh == null or terrain_mesh.get_surface_count() == 0:
 		return
@@ -84,8 +107,13 @@ func rebuild(
 		normals.resize(verts.size())
 		for i in range(normals.size()):
 			normals[i] = Vector3.UP
+	# Some sites ship a normal buffer derived from a different height pass, so
+	# a flat plateau can report 45-degree slopes. The heightfield is a regular
+	# row-major grid, so derive slope normals straight from neighbouring
+	# heights; this keeps trees on every site's real meadows and off cliffs.
+	normals = _grid_normals(verts, normals)
 
-	var zones: Array = _build_exclusion_zones(elements)
+	var zones: Array = _build_exclusion_zones(elements, site_id)
 	var castle_centre: Variant = _castle_centre(elements)
 	_ensure_meshes()
 
@@ -93,6 +121,8 @@ func rebuild(
 	pine_rng.seed = _site_seed(site_id) + 11
 	var birch_rng := RandomNumberGenerator.new()
 	birch_rng.seed = _site_seed(site_id) + 23
+	var broadleaf_rng := RandomNumberGenerator.new()
+	broadleaf_rng.seed = _site_seed(site_id) + 53
 	var rock_rng := RandomNumberGenerator.new()
 	rock_rng.seed = _site_seed(site_id) + 37
 	var tuft_rng := RandomNumberGenerator.new()
@@ -100,6 +130,7 @@ func rebuild(
 
 	_scatter_pines(verts, normals, zones, site_id, water_level, pine_rng)
 	_scatter_birches(verts, normals, zones, site_id, water_level, birch_rng)
+	_scatter_broadleaf(verts, normals, zones, site_id, water_level, broadleaf_rng)
 	_scatter_boulders(verts, normals, zones, site_id, water_level, rock_rng)
 	_scatter_tufts(verts, normals, zones, castle_centre, site_id, water_level, tuft_rng)
 
@@ -108,10 +139,16 @@ func rebuild(
 		terrain_centre += Vector2(vertex.x, vertex.z)
 	if not verts.is_empty():
 		terrain_centre /= float(verts.size())
-	_build_horizon_ring(site_id, water_level, terrain_centre)
+	# coastal_headland deliberately gets NO horizon ring: a green sheet sticking
+	# out of an ocean headland reads as a flat cardboard cut-out. The 2.2 km
+	# ocean plane + depth fog already carry the sea to a seamless horizon.
+	if site_id != "coastal_headland":
+		_build_horizon_ring(site_id, water_level, terrain_centre)
+		_scatter_horizon_trees(site_id, water_level, terrain_centre)
 
 
-## Instance counts for HUDs and tests: { "pines", "birches", "boulders", "tufts" }.
+## Instance counts for HUDs and tests: { "pines", "birches", "broadleaf",
+## "boulders", "tufts" }.
 func get_instance_counts() -> Dictionary:
 	return _counts.duplicate()
 
@@ -119,6 +156,37 @@ func get_instance_counts() -> Dictionary:
 # ---------------------------------------------------------------------------
 # Scattering
 # ---------------------------------------------------------------------------
+
+## Recompute surface normals from the regular heightfield grid. Returns the
+## caller's normals untouched when the vertex buffer is not a square grid.
+func _grid_normals(
+	verts: PackedVector3Array, fallback: PackedVector3Array
+) -> PackedVector3Array:
+	var side := int(round(sqrt(float(verts.size()))))
+	if side < 3 or side * side != verts.size():
+		return fallback
+	var computed := PackedVector3Array()
+	computed.resize(verts.size())
+	for row in range(side):
+		var row_base := row * side
+		var prev_row := maxi(row - 1, 0) * side
+		var next_row := mini(row + 1, side - 1) * side
+		for col in range(side):
+			var left: Vector3 = verts[row_base + maxi(col - 1, 0)]
+			var right: Vector3 = verts[row_base + mini(col + 1, side - 1)]
+			var back: Vector3 = verts[prev_row + col]
+			var front: Vector3 = verts[next_row + col]
+			var dx := right.x - left.x
+			var dz := front.z - back.z
+			var normal := Vector3.UP
+			if absf(dx) > 1e-6 and absf(dz) > 1e-6:
+				normal = Vector3(
+					-(right.y - left.y) / dx,
+					1.0,
+					-(front.y - back.y) / dz
+				).normalized()
+			computed[row_base + col] = normal
+	return computed
 
 func _scatter_pines(
 	verts: PackedVector3Array,
@@ -129,11 +197,11 @@ func _scatter_pines(
 	rng: RandomNumberGenerator
 ) -> void:
 	var target := _pine_target(site_id)
-	var min_normal_y := 0.50 if site_id == "bohus_bagaholmen" else 0.62
+	var min_normal_y := 0.44 if site_id == "bohus_bagaholmen" else 0.52
 	var mmi := _create_layer("Pines", _pine_mesh, _make_material(), target, true)
 	var mm := mmi.multimesh
 	var placed := 0
-	var attempts := target * 36
+	var attempts := target * 90
 	for _i in range(attempts):
 		if placed >= target:
 			break
@@ -142,7 +210,7 @@ func _scatter_pines(
 		var normal := normals[index]
 		if normal.y < min_normal_y:
 			continue
-		if ground.y < water_level + 0.8:
+		if ground.y < water_level + 1.0:
 			continue
 		var spot := _jitter_position(rng, ground, 1.5)
 		if _is_excluded(Vector2(spot.x, spot.z), zones):
@@ -151,7 +219,7 @@ func _scatter_pines(
 		# stand or open meadow, so trees form drifts instead of rim rows.
 		if rng.randf() > _clump_density(spot, site_id, 0.0):
 			continue
-		var scale := rng.randf_range(0.72, 1.38)
+		var scale := rng.randf_range(0.55, 1.65)
 		var transform := _transform_at(spot, scale, rng, 0.045)
 		mm.set_instance_transform(placed, transform)
 		var tint := Color(
@@ -174,11 +242,11 @@ func _scatter_birches(
 	rng: RandomNumberGenerator
 ) -> void:
 	var target := _birch_target(site_id)
-	var min_normal_y := 0.56 if site_id == "bohus_bagaholmen" else 0.62
+	var min_normal_y := 0.50 if site_id == "bohus_bagaholmen" else 0.56
 	var mmi := _create_layer("Birches", _birch_mesh, _make_material(), target, true)
 	var mm := mmi.multimesh
 	var placed := 0
-	for _i in range(target * 40):
+	for _i in range(target * 80):
 		if placed >= target:
 			break
 		var index := rng.randi_range(0, verts.size() - 1)
@@ -186,13 +254,13 @@ func _scatter_birches(
 		var normal := normals[index]
 		if normal.y < min_normal_y:
 			continue
-		if ground.y < water_level + 0.8:
+		if ground.y < water_level + 1.0:
 			continue
 		# Birches favour riverbanks and sunny island terraces near the water;
 		# only occasional birches climb into the pine-dominated uplands.
 		var height_above := ground.y - water_level
-		if height_above > 6.0:
-			var upland_skip := clampf((height_above - 6.0) / 12.0, 0.0, 0.90)
+		if height_above > 10.0:
+			var upland_skip := clampf((height_above - 10.0) / 16.0, 0.0, 0.85)
 			if rng.randf() < upland_skip:
 				continue
 		var spot := _jitter_position(rng, ground, 1.6)
@@ -200,7 +268,7 @@ func _scatter_birches(
 			continue
 		if rng.randf() > _clump_density(spot, site_id, 1.7):
 			continue
-		var scale := rng.randf_range(0.78, 1.28)
+		var scale := rng.randf_range(0.58, 1.50)
 		mm.set_instance_transform(placed, _transform_at(spot, scale, rng, 0.06))
 		var tint := Color(
 			rng.randf_range(0.92, 1.10),
@@ -211,6 +279,61 @@ func _scatter_birches(
 		placed += 1
 	mm.visible_instance_count = placed
 	_counts["birches"] = placed
+
+
+## Rounded deciduous canopy wood. Real Bagaholmen is cradled by oaks, alders
+## and birches on the lower island slopes and across every opposite riverbank,
+## so these favour the damp low ground near the water and fill the full 240 m
+## heightfield rather than only the castle terraces.
+func _scatter_broadleaf(
+	verts: PackedVector3Array,
+	normals: PackedVector3Array,
+	zones: Array,
+	site_id: String,
+	water_level: float,
+	rng: RandomNumberGenerator
+) -> void:
+	var target := _broadleaf_target(site_id)
+	var min_normal_y := 0.46 if site_id == "bohus_bagaholmen" else 0.54
+	var mmi := _create_layer("Broadleaf", _broadleaf_mesh, _make_material(), target, true)
+	var mm := mmi.multimesh
+	var placed := 0
+	for _i in range(target * 90):
+		if placed >= target:
+			break
+		var index := rng.randi_range(0, verts.size() - 1)
+		var ground := verts[index]
+		var normal := normals[index]
+		if normal.y < min_normal_y:
+			continue
+		if ground.y < water_level + 1.0:
+			continue
+		# Low riverbanks and terraces carry the deepest broadleaf wood; the
+		# higher slopes thin out into the conifers without ever emptying.
+		var height_above := ground.y - water_level
+		if height_above > 18.0:
+			var upland_skip := clampf((height_above - 18.0) / 16.0, 0.0, 0.85)
+			if rng.randf() < upland_skip:
+				continue
+		var spot := _jitter_position(rng, ground, 1.7)
+		if _is_excluded(Vector2(spot.x, spot.z), zones):
+			continue
+		if rng.randf() > _clump_density(spot, site_id, 2.3):
+			continue
+		var scale := rng.randf_range(0.55, 1.65)
+		# Coastal shrubs and windswept broadleaf stay low and gnarled.
+		if site_id == "coastal_headland":
+			scale *= rng.randf_range(0.55, 0.90)
+		mm.set_instance_transform(placed, _transform_at(spot, scale, rng, 0.07))
+		var tint := Color(
+			rng.randf_range(0.88, 1.10),
+			rng.randf_range(0.92, 1.10),
+			rng.randf_range(0.82, 1.02)
+		)
+		mm.set_instance_color(placed, tint)
+		placed += 1
+	mm.visible_instance_count = placed
+	_counts["broadleaf"] = placed
 
 
 func _scatter_boulders(
@@ -232,7 +355,12 @@ func _scatter_boulders(
 		var ground := verts[index]
 		var normal := normals[index]
 		var steep_cliff_base := normal.y > 0.42 and normal.y < 0.78
-		var rocky_shore := ground.y > water_level - 0.3 and ground.y < water_level + 3.5
+		# Strictly dry ground only: a boulder sunk to the old water_level - 0.3
+		# left white rock chips floating on the river surface. 0.75 m of clearance
+		# means no rock can ever poke through the water plane.
+		if ground.y < water_level + 0.75:
+			continue
+		var rocky_shore := ground.y < water_level + 3.5
 		if not steep_cliff_base and not rocky_shore:
 			continue
 		var spot := _jitter_position(rng, ground, 1.2)
@@ -242,9 +370,11 @@ func _scatter_boulders(
 		# than dusting every slope evenly.
 		if rocky_shore and rng.randf() > _clump_density(spot, site_id, 3.1):
 			continue
-		var scale := rng.randf_range(0.60, 1.75)
+		var scale := rng.randf_range(0.55, 1.45)
 		if rocky_shore:
-			scale *= rng.randf_range(1.0, 1.8)
+			# Cap shoreline rocks so no single boulder reads as a green-grey
+			# slab sticking out of the slope.
+			scale *= rng.randf_range(1.0, 1.35)
 		# Non-uniform scale gives each faceted rock its own granite silhouette.
 		var basis := Basis(Vector3.UP, rng.randf_range(0.0, TAU))
 		basis = basis * Basis(Vector3.RIGHT, rng.randf_range(-0.35, 0.35))
@@ -256,7 +386,7 @@ func _scatter_boulders(
 				scale * rng.randf_range(0.78, 1.30)
 			)
 		)
-		mm.set_instance_transform(placed, Transform3D(basis, spot - Vector3(0.0, scale * 0.25, 0.0)))
+		mm.set_instance_transform(placed, Transform3D(basis, spot - Vector3(0.0, scale * 0.45, 0.0)))
 		var tint := Color(
 			rng.randf_range(0.82, 1.08),
 			rng.randf_range(0.82, 1.08),
@@ -281,27 +411,33 @@ func _scatter_tufts(
 	var mmi := _create_layer("Tufts", _tuft_mesh, _make_tuft_material(), target, false)
 	var mm := mmi.multimesh
 	var placed := 0
-	for _i in range(target * 30):
+	for _i in range(target * 120):
 		if placed >= target:
 			break
 		var index := rng.randi_range(0, verts.size() - 1)
 		var ground := verts[index]
 		var normal := normals[index]
-		if normal.y < 0.86:
+		if normal.y < 0.80:
 			continue
-		if ground.y < water_level + 0.4:
+		if ground.y < water_level + 1.0:
 			continue
-		# Grass and heather tufts gather on the flat terraces around the
-		# castle rather than dusting the whole 240 m heightfield.
+		# Grass and heather carpet every lower slope of the island AND the
+		# opposite riverbanks; the castle exclusion zones still keep them out
+		# of the masonry footprint and star bastions.
 		if castle_centre != null:
 			var centre: Vector2 = castle_centre
-			if Vector2(ground.x, ground.z).distance_to(centre) > 55.0:
+			if Vector2(ground.x, ground.z).distance_to(centre) > _tuft_reach(site_id):
 				continue
 		var spot := _jitter_position(rng, ground, 1.0)
 		if _is_excluded(Vector2(spot.x, spot.z), zones):
 			continue
-		var scale := rng.randf_range(0.65, 1.45)
-		mm.set_instance_transform(placed, _transform_at(spot, scale, rng, 0.12))
+		# Compact meadow tufts: never taller than ~0.45 m nor wider than
+		# ~0.35 m, so no tuft can read as a pale-green vertical card.
+		var scale := rng.randf_range(0.55, 0.90)
+		# Bury the blade roots 6 cm so no tuft card floats off a slope.
+		mm.set_instance_transform(
+			placed, _transform_at(spot - Vector3(0.0, 0.06, 0.0), scale, rng, 0.12)
+		)
 		var heather := rng.randf() < 0.28
 		var tint := Color(
 			rng.randf_range(0.86, 1.12),
@@ -354,16 +490,28 @@ func _make_material() -> StandardMaterial3D:
 	material.vertex_color_use_as_albedo = true
 	material.roughness = 0.94
 	material.metallic = 0.0
-	# Procedural low-poly primitives are authored as open shells (grass blades,
-	# cone skirts); disabling culling keeps every silhouette readable from any
-	# camera orbit and avoids winding-order surprises on generated triangles.
-	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	# Every generated mesh is a closed shell with verified outward winding, so
+	# back-face culling is safe and keeps normals facing the camera correctly.
+	# Culling disabled would only mask inverted geometry as pitch-black props.
+	material.cull_mode = BaseMaterial3D.CULL_BACK
 	return material
 
 
 func _make_tuft_material() -> StandardMaterial3D:
+	# Crossed grass-blade cards are genuinely open, double-sided geometry, so
+	# this is the one layer that must keep culling disabled.
 	var material := _make_material()
+	material.cull_mode = BaseMaterial3D.CULL_DISABLED
 	material.roughness = 0.98
+	return material
+
+
+## Distant hills are matte, fully rough landscape: a slightly rougher material
+## than the near props keeps the horizon reading as soft land, not shiny vinyl.
+func _make_horizon_material() -> StandardMaterial3D:
+	var material := _make_material()
+	material.roughness = 0.95
+	material.metallic = 0.0
 	return material
 
 
@@ -421,60 +569,83 @@ func _site_seed(site_id: String) -> int:
 
 
 func _pine_target(site_id: String) -> int:
+	# Tiered Nordic spruce/pine: the dark conifer frame around the broadleaf
+	# wood on the higher slopes.
 	match site_id:
 		"coastal_headland":
-			return 190
+			return 180
 		"lake_island":
-			return 320
+			return 240
 		"bohus_bagaholmen":
-			return 520
+			return 350
 		_:
-			return 340
+			return 260
 
 
 func _birch_target(site_id: String) -> int:
+	# Silver birches are an accent among the broadleaf canopy, not the mass.
 	match site_id:
 		"coastal_headland":
-			return 90
+			return 50
 		"lake_island":
-			return 150
+			return 70
 		"bohus_bagaholmen":
-			return 130
+			return 80
 		_:
-			return 110
+			return 70
+
+
+func _broadleaf_target(site_id: String) -> int:
+	# The lush rounded deciduous canopy that defines real Bohus: ~550 crowns
+	# on Bagaholmen's lower slopes and both riverbanks, plus a rich mixed wood
+	# on the lake island and the promontory.
+	match site_id:
+		"coastal_headland":
+			return 120
+		"lake_island":
+			return 340
+		"bohus_bagaholmen":
+			return 550
+		_:
+			return 300
 
 
 func _boulder_target(site_id: String) -> int:
 	match site_id:
 		"coastal_headland":
-			return 250
+			return 240
 		"lake_island":
 			return 200
 		"bohus_bagaholmen":
-			return 240
+			return 260
 		_:
 			return 220
 
 
 func _tuft_target(site_id: String) -> int:
-	# The castle-centre filter keeps this layer concentrated on the terraces
-	# near the walls; the damp lake island gets the richest meadow.
 	match site_id:
 		"coastal_headland":
-			return 440
-		"lake_island":
-			return 580
-		"bohus_bagaholmen":
-			return 540
-		_:
 			return 500
+		"lake_island":
+			return 620
+		"bohus_bagaholmen":
+			return 600
+		_:
+			return 560
+
+
+## How far from the castle centre tufts may carpet the heightfield. The full
+## 240 m site is decorated so the opposite riverbanks stay lush all the way to
+## the horizon ring.
+func _tuft_reach(_site_id: String) -> float:
+	return 118.0
 
 
 # ---------------------------------------------------------------------------
 # Castle exclusion zones
 # ---------------------------------------------------------------------------
 
-func _build_exclusion_zones(elements: Array) -> Array:
+func _build_exclusion_zones(elements: Array, site_id: String = "") -> Array:
 	var zones: Array = []
 	for entry in elements:
 		if not (entry is Dictionary):
@@ -504,17 +675,118 @@ func _build_exclusion_zones(elements: Array) -> Array:
 				"c": centre,
 				"r": _element_radius(element) + EXCLUSION_PADDING,
 			})
+
+	# Intact Bohus Fortress: no woodland may grow inside the outer ramparts or
+	# against their foot. The individual wall/tower circles above already clear
+	# the masonry, but the wards between them would otherwise still sprout
+	# trees; a convex hull of every fortress element plus a 10 m cleared glacis
+	# keeps the whole enceinte bare while the wood presses close outside.
+	if site_id == "bohus_bagaholmen":
+		var hull := _fortress_hull(elements)
+		if hull.size() >= 3:
+			zones.append({
+				"type": "polygon",
+				"points": hull,
+				"r": FORTRESS_GLACIS,
+			})
 	return zones
+
+
+## Convex hull (monotone chain) of every fortress control point: element
+## centres, wall/ditch endpoints, and each element's outer footprint samples.
+## Deterministic and order-independent so a reload clears the same ground.
+func _fortress_hull(elements: Array) -> PackedVector2Array:
+	var samples: Array = []
+	for entry in elements:
+		if not (entry is Dictionary):
+			continue
+		var element: Dictionary = entry
+		var centre: Variant = _element_centre(element)
+		if centre is Vector2:
+			samples.append(centre)
+			var radius := _element_radius(element)
+			for step in range(8):
+				var angle := TAU * float(step) / 8.0
+				samples.append(
+					(centre as Vector2)
+					+ Vector2(cos(angle), sin(angle)) * radius
+				)
+		for key in ["start", "end"]:
+			var point: Variant = element.get(key, null)
+			if point is Vector2:
+				samples.append(point)
+	if samples.size() < 3:
+		return PackedVector2Array()
+	samples.sort_custom(
+		func(a: Vector2, b: Vector2) -> bool:
+			if not is_equal_approx(a.x, b.x):
+				return a.x < b.x
+			return a.y < b.y
+	)
+	var lower: Array = []
+	for point in samples:
+		while lower.size() >= 2 and _cross_2d(lower[-2], lower[-1], point) <= 0.0:
+			lower.pop_back()
+		lower.append(point)
+	var upper: Array = []
+	for i in range(samples.size() - 1, -1, -1):
+		var point: Vector2 = samples[i]
+		while upper.size() >= 2 and _cross_2d(upper[-2], upper[-1], point) <= 0.0:
+			upper.pop_back()
+		upper.append(point)
+	lower.pop_back()
+	upper.pop_back()
+	var hull := PackedVector2Array()
+	hull.append_array(PackedVector2Array(lower))
+	hull.append_array(PackedVector2Array(upper))
+	return hull
+
+
+func _cross_2d(o: Vector2, a: Vector2, b: Vector2) -> float:
+	return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x)
+
+
+func _point_in_polygon(point: Vector2, polygon: PackedVector2Array) -> bool:
+	var inside := false
+	var count := polygon.size()
+	var j := count - 1
+	for i in range(count):
+		var pi := polygon[i]
+		var pj := polygon[j]
+		j = i
+		# Ray cast along +X. The side test guarantees the edge crosses the
+		# horizontal through `point`, so the divisor is safely non-zero here.
+		if (pi.y > point.y) == (pj.y > point.y):
+			continue
+		var dy := pj.y - pi.y
+		if absf(dy) < 1e-9:
+			continue
+		var cross_x := (pj.x - pi.x) * (point.y - pi.y) / dy + pi.x
+		if point.x < cross_x:
+			inside = not inside
+	return inside
 
 
 func _is_excluded(point: Vector2, zones: Array) -> bool:
 	for entry in zones:
 		var zone: Dictionary = entry
-		if str(zone.get("type", "")) == "circle":
+		var zone_type := str(zone.get("type", ""))
+		if zone_type == "circle":
 			var centre: Vector2 = zone["c"]
 			var radius: float = zone["r"]
 			if point.distance_squared_to(centre) < radius * radius:
 				return true
+		elif zone_type == "polygon":
+			var polygon: PackedVector2Array = zone["points"]
+			var glacis: float = zone["r"]
+			if _point_in_polygon(point, polygon):
+				return true
+			var count := polygon.size()
+			for i in range(count):
+				var a := polygon[i]
+				var b := polygon[(i + 1) % count]
+				if _distance_squared_to_segment(point, a, b) < glacis * glacis:
+					return true
 		else:
 			var a: Vector2 = zone["a"]
 			var b: Vector2 = zone["b"]
@@ -579,99 +851,380 @@ func _castle_centre(elements: Array) -> Variant:
 # Procedural meshes
 # ---------------------------------------------------------------------------
 
-## Procedural low-poly annulus of rolling forested hills from 135 m to 680 m,
-## so the finite 240 m terrain edge dissolves into distant Nordic landscape and
-## depth fog instead of ending in empty sky.
+## Procedural annulus of rolling Nordic hills from 116 m out to 920 m, so the
+## finite 240 m terrain edge dissolves into a living valley and finally into
+## depth fog instead of ending in a dark band or a white seam.
+##
+## Bagaholmen's two real river channels are carved straight through the ring at
+## the same world-space centrelines keep-core uses, so the Göta älv and Nordre
+## älv visibly flow east and west to the horizon. The old solid green disc cut
+## the rivers off at 116 m and read as a circular donut in plan view.
 func _build_horizon_ring(
 	site_id: String, water_level: float, centre: Vector2 = Vector2.ZERO
 ) -> void:
-	var seed_phase := float(_site_seed(site_id) % 613) * 0.017
+	var seed_value := _site_seed(site_id) % 7919
 	var ocean_dir := Vector2(1.0, 0.0)
 	var coastal := site_id == "coastal_headland"
 
 	var points: Array = []
+	var normals: Array = []
 	var colors: Array = []
+	var seaward: Array = []
 	for ring in range(HORIZON_RINGS + 1):
 		var t := float(ring) / float(HORIZON_RINGS)
 		# More rings close to the playable site, fewer out in the fog.
 		var radius := lerpf(HORIZON_INNER_RADIUS, HORIZON_OUTER_RADIUS, pow(t, 1.35))
 		var row_points: Array = []
+		var row_normals: Array = []
 		var row_colors: Array = []
+		var row_sea: Array = []
 		for seg in range(HORIZON_SEGMENTS):
 			var angle := TAU * float(seg) / float(HORIZON_SEGMENTS)
 			var dir := Vector2(cos(angle), sin(angle))
 			var x := centre.x + dir.x * radius
 			var z := centre.y + dir.y * radius
-			var ridge := _horizon_ridge(x, z, seed_phase)
-			var height := water_level + 12.0 + 30.0 * ridge
-			var sea := false
+			var is_sea := false
+			var ocean_align := 0.0
 			if coastal:
-				var ocean_align := dir.dot(ocean_dir)
-				if ocean_align > 0.0:
-					# Open sea on the ocean side: sink to a low, hazy distant
-					# headland so the coastline reads as sea, not a wall.
-					var open := smoothstep(0.0, 0.8, ocean_align)
-					height = lerpf(height, water_level + 1.5 + 5.0 * ridge, open)
-					sea = ocean_align > 0.45
-			else:
-				# Keep the whole vantage horizon continuously above the water so
-				# the far distance reads as a serene, layered pine ridge instead
-				# of a dark-blue sea dip cutting across the skyline.
-				height = maxf(height, water_level + 8.0)
+				# The seaward half of the ring is omitted entirely so the 2 km
+				# ocean plane carries the sea to the horizon with no split
+				# black/white band along the coast.
+				ocean_align = dir.dot(ocean_dir)
+				is_sea = ocean_align >= 0.0
+			var ridge := _horizon_fbm3(x, z, seed_value)
+			var height := _horizon_terrain_height(
+				x, z, ridge, t, site_id, water_level
+			)
+			# Sample neighbouring heights so the ring is shaded by its true
+			# 3D relief, not a flat upward normal that turned every hill into
+			# an untextured green sheet.
+			var ridge_dx := _horizon_fbm3(x + 3.0, z, seed_value)
+			var ridge_dz := _horizon_fbm3(x, z + 3.0, seed_value)
+			var height_dx := _horizon_terrain_height(
+				x + 3.0, z, ridge_dx, t, site_id, water_level
+			)
+			var height_dz := _horizon_terrain_height(
+				x, z + 3.0, ridge_dz, t, site_id, water_level
+			)
+			if coastal and not is_sea:
+				# Ease the landward hills down beneath the water at the cut so
+				# the open ring edge is never a visible cliff.
+				var land_fade := smoothstep(0.0, 0.34, -ocean_align)
+				height = lerpf(water_level - 9.0, height, land_fade)
+				height_dx = lerpf(water_level - 9.0, height_dx, land_fade)
+				height_dz = lerpf(water_level - 9.0, height_dz, land_fade)
+			var normal := Vector3(
+				height - height_dx, 3.0, height - height_dz
+			).normalized()
 			row_points.append(Vector3(x, height, z))
-			row_colors.append(_horizon_color(ridge, t, sea))
+			row_normals.append(normal)
+			row_colors.append(
+				_horizon_color(ridge, height, water_level, normal, t, is_sea)
+			)
+			row_sea.append(is_sea)
 		points.append(row_points)
+		normals.append(row_normals)
 		colors.append(row_colors)
+		seaward.append(row_sea)
 
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for ring in range(HORIZON_RINGS):
 		var row0_points: Array = points[ring]
 		var row1_points: Array = points[ring + 1]
+		var row0_normals: Array = normals[ring]
+		var row1_normals: Array = normals[ring + 1]
 		var row0_colors: Array = colors[ring]
 		var row1_colors: Array = colors[ring + 1]
+		var row0_sea: Array = seaward[ring]
+		var row1_sea: Array = seaward[ring + 1]
 		for seg in range(HORIZON_SEGMENTS):
 			var next := (seg + 1) % HORIZON_SEGMENTS
+			if coastal and (
+				bool(row0_sea[seg])
+				or bool(row0_sea[next])
+				or bool(row1_sea[seg])
+				or bool(row1_sea[next])
+			):
+				continue
 			var a: Vector3 = row0_points[seg]
 			var b: Vector3 = row0_points[next]
 			var c: Vector3 = row1_points[seg]
 			var d: Vector3 = row1_points[next]
+			var na: Vector3 = row0_normals[seg]
+			var nb: Vector3 = row0_normals[next]
+			var nc: Vector3 = row1_normals[seg]
+			var nd: Vector3 = row1_normals[next]
 			var ca: Color = row0_colors[seg]
 			var cb: Color = row0_colors[next]
 			var cc: Color = row1_colors[seg]
 			var cd: Color = row1_colors[next]
-			_add_tri_colored(st, a, b, c, ca, cb, cc)
-			_add_tri_colored(st, b, d, c, cb, cd, cc)
+			_add_horizon_tri(st, a, b, c, na, nb, nc, ca, cb, cc)
+			_add_horizon_tri(st, b, d, c, nb, nd, nc, cb, cd, cc)
 
 	var instance := MeshInstance3D.new()
 	instance.name = "HorizonRing"
 	instance.mesh = st.commit()
-	instance.material_override = _make_material()
+	instance.material_override = _make_horizon_material()
 	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	instance.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	add_child(instance)
 	_layer_nodes.append(instance)
 
 
-func _horizon_ridge(x: float, z: float, phase: float) -> float:
-	var value := sin(x * 0.011 + phase)
-	value += sin(z * 0.013 - phase * 1.3)
-	value += 0.60 * sin((x + z) * 0.021 + phase * 0.7)
-	value += 0.35 * sin(x * 0.047 - z * 0.039 + phase * 1.9)
-	return clampf(0.5 + 0.16 * value, 0.0, 1.0)
+## ~220 distant pines and broadleaf crowns scattered onto the near inner band
+## of the horizon ring (`r = 122..240 m`). Without them the ring's northern and
+## southern riverbanks end in a straight rectangle at the terrain border; the
+## woodland now continues naturally toward the fog. Coastal headland never gets
+## a ring, so it is skipped here too.
+func _scatter_horizon_trees(
+	site_id: String, water_level: float, centre: Vector2
+) -> void:
+	var seed_value := _site_seed(site_id) % 7919
+	var pine_rng := RandomNumberGenerator.new()
+	pine_rng.seed = _site_seed(site_id) + 71
+	var leaf_rng := RandomNumberGenerator.new()
+	leaf_rng.seed = _site_seed(site_id) + 73
+	var pine_target := 140
+	var leaf_target := 80
+	var pine_layer := _create_layer(
+		"HorizonPines", _pine_mesh, _make_material(), pine_target, true
+	)
+	var leaf_layer := _create_layer(
+		"HorizonBroadleaf", _broadleaf_mesh, _make_material(), leaf_target, true
+	)
+	_place_horizon_band(
+		pine_layer, pine_target, pine_rng, site_id, water_level, centre, seed_value
+	)
+	_place_horizon_band(
+		leaf_layer, leaf_target, leaf_rng, site_id, water_level, centre, seed_value
+	)
 
 
-func _horizon_color(ridge: float, distance_t: float, sea: bool) -> Color:
-	var pine := Color(0.16, 0.25, 0.19)
-	var slate := Color(0.19, 0.24, 0.24)
-	var rock := Color(0.26, 0.28, 0.27)
-	var color := pine.lerp(slate, clampf(ridge * 0.55 + distance_t * 0.15, 0.0, 1.0))
-	color = color.lerp(rock, smoothstep(0.72, 1.0, ridge) * 0.35)
+func _place_horizon_band(
+	layer: MultiMeshInstance3D,
+	target: int,
+	rng: RandomNumberGenerator,
+	site_id: String,
+	water_level: float,
+	centre: Vector2,
+	seed_value: int
+) -> void:
+	var mm := layer.multimesh
+	var placed := 0
+	for _i in range(target * 14):
+		if placed >= target:
+			break
+		var radius := rng.randf_range(122.0, 240.0)
+		var angle := rng.randf_range(0.0, TAU)
+		var x := centre.x + cos(angle) * radius
+		var z := centre.y + sin(angle) * radius
+		# Ring radii are spaced by pow(t, 1.35); invert it so the sampled ground
+		# height matches the actual ring vertex height at this radius.
+		var radial_t := clampf(
+			(radius - HORIZON_INNER_RADIUS)
+			/ (HORIZON_OUTER_RADIUS - HORIZON_INNER_RADIUS),
+			0.0,
+			1.0
+		)
+		var t := pow(radial_t, 1.0 / 1.35)
+		var ridge := _horizon_fbm3(x, z, seed_value)
+		var height := _horizon_terrain_height(
+			x, z, ridge, t, site_id, water_level
+		)
+		# Keep every crown clear of the water and the carved river bed.
+		if height <= water_level + 3.0:
+			continue
+		var spot := Vector3(x, height, z)
+		var scale := rng.randf_range(0.60, 1.55)
+		mm.set_instance_transform(
+			placed, _transform_at(spot, scale, rng, 0.045)
+		)
+		var tint := Color(
+			rng.randf_range(0.86, 1.10),
+			rng.randf_range(0.86, 1.10),
+			rng.randf_range(0.86, 1.10)
+		)
+		mm.set_instance_color(placed, tint)
+		placed += 1
+	mm.visible_instance_count = placed
+
+
+## World-space ground height for one horizon vertex. `coastal_headland` keeps
+## gentle, varied landward hills in the +4..+18 m band instead of a giant smooth
+## dome wall; Bagaholmen carves the two real river channels into the relief.
+func _horizon_terrain_height(
+	x: float,
+	z: float,
+	ridge: float,
+	t: float,
+	site_id: String,
+	water_level: float
+) -> float:
+	if site_id == "coastal_headland":
+		return water_level + 4.0 + 14.0 * ridge
+	# The inner edge tucks in just above the water and rises smoothly into
+	# rolling mid-tone hills, so no black gap or hard step shows at the terrain
+	# border. The far ring grows taller so the skyline still meets the fog.
+	var rise := smoothstep(0.0, 0.60, t)
+	var hill := water_level + 7.0 + 28.0 * ridge + 16.0 * t
+	var height := lerpf(water_level + 4.6, hill, rise)
+	if site_id == "bohus_bagaholmen":
+		height = _carve_bohus_rivers(x, z, height, water_level)
+	return height
+
+
+## Carve ONE wide, super-smooth Bagaholmen river valley into the ring instead
+## of the two narrow parallel cuts that produced jagged white/green triangle
+## spikes. A single broad channel (`z = -0.12x`, half-width 48 m) blends down to
+## a bed 5.5 m under the water over a 42 m alluvial bank, so the water surface
+## always sits clear of the geometry and no white cliff/wall can appear at the
+## far edge of the river.
+func _carve_bohus_rivers(
+	x: float, z: float, height: float, water_level: float
+) -> float:
+	var half_width := 48.0
+	var centre := -0.12 * x
+	var distance := absf(z - centre)
+	if distance >= half_width:
+		return height
+	# Deep enough that even a coarse ring vertex whose neighbours bulge up
+	# still sits well under the water plane: no rock lip, no white wall.
+	var bed := water_level - 5.5
+	# 42 m of smooth bank transition starting at |z + 0.12x| > 6 m: the wide
+	# smoothstep leaves a soft river valley with zero narrow crests.
+	var bank := smoothstep(half_width - 42.0, half_width, distance)
+	return lerpf(bed, height, bank)
+
+
+## Deterministic domain-warped 3D fractal Brownian motion in [0, 1]. The warp
+## breaks the ridgelines into interlocking spurs and the fifth octave adds
+## real crest detail, so the hills never read as a smooth 2D green sheet.
+func _horizon_fbm3(x: float, z: float, seed_value: int) -> float:
+	var warp_x := (
+		_value_noise(x * 0.0018, z * 0.0018, seed_value + 911) - 0.5
+	) * 62.0
+	var warp_z := (
+		_value_noise(x * 0.0018 + 19.3, z * 0.0018 - 11.7, seed_value + 1231) - 0.5
+	) * 62.0
+	var px := x + warp_x
+	var pz := z + warp_z
+	var total := 0.0
+	var amplitude := 1.0
+	var weight := 0.0
+	var frequency := 0.0026
+	for octave in range(5):
+		var n := _value_noise3(
+			px * frequency,
+			float(octave) * 7.31,
+			pz * frequency,
+			seed_value + octave * 173
+		)
+		# Ridged transform sharpens the high ground into readable crests.
+		var ridged := 1.0 - absf(n * 2.0 - 1.0)
+		total += amplitude * (0.55 + 0.45 * ridged)
+		weight += amplitude
+		amplitude *= 0.52
+		frequency *= 2.07
+	var mean := total / maxf(weight, 1e-6)
+	# The ridged blend only spans [0.55, 1.0]; remap so valleys and crests use
+	# the full colour and relief range.
+	return clampf((mean - 0.55) / 0.45, 0.0, 1.0)
+
+
+func _value_noise(x: float, z: float, seed_value: int) -> float:
+	var x0 := floori(x)
+	var z0 := floori(z)
+	var fx := x - float(x0)
+	var fz := z - float(z0)
+	var sx := fx * fx * (3.0 - 2.0 * fx)
+	var sz := fz * fz * (3.0 - 2.0 * fz)
+	var n00 := _hash01(x0, z0, seed_value)
+	var n10 := _hash01(x0 + 1, z0, seed_value)
+	var n01 := _hash01(x0, z0 + 1, seed_value)
+	var n11 := _hash01(x0 + 1, z0 + 1, seed_value)
+	var top := lerpf(n00, n10, sx)
+	var bottom := lerpf(n01, n11, sx)
+	return lerpf(top, bottom, sz)
+
+
+func _value_noise3(x: float, y: float, z: float, seed_value: int) -> float:
+	var x0 := floori(x)
+	var y0 := floori(y)
+	var z0 := floori(z)
+	var fx := x - float(x0)
+	var fy := y - float(y0)
+	var fz := z - float(z0)
+	var sx := fx * fx * (3.0 - 2.0 * fx)
+	var sy := fy * fy * (3.0 - 2.0 * fy)
+	var sz := fz * fz * (3.0 - 2.0 * fz)
+	var n000 := _hash03(x0, y0, z0, seed_value)
+	var n100 := _hash03(x0 + 1, y0, z0, seed_value)
+	var n010 := _hash03(x0, y0 + 1, z0, seed_value)
+	var n110 := _hash03(x0 + 1, y0 + 1, z0, seed_value)
+	var n001 := _hash03(x0, y0, z0 + 1, seed_value)
+	var n101 := _hash03(x0 + 1, y0, z0 + 1, seed_value)
+	var n011 := _hash03(x0, y0 + 1, z0 + 1, seed_value)
+	var n111 := _hash03(x0 + 1, y0 + 1, z0 + 1, seed_value)
+	var nx00 := lerpf(n000, n100, sx)
+	var nx10 := lerpf(n010, n110, sx)
+	var nx01 := lerpf(n001, n101, sx)
+	var nx11 := lerpf(n011, n111, sx)
+	var ny0 := lerpf(nx00, nx10, sy)
+	var ny1 := lerpf(nx01, nx11, sy)
+	return lerpf(ny0, ny1, sz)
+
+
+func _hash01(ix: int, iz: int, seed_value: int) -> float:
+	# Mask to 31 bits between steps so the 64-bit multiplications can never
+	# overflow; the result is identical on every platform.
+	var h := (ix * 73856093) ^ (iz * 19349663) ^ (seed_value * 83492791)
+	h = h & 0x7FFFFFFF
+	h = (h ^ (h >> 13)) * 1274126177
+	h = h & 0x7FFFFFFF
+	h = h ^ (h >> 16)
+	return float(h & 0xFFFFFF) / 16777216.0
+
+
+func _hash03(ix: int, iy: int, iz: int, seed_value: int) -> float:
+	var h := (
+		(ix * 73856093) ^ (iy * 19349663) ^ (iz * 83492791)
+		^ (seed_value * 2654435761)
+	)
+	h = h & 0x7FFFFFFF
+	h = (h ^ (h >> 13)) * 1274126177
+	h = h & 0x7FFFFFFF
+	h = h ^ (h >> 16)
+	return float(h & 0xFFFFFF) / 16777216.0
+
+
+## Slope/elevation and distance shading for the horizon relief: shaded green
+## valleys, sunlit olive-green ridges and a cool blue-green fade into the fog.
+func _horizon_color(
+	ridge: float,
+	elevation: float,
+	water_level: float,
+	normal: Vector3,
+	distance_t: float,
+	sea: bool
+) -> Color:
 	if sea:
-		color = color.lerp(Color(0.20, 0.27, 0.30), 0.45)
-	# Distant hills desaturate toward a blue-green slate fog band rather than a
-	# flat steel blue, keeping the layered Nordic pine ridge readable.
-	return color.lerp(Color(0.26, 0.35, 0.35), distance_t * 0.42)
+		return Color(0.22, 0.30, 0.26)
+	var valley := Color(0.18, 0.30, 0.18)
+	var sunlit := Color(0.26, 0.38, 0.22)
+	var far := Color(0.22, 0.30, 0.26)
+	var slope := clampf((1.0 - normal.y) * 3.2, 0.0, 1.0)
+	var lit := clampf(
+		smoothstep(0.34, 0.88, ridge) * 0.72 + slope * 0.28, 0.0, 1.0
+	)
+	var color := valley.lerp(sunlit, lit)
+	# Wet riverbed and shoreline darken toward a cool sediment green.
+	if elevation < water_level + 0.25:
+		color = color.lerp(Color(0.16, 0.24, 0.20), 0.55)
+	# Aerial perspective: far ridges settle toward the cool fogged blue-green
+	# long before the depth fog takes over.
+	color = color.lerp(far, smoothstep(0.22, 1.0, distance_t) * 0.85)
+	return color
 
 
 func _ensure_meshes() -> void:
@@ -679,6 +1232,8 @@ func _ensure_meshes() -> void:
 		_pine_mesh = _build_pine_mesh()
 	if _birch_mesh == null:
 		_birch_mesh = _build_birch_mesh()
+	if _broadleaf_mesh == null:
+		_broadleaf_mesh = _build_broadleaf_mesh()
 	if _boulder_mesh == null:
 		_boulder_mesh = _build_boulder_mesh()
 	if _tuft_mesh == null:
@@ -714,6 +1269,41 @@ func _build_birch_mesh() -> ArrayMesh:
 	return st.commit()
 
 
+## Lush rounded broadleaf canopy: a stout oak/alder trunk carrying five
+## overlapping faceted foliage lobes. Each lobe runs a sunlit-top to shaded-
+## bottom vertex gradient so the wood glows in Nordic light instead of reading
+## as a flat dark blob.
+func _build_broadleaf_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_add_cylinder(st, 0.0, 3.30, 0.28, 0.17, 7, BROADLEAF_BARK, BROADLEAF_BARK_LIGHT)
+	# Two short fork branches give the crown a natural spread.
+	_add_cylinder(st, 2.35, 3.85, 0.13, 0.07, 5, BROADLEAF_BARK, BROADLEAF_BARK_LIGHT)
+	# Five overlapping rounded lobes: a wide sunlit crown, a shaded underside
+	# on the lower sides, and a bright cap on top.
+	_add_foliage_lobe(
+		st, Vector3(0.0, 4.55, 0.0), 1.62,
+		BROADLEAF_LEAF_BOTTOM, BROADLEAF_LEAF_MID, 8, 5, 0.13
+	)
+	_add_foliage_lobe(
+		st, Vector3(1.12, 4.15, 0.34), 1.06,
+		BROADLEAF_LEAF_DARK, BROADLEAF_LEAF_SUN, 7, 4, 0.15
+	)
+	_add_foliage_lobe(
+		st, Vector3(-1.02, 4.28, -0.40), 1.12,
+		BROADLEAF_LEAF_BOTTOM, BROADLEAF_LEAF_MID, 7, 4, 0.15
+	)
+	_add_foliage_lobe(
+		st, Vector3(0.25, 5.45, -0.48), 1.00,
+		BROADLEAF_LEAF_MID, BROADLEAF_LEAF_HIGHLIGHT, 7, 4, 0.14
+	)
+	_add_foliage_lobe(
+		st, Vector3(-0.40, 5.25, 0.55), 0.92,
+		BROADLEAF_LEAF_MID, BROADLEAF_LEAF_SUN, 7, 4, 0.14
+	)
+	return st.commit()
+
+
 func _build_boulder_mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -726,24 +1316,41 @@ func _build_boulder_mesh() -> ArrayMesh:
 func _build_tuft_mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	# Three crossed blade planes make a cheap, readable tuft from every angle.
+	# A dense fan of slender, pointed grass blades rather than three broad quad
+	# cards. The cards caught the light like brown boxes from above; these thin
+	# tapered triangles read as meadow grass and heather from every angle.
+	var blade_count := 11
+	for i in range(blade_count):
+		var angle := TAU * float(i) / float(blade_count) + 0.21 * float(i % 3)
+		var dir := Vector3(cos(angle), 0.0, sin(angle))
+		var side := Vector3(-dir.z, 0.0, dir.x)
+		var lean := 0.08 + 0.030 * float(i % 4)
+		var height := 0.26 + 0.045 * float((i * 5) % 6)
+		var half_width := 0.024 + 0.008 * float(i % 3)
+		var base := dir * 0.05 + Vector3(0.0, -0.04, 0.0)
+		var mid := dir * (0.05 + lean * 0.45) + Vector3(0.0, height * 0.55, 0.0)
+		var tip := dir * (0.05 + lean) + Vector3(0.0, height, 0.0)
+		var left := base + side * half_width
+		var right := base - side * half_width
+		var mid_left := mid + side * half_width * 0.40
+		var mid_right := mid - side * half_width * 0.40
+		_add_tri_colored(st, left, right, mid_right, TUFT_BASE, TUFT_BASE, TUFT_MID)
+		_add_tri_colored(st, left, mid_right, mid_left, TUFT_BASE, TUFT_MID, TUFT_MID)
+		_add_tri_colored(st, mid_left, mid_right, tip, TUFT_MID, TUFT_MID, TUFT_TIP)
+	# A few muted mauve heather flower spikes stand just proud of the blades.
 	for i in range(3):
-		var angle := TAU * float(i) / 3.0
-		var right := Vector3(cos(angle), 0.0, sin(angle)) * 0.42
-		var up := Vector3.UP * 0.82
-		var base := Vector3(0.0, -0.04, 0.0)
-		var top_left := base + up - right
-		var top_right := base + up + right
-		_add_tri_colored(st, base - right, base + right, top_right, TUFT_BASE, TUFT_BASE, TUFT_TIP)
-		_add_tri_colored(st, base - right, top_right, top_left, TUFT_BASE, TUFT_TIP, TUFT_TIP)
-		# A short heather flower spike on every third tuft instance colour.
+		var angle := TAU * float(i) / 3.0 + 0.8
+		var dir := Vector3(cos(angle), 0.0, sin(angle))
+		var side := Vector3(-dir.z, 0.0, dir.x)
+		var stem_base := dir * 0.09 + Vector3(0.0, 0.24 + 0.03 * float(i), 0.0)
+		var tip := dir * 0.11 + Vector3(0.0, 0.42 + 0.02 * float(i), 0.0)
 		_add_tri_colored(
 			st,
-			base + up * 0.72 - right * 0.16,
-			base + up * 0.72 + right * 0.16,
-			base + up * 1.08,
-			HEATHER_TIP,
-			HEATHER_TIP,
+			stem_base - side * 0.016,
+			stem_base + side * 0.016,
+			tip,
+			TUFT_MID,
+			TUFT_MID,
 			HEATHER_TIP
 		)
 	return st.commit()
@@ -777,6 +1384,94 @@ func _add_tri_colored(
 	st.add_vertex(c)
 
 
+## Emit one solid triangle whose front face points along `outward`. Godot
+## renders clockwise triangles as front faces, so the right-hand normal
+## (b−a)×(c−a) of a front face points *into* the solid; two vertices are swapped
+## whenever it points out. Explicit normals are authored outward rather than
+## derived from the winding, so a slip can never flip foliage black. Optional
+## per-vertex colours allow gradient shells (canopy lobes, horizon hills).
+func _add_outward_tri(
+	st: SurfaceTool,
+	a: Vector3,
+	b: Vector3,
+	c: Vector3,
+	outward: Vector3,
+	color: Color,
+	color_b: Variant = null,
+	color_c: Variant = null
+) -> void:
+	var right_hand := (b - a).cross(c - a)
+	if right_hand.length_squared() < 1e-12:
+		return
+	var normal := outward
+	if normal.length_squared() < 1e-9:
+		normal = right_hand
+	normal = normal.normalized()
+	var cb: Color = color if color_b == null else color_b
+	var cc: Color = color if color_c == null else color_c
+	if right_hand.dot(normal) > 0.0:
+		var swap := b
+		b = c
+		c = swap
+		var swap_color := cb
+		cb = cc
+		cc = swap_color
+	st.set_normal(normal)
+	st.set_color(color)
+	st.add_vertex(a)
+	st.set_normal(normal)
+	st.set_color(cb)
+	st.add_vertex(b)
+	st.set_normal(normal)
+	st.set_color(cc)
+	st.add_vertex(c)
+
+
+## Emit one horizon-hill triangle with smooth per-vertex relief normals. The
+## generic `_add_outward_tri` shares a single upward normal across the face,
+## which flattened every ridge when the ring was viewed from above; these
+## normals come from the heightfield gradient and are swapped with their
+## vertices whenever the winding is flipped.
+func _add_horizon_tri(
+	st: SurfaceTool,
+	a: Vector3,
+	b: Vector3,
+	c: Vector3,
+	na: Vector3,
+	nb: Vector3,
+	nc: Vector3,
+	ca: Color,
+	cb: Color,
+	cc: Color
+) -> void:
+	var right_hand := (b - a).cross(c - a)
+	if right_hand.length_squared() < 1e-12:
+		return
+	var normal := na + nb + nc
+	if normal.length_squared() < 1e-9:
+		return
+	normal = normal.normalized()
+	if right_hand.dot(normal) > 0.0:
+		var swap := b
+		b = c
+		c = swap
+		var swap_normal := nb
+		nb = nc
+		nc = swap_normal
+		var swap_color := cb
+		cb = cc
+		cc = swap_color
+	st.set_normal(na)
+	st.set_color(ca)
+	st.add_vertex(a)
+	st.set_normal(nb)
+	st.set_color(cb)
+	st.add_vertex(b)
+	st.set_normal(nc)
+	st.set_color(cc)
+	st.add_vertex(c)
+
+
 func _add_cylinder(
 	st: SurfaceTool,
 	base_y: float,
@@ -790,12 +1485,14 @@ func _add_cylinder(
 	for i in range(segments):
 		var a0 := TAU * float(i) / float(segments)
 		var a1 := TAU * float(i + 1) / float(segments)
+		var mid := (a0 + a1) * 0.5
+		var outward := Vector3(cos(mid), 0.0, sin(mid))
 		var b0 := Vector3(cos(a0) * base_radius, base_y, sin(a0) * base_radius)
 		var b1 := Vector3(cos(a1) * base_radius, base_y, sin(a1) * base_radius)
 		var t0 := Vector3(cos(a0) * top_radius, top_y, sin(a0) * top_radius)
 		var t1 := Vector3(cos(a1) * top_radius, top_y, sin(a1) * top_radius)
-		_add_tri_colored(st, b0, t0, b1, bottom_color, top_color, bottom_color)
-		_add_tri_colored(st, b1, t0, t1, bottom_color, top_color, top_color)
+		_add_outward_tri(st, b0, t0, b1, outward, bottom_color, top_color, bottom_color)
+		_add_outward_tri(st, b1, t0, t1, outward, bottom_color, top_color, top_color)
 
 
 func _add_cone(
@@ -811,9 +1508,12 @@ func _add_cone(
 	for i in range(segments):
 		var a0 := TAU * float(i) / float(segments)
 		var a1 := TAU * float(i + 1) / float(segments)
+		var mid := (a0 + a1) * 0.5
+		# Side normal of a cone tilts upward by the base radius over the height.
+		var outward := Vector3(cos(mid) * height, radius, sin(mid) * height)
 		var r0 := Vector3(cos(a0) * radius, base_y, sin(a0) * radius)
 		var r1 := Vector3(cos(a1) * radius, base_y, sin(a1) * radius)
-		_add_tri_colored(st, r0, apex, r1, bottom_color, tip_color, bottom_color)
+		_add_outward_tri(st, r0, apex, r1, outward, bottom_color, tip_color, bottom_color)
 
 
 func _add_rock_sphere(
@@ -852,5 +1552,61 @@ func _add_rock_sphere(
 			var b: Vector3 = row0[next]
 			var c: Vector3 = row1[seg]
 			var d: Vector3 = row1[next]
-			_add_tri_colored(st, a, c, b, shade0, shade1, shade0)
-			_add_tri_colored(st, b, c, d, shade0, shade1, shade1)
+			var outward := ((a + b + c + d) * 0.25) - centre
+			_add_outward_tri(st, a, c, b, outward, shade0, shade1, shade0)
+			_add_outward_tri(st, b, c, d, outward, shade0, shade1, shade1)
+
+
+## Faceted foliage lobe with a vertical sunlit-top to shaded-bottom gradient.
+## The per-vertex colours vary with height and a little azimuthal shading so
+## overlapping lobes read as one soft, rounded, sun-catching crown.
+func _add_foliage_lobe(
+	st: SurfaceTool,
+	centre: Vector3,
+	radius: float,
+	bottom_color: Color,
+	top_color: Color,
+	segments: int,
+	rings: int,
+	jitter: float
+) -> void:
+	var ring_points: Array = []
+	var ring_colors: Array = []
+	for ring in range(rings + 1):
+		var v := float(ring) / float(rings)
+		var phi := PI * v
+		var row: Array = []
+		var row_colors: Array = []
+		for seg in range(segments):
+			var theta := TAU * float(seg) / float(segments)
+			var n := Vector3(sin(phi) * cos(theta), cos(phi), sin(phi) * sin(theta))
+			var lump := 1.0 + jitter * (
+				sin(theta * 3.0 + phi * 5.0) * 0.55 + sin(theta * 7.0 - phi * 3.0) * 0.45
+			)
+			row.append(centre + n * radius * lump)
+			# Ring 0 is the top of the sphere (n.y = +1), so sky_t falls from 1
+			# at the sunlit crown to 0 at the shaded underside.
+			var sky_t := clampf((1.0 - v) * 1.18 - 0.06, 0.0, 1.0)
+			var shade := bottom_color.lerp(top_color, smoothstep(0.0, 1.0, sky_t))
+			var vary := 0.90 + 0.14 * sin(theta * 5.0 + v * 6.0 + centre.x)
+			row_colors.append(Color(shade.r * vary, shade.g * vary, shade.b * vary, 1.0))
+		ring_points.append(row)
+		ring_colors.append(row_colors)
+	for ring in range(rings):
+		var row0: Array = ring_points[ring]
+		var row1: Array = ring_points[ring + 1]
+		var colors0: Array = ring_colors[ring]
+		var colors1: Array = ring_colors[ring + 1]
+		for seg in range(segments):
+			var next := (seg + 1) % segments
+			var a: Vector3 = row0[seg]
+			var b: Vector3 = row0[next]
+			var c: Vector3 = row1[seg]
+			var d: Vector3 = row1[next]
+			var ca: Color = colors0[seg]
+			var cb: Color = colors0[next]
+			var cc: Color = colors1[seg]
+			var cd: Color = colors1[next]
+			var outward := ((a + b + c + d) * 0.25) - centre
+			_add_outward_tri(st, a, c, b, outward, ca, cc, cb)
+			_add_outward_tri(st, b, c, d, outward, cb, cc, cd)

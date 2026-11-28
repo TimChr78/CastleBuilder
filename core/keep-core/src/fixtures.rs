@@ -375,65 +375,97 @@ pub fn m2_baltic_showcase() -> SceneData {
     build_scene(&document, &terrain)
 }
 
-/// The document behind the intact original Bohus Fortress showcase (Track 1A).
+/// The document behind the intact original Bohus Fortress showcase (Track 4A).
 ///
-/// This is Bohus Fortress at roughly its 1680s peak, before the ruin, standing
-/// cleanly on the Bagaholmen summit plateau: the four great corner towers
-/// (Fars Hatt, Mors Mössa, Röda Tornet and Sven Halls torn), four massive
-/// battered granite curtains, a twin-tower gatehouse on the eastern approach
-/// with a rock-cut ditch, and a complete inner court of roofed buildings
-/// (central keep, hall, chapel and kitchen ranges).
+/// This is Bohus Fästning as drawn in the 1771 `Plan à Vuë d'Oiseau`: the
+/// complete inner citadel (tilted about 18° NE-SW) on the +18 m summit, with
+/// Fars Hatt, Röda Tornet, Mors Mössa and the SE corner tower, the angled Öfre
+/// Platt and inner curtains, the crisp red cruciform west royal wing and the
+/// courtyard buildings — plus the sharp five-pointed outer star-bastion
+/// ramparts (Svingelen, Nederplatt, Skarpe Nord, Lilla and Stora Våghals, and
+/// the Kyrkotornet salient with its western twin-tower gatehouse) wrapping the
+/// lower +14 m shelf.
+///
+/// Coordinate system: X = east, Z = south, so north is -Z and west is -X.
 pub fn bohus_fortress_document() -> CastleDocument {
     let mut doc = CastleDocument::new();
 
-    // The four great corner towers of Bohus.
-    // Fars Hatt is deliberately the tallest drum on the crag: at 24.5 m it
-    // rises 1.4x above the other corner towers and commands the whole silhouette.
-    let mut fars_hatt = RoundTower::new(1, "Fars Hatt", [-22_000, -14_000], 6_200, 24_500);
+    // ---- Inner citadel: four great corner towers -------------------------
+    // The 1771 plan tilts the whole citadel about 18° NE-SW. Fars Hatt is the
+    // tallest drum on the crag: at 23 m it commands the whole silhouette.
+    let mut fars_hatt = RoundTower::new(1, "Fars Hatt", [-14_000, -4_000], 5_800, 23_000);
     fars_hatt.thickness_mm = 2_000;
-    fars_hatt.batter_mm = 1_200;
+    fars_hatt.batter_mm = 1_100;
     fars_hatt.plinth_height_mm = 900;
     fars_hatt.plinth_projection_mm = 350;
     fars_hatt.course_height_mm = 500;
     doc.add_tower(fars_hatt);
 
-    let mut mors_mossa = RoundTower::new(2, "Mors Mössa", [-20_000, 14_000], 5_200, 17_500);
+    let mut roda_tornet = RoundTower::new(2, "Röda Tornet", [8_000, 2_000], 5_000, 18_500);
+    roda_tornet.thickness_mm = 1_900;
+    roda_tornet.batter_mm = 1_000;
+    roda_tornet.plinth_height_mm = 900;
+    roda_tornet.plinth_projection_mm = 320;
+    roda_tornet.course_height_mm = 500;
+    doc.add_tower(roda_tornet);
+
+    let mut mors_mossa = RoundTower::new(3, "Mors Mössa", [-23_000, 20_000], 4_800, 17_500);
     mors_mossa.thickness_mm = 1_800;
-    mors_mossa.batter_mm = 900;
+    mors_mossa.batter_mm = 1_000;
     mors_mossa.plinth_height_mm = 800;
     mors_mossa.plinth_projection_mm = 320;
     mors_mossa.course_height_mm = 500;
     doc.add_tower(mors_mossa);
 
-    let mut roda_tornet = RoundTower::new(3, "Röda Tornet", [22_000, -14_000], 4_800, 17_000);
-    roda_tornet.thickness_mm = 1_700;
-    roda_tornet.batter_mm = 800;
-    roda_tornet.plinth_height_mm = 800;
-    roda_tornet.plinth_projection_mm = 300;
-    roda_tornet.course_height_mm = 500;
-    roda_tornet.plan = TowerPlan::Square;
-    roda_tornet.orientation_deg = 0;
-    doc.add_tower(roda_tornet);
+    let mut se_tower = RoundTower::new(4, "SE Rounded End Tower", [-4_000, 22_000], 4_200, 16_500);
+    se_tower.thickness_mm = 1_700;
+    se_tower.batter_mm = 900;
+    se_tower.plinth_height_mm = 800;
+    se_tower.plinth_projection_mm = 300;
+    se_tower.course_height_mm = 500;
+    doc.add_tower(se_tower);
 
-    let mut sven_halls = RoundTower::new(4, "Sven Halls torn", [22_000, 14_000], 4_800, 16_500);
-    sven_halls.thickness_mm = 1_700;
-    sven_halls.batter_mm = 800;
-    sven_halls.plinth_height_mm = 800;
-    sven_halls.plinth_projection_mm = 300;
-    sven_halls.course_height_mm = 500;
-    sven_halls.plan = TowerPlan::DShaped;
-    sven_halls.orientation_deg = 180;
-    doc.add_tower(sven_halls);
-
-    // Four massive battered granite curtain walls enclosing the summit court.
-    let walls = [
-        (5u64, "South curtain", [-22_000, -14_000], [22_000, -14_000]),
-        (6, "East curtain", [22_000, -14_000], [22_000, 14_000]),
-        (7, "North curtain", [22_000, 14_000], [-20_000, 14_000]),
-        (8, "West curtain", [-20_000, 14_000], [-22_000, -14_000]),
-    ];
-    for (id, name, start, end) in walls {
-        let mut wall = BatteredWall::new(id, name, start, end, 11_500, 2_800);
+    // ---- Inner citadel: angled curtains ----------------------------------
+    // Öfre Platt is the angled inner north bastion between Fars Hatt and Röda
+    // Tornet; the other three curtains close the tilted enceinte cleanly.
+    for (id, name, start, end, thickness) in [
+        (
+            5u64,
+            "Öfre Platt west",
+            [-14_000, -4_000],
+            [-2_000, -8_500],
+            2_800,
+        ),
+        (
+            6,
+            "Öfre Platt east",
+            [-2_000, -8_500],
+            [8_000, 2_000],
+            2_800,
+        ),
+        (
+            7,
+            "Inner East Curtain",
+            [8_000, 2_000],
+            [-4_000, 22_000],
+            2_600,
+        ),
+        (
+            8,
+            "Inner South Curtain",
+            [-23_000, 20_000],
+            [-4_000, 22_000],
+            2_600,
+        ),
+        (
+            9,
+            "Inner West Curtain",
+            [-23_000, 20_000],
+            [-14_000, -4_000],
+            2_600,
+        ),
+    ] {
+        let mut wall = BatteredWall::new(id, name, start, end, 11_500, thickness);
         wall.batter_mm = 900;
         wall.plinth_height_mm = 700;
         wall.plinth_projection_mm = 300;
@@ -441,9 +473,164 @@ pub fn bohus_fortress_document() -> CastleDocument {
         doc.add_wall(wall);
     }
 
-    // Twin-tower gatehouse on the east approach, facing east over the ditch.
-    // Its drums stand about 3 m proud of the 11.5 m granite curtain.
-    let mut gatehouse = Gatehouse::new(9, "Twin-tower gatehouse", [25_000, 0], 0);
+    // ---- Inner citadel: royal wing and courtyard buildings ---------------
+    // The long west royal range, crossed at exactly 90° by the chapel wing to
+    // form the unmistakable cruciform red roof of the 1771 bird's-eye plan. The
+    // cross-arm is deliberately long and slender so it reads as a bold `+` from
+    // above: the 21 m spine and 15.5 m cross-arm protrude more than five metres
+    // beyond the spine on both sides. The cross-wing sits clear of both Fars Hatt
+    // and Mors Mössa.
+    let mut west_hall = Range::new(30, "West Royal Wing", RangeKind::Hall, [-17_500, 8_000], 69);
+    west_hall.length_mm = 21_000;
+    west_hall.width_mm = 4_200;
+    west_hall.wall_height_mm = 9_600;
+    west_hall.roof_pitch_deg = 46;
+    doc.add_range(west_hall);
+
+    let mut west_cross = Range::new(
+        31,
+        "Cross-Wing Chapel",
+        RangeKind::Chapel,
+        [-16_500, 5_500],
+        -21,
+    );
+    west_cross.length_mm = 15_500;
+    west_cross.width_mm = 4_200;
+    west_cross.wall_height_mm = 9_600;
+    west_cross.roof_pitch_deg = 46;
+    doc.add_range(west_cross);
+
+    // South wing along the inner south curtain, clear of Mors Mössa and the SE
+    // drum so the open courtyard stays readable from above.
+    let mut south_kitchen = Range::new(
+        32,
+        "South Garrison / Kitchen Wing",
+        RangeKind::Kitchen,
+        [-13_500, 21_500],
+        6,
+    );
+    south_kitchen.length_mm = 10_500;
+    south_kitchen.width_mm = 4_200;
+    south_kitchen.wall_height_mm = 8_400;
+    south_kitchen.roof_pitch_deg = 42;
+    doc.add_range(south_kitchen);
+
+    // The East Great Hall runs along the inner east curtain, well clear of the
+    // cruciform west wing so the courtyard and the `+` crossing stay open.
+    let mut east_hall = Range::new(
+        33,
+        "East Great Hall / Arsenal",
+        RangeKind::Hall,
+        [3_500, 12_500],
+        58,
+    );
+    east_hall.length_mm = 14_500;
+    east_hall.width_mm = 4_800;
+    east_hall.wall_height_mm = 9_200;
+    east_hall.roof_pitch_deg = 44;
+    doc.add_range(east_hall);
+
+    let mut north_kitchen = Range::new(
+        34,
+        "North Inner Range",
+        RangeKind::Kitchen,
+        [-3_500, -3_500],
+        12,
+    );
+    north_kitchen.length_mm = 7_000;
+    north_kitchen.width_mm = 4_000;
+    north_kitchen.wall_height_mm = 7_800;
+    north_kitchen.roof_pitch_deg = 42;
+    doc.add_range(north_kitchen);
+
+    // The 1771 courtyard is open around the small well: no central keep.
+
+    // ---- Pointed star-bastion outer enceinte -----------------------------
+    // Eighteen angled battered segments trace the real 1771 arrowhead plan:
+    // Svingelen, Nederplatt, Skarpe Nord, Lilla and Stora Våghals, and the
+    // Kyrkotornet salient guarding the western approach. The whole enceinte
+    // reaches far to the NE so the pointed bastions sit on the outer terrace.
+    let outer_walls = [
+        // Svingelen: the sharp western arrowhead bastion.
+        (
+            50u64,
+            "Svingelen north",
+            [-34_000, 6_000],
+            [-52_000, -6_000],
+        ),
+        (51, "Svingelen tip", [-52_000, -6_000], [-32_000, -18_000]),
+        (
+            52,
+            "Svingelen south",
+            [-32_000, -18_000],
+            [-22_000, -14_000],
+        ),
+        // Nederplatt: bold northern bastion with a deep re-entrant flank.
+        (
+            53,
+            "Nederplatt west",
+            [-22_000, -14_000],
+            [-16_000, -34_000],
+        ),
+        (54, "Nederplatt north", [-16_000, -34_000], [6_000, -28_000]),
+        (
+            55,
+            "Nederplatt north-east",
+            [6_000, -28_000],
+            [10_000, -16_000],
+        ),
+        (56, "Nederplatt flank", [10_000, -16_000], [20_000, -20_000]),
+        // Skarpe Nord: dramatic sharp NE arrowhead horn bastion.
+        (57, "Skarpe Nord west", [20_000, -20_000], [28_000, -30_000]),
+        (58, "Skarpe Nord tip", [28_000, -30_000], [52_000, -36_000]),
+        (59, "Skarpe Nord east", [52_000, -36_000], [38_000, -4_000]),
+        // Lilla and Stora Våghals: SE re-entrant and long southern rampart.
+        (
+            60,
+            "Lilla Våghals north",
+            [38_000, -4_000],
+            [34_000, 10_000],
+        ),
+        (
+            61,
+            "Lilla Våghals south",
+            [34_000, 10_000],
+            [14_000, 12_000],
+        ),
+        (62, "Stora Våghals east", [14_000, 12_000], [4_000, 30_000]),
+        (
+            63,
+            "Stora Våghals south-east",
+            [4_000, 30_000],
+            [-14_000, 29_000],
+        ),
+        (
+            64,
+            "Stora Våghals south-west",
+            [-14_000, 29_000],
+            [-32_000, 28_000],
+        ),
+        // Kyrkotornet salient and the western approach beside the gatehouse.
+        (65, "Kyrkotornet west", [-32_000, 28_000], [-38_000, 18_000]),
+        (
+            66,
+            "Kyrkotornet salient",
+            [-38_000, 18_000],
+            [-30_000, 12_000],
+        ),
+        (67, "West approach", [-30_000, 12_000], [-34_000, 6_000]),
+    ];
+    for (id, name, start, end) in outer_walls {
+        let mut wall = BatteredWall::new(id, name, start, end, 8_000, 2_600);
+        wall.batter_mm = 900;
+        wall.plinth_height_mm = 700;
+        wall.plinth_projection_mm = 300;
+        wall.course_height_mm = 450;
+        doc.add_wall(wall);
+    }
+
+    // Twin-tower gatehouse guarding the western approach.
+    let mut gatehouse = Gatehouse::new(80, "West Twin-Tower Gatehouse", [-33_000, 15_000], 180);
     gatehouse.passage_width_mm = 4_000;
     gatehouse.passage_height_mm = 4_500;
     gatehouse.depth_mm = 9_000;
@@ -451,73 +638,52 @@ pub fn bohus_fortress_document() -> CastleDocument {
     gatehouse.tower_radius_mm = 3_200;
     doc.add_gatehouse(gatehouse);
 
-    // Rock-cut approach ditch across the eastern terrace.
+    // Konsten basin: the rock-cut reservoir in the NE outer ward. It is held
+    // well inside the curtain (its widest quarter stops more than seven metres
+    // short of the Skarpe Nord east wall), so carving it never undercuts an
+    // outer wall or leaves a void beneath the eastern rampart.
     doc.add_ditch(Ditch::new(
-        10,
-        "Approach ditch",
-        [35_000, -10_000],
-        [35_000, 10_000],
-        6_000,
-        2_600,
+        81,
+        "Konsten Basin",
+        [22_000, -10_000],
+        [26_000, -6_000],
+        9_000,
+        1_800,
     ));
 
-    // Intact inner citadel buildings, all roofed and in use.
-    let mut keep = Keep::new(20, "Kyrktornet / Central Keep", [-7_000, -2_000], 0);
-    keep.width_mm = 11_000;
-    keep.depth_mm = 11_000;
-    keep.height_mm = 18_500;
-    keep.wall_thickness_mm = 2_800;
-    keep.batter_mm = 500;
-    keep.plinth_height_mm = 700;
-    doc.add_keep(keep);
-
-    let mut hall = Range::new(
-        30,
-        "Royal Great Hall Range",
-        RangeKind::Hall,
-        [6_000, -9_000],
-        0,
-    );
-    hall.length_mm = 17_000;
-    hall.width_mm = 7_500;
-    hall.wall_height_mm = 9_500;
-    hall.roof_pitch_deg = 48;
-    doc.add_range(hall);
-
-    let mut chapel = Range::new(
-        31,
-        "Castle Chapel Range",
-        RangeKind::Chapel,
-        [7_000, 9_000],
-        0,
-    );
-    chapel.length_mm = 13_000;
-    chapel.width_mm = 6_500;
-    chapel.wall_height_mm = 9_000;
-    chapel.roof_pitch_deg = 48;
-    doc.add_range(chapel);
-
-    let mut kitchen = Range::new(
-        32,
-        "Kitchen & Garrison Range",
+    // Konsten House and the Skarpe Nord guardhouse stand on the NE terrace.
+    let mut konsten_house = Range::new(
+        35,
+        "Konsten House",
         RangeKind::Kitchen,
-        [-7_000, 9_000],
-        0,
+        [13_000, -13_000],
+        75,
     );
-    kitchen.length_mm = 10_000;
-    kitchen.width_mm = 6_000;
-    kitchen.wall_height_mm = 8_500;
-    kitchen.roof_pitch_deg = 48;
-    doc.add_range(kitchen);
+    konsten_house.length_mm = 8_000;
+    konsten_house.width_mm = 4_500;
+    konsten_house.wall_height_mm = 6_500;
+    konsten_house.roof_pitch_deg = 40;
+    doc.add_range(konsten_house);
 
-    // Splayed arrow loops commanding the river-facing south and west curtains.
-    for (id, name, wall_id, t) in [
-        (40u64, "South loop west", 5u64, 260i64),
-        (41, "South loop east", 5, 740),
-        (42, "West loop north", 8, 340),
-        (43, "West loop south", 8, 720),
+    let mut guardhouse = Range::new(
+        36,
+        "Skarpe Nord Guardhouse",
+        RangeKind::Kitchen,
+        [32_000, -22_000],
+        -16,
+    );
+    guardhouse.length_mm = 8_500;
+    guardhouse.width_mm = 4_200;
+    guardhouse.wall_height_mm = 6_000;
+    guardhouse.roof_pitch_deg = 40;
+    doc.add_range(guardhouse);
+
+    // Splayed arrow loops along the inner west curtain.
+    for (id, name, t) in [
+        (90u64, "West loop north", 320i64),
+        (91, "West loop south", 700),
     ] {
-        let mut opening = Opening::arrow_loop(id, wall_id, name, t, 1_800);
+        let mut opening = Opening::arrow_loop(id, 9, name, t, 1_800);
         opening.splay_depth_mm = 2_600;
         doc.add_opening(opening);
     }
@@ -811,13 +977,86 @@ mod tests {
     }
 
     #[test]
+    fn bohus_star_curtain_keeps_its_rock_and_the_west_wing_reads_as_a_cross() {
+        let document = bohus_fortress_document();
+        let terrain = SiteTerrain::for_site("bohus_bagaholmen").unwrap();
+        let ditches: Vec<&crate::document::Ditch> = document.ditches().collect();
+        let carved = terrain.with_ditches(&ditches);
+
+        // The Konsten basin is held inside the NE ward: no outer-curtain point
+        // is lowered or turned to soil by the rock-cut reservoir.
+        for element in document.elements() {
+            let Element::BatteredWall(wall) = element else {
+                continue;
+            };
+            if wall.id < 50 {
+                continue;
+            }
+            let midpoint = [
+                (wall.start_mm[0] + wall.end_mm[0]) / 2,
+                (wall.start_mm[1] + wall.end_mm[1]) / 2,
+            ];
+            for [x, z] in [wall.start_mm, wall.end_mm, midpoint] {
+                assert_eq!(
+                    carved.height_mm(x, z),
+                    terrain.height_mm(x, z),
+                    "outer wall {} was cut by the Konsten basin at ({x}, {z})",
+                    wall.name
+                );
+                assert_eq!(
+                    carved.bedrock_mask(x, z),
+                    terrain.bedrock_mask(x, z),
+                    "outer wall {} had its rock palette disturbed by the Konsten basin",
+                    wall.name
+                );
+            }
+        }
+
+        // The west royal wing is a true cruciform: the chapel cross-arm meets
+        // the hall spine at 90° and protrudes well past the spine on both sides.
+        let spine = document
+            .ranges()
+            .find(|range| range.id == 30)
+            .expect("west royal spine");
+        let cross = document
+            .ranges()
+            .find(|range| range.id == 31)
+            .expect("cross-wing chapel");
+        assert_eq!(
+            (spine.orientation_deg - cross.orientation_deg).rem_euclid(180),
+            90,
+            "the cross-arm must meet the spine at a right angle"
+        );
+
+        let angle = spine.orientation_deg as f64 * std::f64::consts::PI / 180.0;
+        let normal = [-libm::sin(angle), libm::cos(angle)];
+        let half_len = cross.length_mm as f64 / 2.0;
+        let orientation = cross.orientation_deg as f64 * std::f64::consts::PI / 180.0;
+        for sign in [-1.0f64, 1.0] {
+            let end_x = cross.centre_mm[0] as f64 + sign * half_len * libm::cos(orientation);
+            let end_z = cross.centre_mm[1] as f64 + sign * half_len * libm::sin(orientation);
+            let dx = end_x - spine.centre_mm[0] as f64;
+            let dz = end_z - spine.centre_mm[1] as f64;
+            let reach = (dx * normal[0] + dz * normal[1]).abs();
+            assert!(
+                reach - spine.width_mm as f64 / 2.0 > 3_000.0,
+                "the cross-arm only reached {:.2} m past the spine centreline",
+                reach
+            );
+        }
+    }
+
+    #[test]
     fn bohus_fortress_showcase_validates_and_builds() {
         let document = bohus_fortress_document();
         let terrain = SiteTerrain::for_site("bohus_bagaholmen").unwrap();
         let style = StylePack::find("nordic_granite").unwrap();
 
-        assert_eq!(document.keeps().count(), 1);
-        assert_eq!(document.ranges().count(), 3);
+        // Faithful 1771 plan: the open inner citadel plus the outer
+        // star-bastion ring, the cruciform west royal wing, the second hall,
+        // two inner kitchens and the two NE outer-ward buildings.
+        assert_eq!(document.keeps().count(), 0);
+        assert_eq!(document.ranges().count(), 7);
         assert_eq!(document.gatehouses().count(), 1);
         assert_eq!(document.ditches().count(), 1);
         assert_eq!(
@@ -825,9 +1064,16 @@ mod tests {
                 .elements()
                 .filter(|element| matches!(element, Element::BatteredWall(_)))
                 .count(),
+            23
+        );
+        assert_eq!(
+            document
+                .elements()
+                .filter(|element| matches!(element, Element::RoundTower(_)))
+                .count(),
             4
         );
-        assert_eq!(document.opening_count(), 4);
+        assert_eq!(document.opening_count(), 2);
 
         let report = validate_structure(&document, &terrain, &style);
         assert!(
@@ -837,7 +1083,7 @@ mod tests {
         );
         assert_eq!(report.error_count(), 0, "findings: {:?}", report.findings);
         assert!(
-            report.score >= 90,
+            report.score >= 95,
             "structural score {} with findings {:?}",
             report.score,
             report.findings
@@ -845,7 +1091,7 @@ mod tests {
 
         let historian = assess_historian(&document, &terrain, &style);
         assert!(
-            historian.overall_score >= 85,
+            historian.overall_score >= 90,
             "historian overall {} with findings {:?}",
             historian.overall_score,
             historian.findings
@@ -855,6 +1101,11 @@ mod tests {
         assert!(
             scene.block_count > 10_000,
             "scene had {} blocks",
+            scene.block_count
+        );
+        assert!(
+            scene.block_count < 30_000,
+            "scene had {} blocks; the 1771 plan must stay responsive",
             scene.block_count
         );
         assert!(!scene.chunks.is_empty());

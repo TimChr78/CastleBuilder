@@ -2552,6 +2552,17 @@ func _check_elements(data: Dictionary, failures: Array[String]) -> void:
 					failures.append("elements[%d] tower is missing \"%s\"." % [index, key])
 			if element.has("center") and not (element.get("center") is Vector2):
 				failures.append("elements[%d].center is not a Vector2." % index)
+		elif kind == "keep":
+			# Track 4B keep summary: world-space centre plus plan dimensions so
+			# roof and flag detail lands on the real footprint.
+			for key in [
+				"center", "width", "depth", "height", "thickness", "orientation_deg",
+				"build_index_end",
+			]:
+				if not element.has(key):
+					failures.append("elements[%d] keep is missing \"%s\"." % [index, key])
+			if element.has("center") and not (element.get("center") is Vector3):
+				failures.append("elements[%d].center is not a Vector3." % index)
 		else:
 			failures.append("elements[%d] has unexpected kind \"%s\"." % [index, kind])
 		index += 1

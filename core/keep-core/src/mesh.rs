@@ -275,7 +275,10 @@ fn build_chunk(
                     aabb.include(&Aabb::from_block(block));
                 }
                 if !aabb.is_empty() {
-                    emit_box(&mut lod1, &aabb, &params, terrain, occupancy);
+                    let roof_top = element_chunk_blocks
+                        .iter()
+                        .any(|block| block.role == BlockRole::Roof);
+                    emit_box(&mut lod1, &aabb, &params, terrain, occupancy, roof_top);
                 }
             }
             Element::Ditch(_) | Element::TerrainSculpt(_) => {}
@@ -293,7 +296,14 @@ fn build_chunk(
             width: (chunk_bounds.max[0] - chunk_bounds.min[0]) as f32 / 1000.0,
             height: (chunk_bounds.max[1] - chunk_bounds.min[1]) as f32 / 1000.0,
         };
-        emit_box(&mut lod2, &chunk_bounds, &params, terrain, occupancy);
+        emit_box(
+            &mut lod2,
+            &chunk_bounds,
+            &params,
+            terrain,
+            occupancy,
+            blocks.iter().any(|block| block.role == BlockRole::Roof),
+        );
     }
 
     ChunkMesh {
@@ -779,14 +789,20 @@ fn emit_lod1_gatehouse(
     }
 }
 
-/// Coarse six-faced massing proxy used by LOD2.
+/// Coarse six-faced massing proxy used by LOD1 ranges and LOD2. When the
+/// element or chunk contains a pitched roof, the top face carries the same
+/// negative `custom0[3]` roof flag as LOD0 so it stays slate instead of
+/// turning grey granite when the camera pulls back.
 fn emit_box(
     data: &mut ChunkMeshData,
     aabb: &Aabb,
     params: &EmitParams,
     terrain: &SiteTerrain,
     occupancy: &Occupancy,
+    roof_top: bool,
 ) {
+    // Exactly the kind of negative height the LOD0 roof stones carry.
+    const LOD_ROOF_HEIGHT: f32 = -0.35;
     let lo = [
         aabb.min[0] as f32 / 1000.0,
         aabb.min[1] as f32 / 1000.0,
@@ -815,7 +831,15 @@ fn emit_box(
         BlockFace::End0,
         BlockFace::End1,
     ] {
-        emit_float_corner_face(data, &corners, face, *params, terrain, occupancy);
+        let face_params = if roof_top && face == BlockFace::Top {
+            EmitParams {
+                height: LOD_ROOF_HEIGHT,
+                ..*params
+            }
+        } else {
+            *params
+        };
+        emit_float_corner_face(data, &corners, face, face_params, terrain, occupancy);
     }
 }
 
@@ -1247,6 +1271,40 @@ mod tests {
         }
         assert!(roof_vertices > 0, "the showcase has no roof vertices");
         assert!(stone_vertices > 0, "the showcase has no stone vertices");
+    }
+
+    #[test]
+    fn bohus_lod1_and_lod2_carry_the_roof_flag() {
+        // The real 1771 plan has many pitched ranges. Their simplified shells
+        // must keep the negative custom0[3] roof flag, otherwise the roofs turn
+        // grey granite as soon as the camera crosses the LOD distance.
+        let scene = crate::fixtures::bohus_fortress_showcase();
+        let mut lod1_roofs = 0usize;
+        let mut lod2_roofs = 0usize;
+        for chunk in &scene.chunks {
+            for custom in &chunk.lod1.custom0 {
+                if custom[3] < 0.0 {
+                    lod1_roofs += 1;
+                }
+            }
+            for custom in &chunk.lod2.custom0 {
+                if custom[3] < 0.0 {
+                    lod2_roofs += 1;
+                }
+            }
+            assert!(
+                chunk.lod1.custom0.iter().any(|custom| custom[3] > 0.0),
+                "LOD1 chunk {:?} lost its stone wall heights",
+                chunk.key
+            );
+            assert!(
+                chunk.lod2.custom0.iter().any(|custom| custom[3] > 0.0),
+                "LOD2 chunk {:?} lost its stone wall heights",
+                chunk.key
+            );
+        }
+        assert!(lod1_roofs > 0, "Bohus LOD1 has no roof vertices");
+        assert!(lod2_roofs > 0, "Bohus LOD2 has no roof vertices");
     }
 
     #[test]

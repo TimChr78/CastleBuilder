@@ -2356,8 +2356,10 @@ fn elements_array(document: &CastleDocument, terrain: &SiteTerrain) -> Array<Var
             Element::Keep(keep) => {
                 // Export the four keep walls as ordinary curtain segments so the
                 // construction scaffolding wraps the great tower cleanly.
-                let half_w = keep.width_mm as f64 * 0.5;
-                let half_d = keep.depth_mm as f64 * 0.5;
+                // Half extents must be metres like the centre, so divide the
+                // millimetre plan dimensions by 2000 (0.5 mm→m on each half).
+                let half_w = keep.width_mm as f64 * 0.0005;
+                let half_d = keep.depth_mm as f64 * 0.0005;
                 let corners =
                     oriented_rect_corners(keep.centre_mm, keep.orientation_deg, half_w, half_d);
                 push_rect_walls(
@@ -2367,12 +2369,31 @@ fn elements_array(document: &CastleDocument, terrain: &SiteTerrain) -> Array<Var
                     keep.wall_thickness_mm as f32 / 1000.0,
                     keep.height_mm as f32 / 1000.0,
                 );
+                // A dedicated keep summary lets presentation layers (tower caps,
+                // roofs, chimneys) place detail on the real footprint without
+                // re-deriving it from the four wall segments.
+                let cx = keep.centre_mm[0] as f32 / 1000.0;
+                let cz = keep.centre_mm[1] as f32 / 1000.0;
+                let base_y = terrain.height_m(cx, cz);
+                let build_index_end = elements.len() as f32;
+                let mut summary = VarDictionary::new();
+                let kind = GString::from("keep");
+                summary.set("kind", &kind);
+                summary.set("center", Vector3::new(cx, base_y, cz));
+                summary.set("width", keep.width_mm as f32 / 1000.0);
+                summary.set("depth", keep.depth_mm as f32 / 1000.0);
+                summary.set("height", keep.height_mm as f32 / 1000.0);
+                summary.set("thickness", keep.wall_thickness_mm as f32 / 1000.0);
+                summary.set("orientation_deg", keep.orientation_deg as f32);
+                summary.set("base_y", base_y);
+                summary.set("build_index_end", build_index_end);
+                elements.push(&summary);
             }
             Element::Range(range) => {
                 // A roofed range is a rectangle of four walls; export them as
                 // curtain segments at eaves height.
-                let half_l = range.length_mm as f64 * 0.5;
-                let half_w = range.width_mm as f64 * 0.5;
+                let half_l = range.length_mm as f64 * 0.0005;
+                let half_w = range.width_mm as f64 * 0.0005;
                 let corners =
                     oriented_rect_corners(range.centre_mm, range.orientation_deg, half_l, half_w);
                 push_rect_walls(
