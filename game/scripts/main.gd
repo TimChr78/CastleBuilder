@@ -389,17 +389,19 @@ func _apply_site_look(site_id: String) -> void:
 			water_shallow = Color(0.05, 0.17, 0.26)
 			water_deep = Color(0.02, 0.08, 0.16)
 			water_foam = Color(0.78, 0.84, 0.84)
-			# Phase 27B: the Phase 19A 0.25 blur was razor sharp, so every pine
-			# frond threw a streaky comb shadow across the grass slopes. A
-			# 1.65 blur filters those needles into soft dappled shade, the
-			# 0.95 bias stops the smeared edges from self-shadow banding, and
-			# a 125 m cascade keeps the wider penumbrae inside the budget.
-			_site_shadow_max_distance = 125.0
-			_site_shadow_blur = 1.65
-			_site_shadow_normal_bias = 0.95
-			_site_shadow_split_1 = 0.055
-			_site_shadow_split_2 = 0.16
-			_site_shadow_split_3 = 0.40
+			# Phase 28B: the Phase 27B 1.65 blur smeared the low-res shadow
+			# texels into brush-stroke streaks across the grass, and the 125 m
+			# cascade spent half its 8192 px budget far out at sea. A 0.65 blur
+			# keeps the shade crisp, and a 95 m cascade concentrates the whole
+			# shadow map on the Headland castle and its foreground meadow.
+			# The 0.85 normal bias and tighter splits keep the shorter cascade
+			# free of self-shadow acne on the battered masonry.
+			_site_shadow_max_distance = 95.0
+			_site_shadow_blur = 0.65
+			_site_shadow_normal_bias = 0.85
+			_site_shadow_split_1 = 0.08
+			_site_shadow_split_2 = 0.22
+			_site_shadow_split_3 = 0.48
 		"lake_island":
 			# Lush damp island grass rising out of a blue-green lake.
 			grass_tint = Color(0.94, 1.12, 0.84)
@@ -725,13 +727,13 @@ func _apply_sun_time(hour: float) -> void:
 	# every shadow into a rich golden rake while the key stays above the horizon.
 	if _visual_season == "autumn":
 		elevation = maxf(elevation - 4.0, 12.0)
-	# Phase 19A: the Headland's rolling coastal hillside needs crisp, shorter
-	# tree shadows, so lift its key by 22 degrees (clamped to 56). At the 16.2 h
-	# startup it rides higher above the horizon, keeping every shadow shorter
-	# than the tree that casts it while the Headland stays crisp and sunlit.
-	# Other sites keep their raking golden-hour elevation.
+	# Phase 28B: the Headland's rolling coastal hillside needs short, crisp tree
+	# shadows, so lift its key by 28 degrees (clamped to 62). A steeper sun stops
+	# the foreground pines raking their shadows across the entire meadow slope
+	# while the Headland key stays clean and sunlit. Other sites keep their
+	# raking golden-hour elevation.
 	if _active_site_id == "coastal_headland":
-		elevation = minf(elevation + 22.0, 56.0)
+		elevation = minf(elevation + 28.0, 62.0)
 	var azimuth := lerpf(10.0, 120.0, t)
 	_sun.rotation_degrees = Vector3(-elevation, azimuth, 0.0)
 
@@ -848,13 +850,16 @@ func _apply_sun_time(hour: float) -> void:
 		_environment.fog_sky_affect = 0.0
 		# Sky-sourced ambient at low energy: SDFGI/SSIL supply the multi-bounce
 		# depth, so the fill only needs to keep shade readable while the raking
-		# golden key owns the sunlit faces. Phase 27B lifts the Headland fill so
-		# foreground pine shadows read as rich sunlit-meadow shade instead of
-		# near-black holes.
-		_environment.ambient_light_color = Color(0.56, 0.61, 0.67)
+		# golden key owns the sunlit faces. Phase 28B: the Headland's wall
+		# recesses, tower bases and tree shade crushed to near-black, so its
+		# fill is lifted to a cool maritime-blue 0.55..0.65 at higher energy,
+		# recovering crisp masonry and grass detail while the sunlit faces keep
+		# their warm key. Other sites stay on the restrained 0.26..0.34 fill.
 		if _active_site_id == "coastal_headland":
-			_environment.ambient_light_energy = lerpf(0.38, 0.46, midday)
+			_environment.ambient_light_color = Color(0.64, 0.72, 0.82)
+			_environment.ambient_light_energy = lerpf(0.55, 0.65, midday)
 		else:
+			_environment.ambient_light_color = Color(0.56, 0.61, 0.67)
 			_environment.ambient_light_energy = lerpf(0.26, 0.34, midday)
 		_environment.tonemap_exposure = lerpf(1.00, 1.06, midday)
 		# Phase 24B: cool crisp Nordic atmospheric mist so Summer and Winter

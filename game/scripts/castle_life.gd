@@ -415,6 +415,10 @@ func rebuild(elements: Array, style_id: String, terrain_mesh: ArrayMesh = null) 
 		# would otherwise read as an empty, bottomless tube from above.
 		for i in range(towers.size()):
 			_add_tower_floor(towers[i], i)
+		# Phase 28B: keep-core lays the square and D-shaped towers up to a bare
+		# flat wall head, so unlike the round drums above they never receive a
+		# crenellated parapet. Ring them so every Headland tower matches.
+		_add_edwardian_shaped_tower_merlons(towers)
 
 	# Pennants fly from the tallest tower(s) and from the keep. Sorting is
 	# deterministic (top height then world position) so a reload keeps the same
@@ -729,6 +733,139 @@ func _add_battlement_cap(
 		true
 	)
 	cap_instance.rotation.y = merlon.rotation.y
+
+
+## Phase 28B: keep-core's `layout_shaped_tower()` stops a square or D-shaped
+## tower at its top course and never builds the crenellated parapet that the
+## round drums get from `_add_tower_floor()`, so the Headland's D-shaped tower
+## read as an unfinished flat-topped slab beside its battlemented neighbours.
+## Ring every shaped tower with the same dressed-limestone merlon used on the
+## round drums. Strictly gated to the Edwardian showcase: Baltic keeps carry
+## hipped slate roofs and Bohus drums get copper cones/domes instead.
+func _add_edwardian_shaped_tower_merlons(towers: Array) -> void:
+	if _style_id != "edwardian_welsh":
+		return
+	var merlon_material: Material = _limestone_material
+	if merlon_material == null:
+		merlon_material = _plinth_material
+	if merlon_material == null:
+		return
+	# Identical merlon proportions to `_add_tower_floor()` so both tower families
+	# read as one continuous battlemented set.
+	var merlon_size := Vector3(0.9, 0.85, 0.65)
+	var merlon_mesh := BoxMesh.new()
+	merlon_mesh.size = merlon_size
+	for index in range(towers.size()):
+		var tower: Dictionary = towers[index]
+		var plan := str(tower.get("plan", "round"))
+		if plan != "square" and plan != "d_shaped":
+			continue
+		var radius := maxf(float(tower["radius"]), 1.2)
+		var batter := maxf(float(tower.get("batter", 0.0)), 0.0)
+		# keep-core tapers the head in by half the batter over the full height,
+		# so the parapet ring must follow the narrowed top course, not the
+		# flared base, or the merlons would float proud in mid-air.
+		var top_radius := maxf(radius - batter * 0.5, 0.6)
+		var thickness := maxf(float(tower.get("thickness", 1.3)), 0.4)
+		var seats := _shaped_parapet_merlon_seats(plan, top_radius, thickness)
+		if seats.is_empty():
+			continue
+		var centre: Vector2 = tower["centre"]
+		var top_y := float(tower["base_y"]) + maxf(float(tower["height"]), 2.0)
+		var root := Node3D.new()
+		root.name = "ShapedMerlons_%d" % index
+		root.position = Vector3(centre.x, top_y, centre.y)
+		# Local +X is the tower's plan +U axis, exactly as keep-core rotates it.
+		root.rotation.y = -deg_to_rad(float(tower.get("orientation_deg", 0.0)))
+		add_child(root)
+		_roof_nodes.append(root)
+		# Seat each merlon 0.06 m into the top course: no light seam along the
+		# parapet base and no shadow slit that reads as a floating box.
+		var seat_y := merlon_size.y * 0.5 - 0.06
+		var merlon_index := 0
+		for seat in seats:
+			var seat_pos: Vector2 = seat["position"]
+			var outward: Vector2 = seat["outward"]
+			# The box's long +X face runs tangent to the wall head while its
+			# 0.65 m depth is pulled in so the outer face stays flush.
+			var tangent := Vector2(-outward.y, outward.x)
+			var position := Vector3(
+				seat_pos.x - outward.x * merlon_size.z * 0.5,
+				seat_y,
+				seat_pos.y - outward.y * merlon_size.z * 0.5
+			)
+			var merlon := _add_mesh_instance(
+				root,
+				merlon_mesh,
+				merlon_material,
+				position,
+				"Merlon_%d" % merlon_index,
+				false
+			)
+			merlon.rotation.y = atan2(-tangent.y, tangent.x)
+			merlon_index += 1
+
+
+## Perimeter merlon seats for a shaped tower head in its own local (u, v)
+## frame. Each entry is a point on the outer parapet line plus an outward
+## normal; the caller pulls the merlon body in by half its depth.
+func _shaped_parapet_merlon_seats(
+	plan: String, radius: float, thickness: float
+) -> Array:
+	var seats: Array = []
+	# The same ~2.2 m rhythm as the round drums' 8-10 merlon ring, so the
+	# shaped towers read at the same crenellation pitch as the drums and walls.
+	var spacing := 2.2
+	if plan == "square":
+		# keep-core's square footprint is [-r, r] squared (radius = half side).
+		var half := radius
+		var usable := half * 2.0 - 1.10
+		if usable < 0.9:
+			return seats
+		var count := maxi(1, int(ceil(usable / spacing)))
+		# Walk the four outer edges counter-clockwise, each with its own outward
+		# normal, so every merlon sits square on its face.
+		var edges := [
+			[Vector2(-half, -half), Vector2(half, -half), Vector2(0.0, -1.0)],
+			[Vector2(half, -half), Vector2(half, half), Vector2(1.0, 0.0)],
+			[Vector2(half, half), Vector2(-half, half), Vector2(0.0, 1.0)],
+			[Vector2(-half, half), Vector2(-half, -half), Vector2(-1.0, 0.0)],
+		]
+		for edge in edges:
+			var start: Vector2 = edge[0]
+			var end: Vector2 = edge[1]
+			var outward: Vector2 = edge[2]
+			var dir := (end - start).normalized()
+			if dir.length_squared() < 1e-6:
+				continue
+			var from := start + dir * 0.55
+			for i in range(count):
+				var t := (float(i) + 0.5) / float(count)
+				seats.append({
+					"position": from + dir * usable * t,
+					"outward": outward,
+				})
+		return seats
+	# D-shaped: the semicircular front spans u >= 0 and the flat gorge wall
+	# closes u in [-thickness, 0] across v in [-r, r] (see keep-core).
+	var arc_count := maxi(3, int(ceil(PI * radius / spacing)))
+	for i in range(arc_count):
+		var angle := -PI * 0.5 + (float(i) + 0.5) * PI / float(arc_count)
+		seats.append({
+			"position": Vector2(cos(angle), sin(angle)) * radius,
+			"outward": Vector2(cos(angle), sin(angle)),
+		})
+	var rear_span := radius * 2.0 - 1.10
+	if rear_span > 0.4:
+		var rear_count := maxi(1, int(ceil(rear_span / spacing)))
+		var rear_u := -maxf(thickness, 0.4)
+		for i in range(rear_count):
+			var t := (float(i) + 0.5) / float(rear_count)
+			seats.append({
+				"position": Vector2(rear_u, -radius + 0.55 + rear_span * t),
+				"outward": Vector2(-1.0, 0.0),
+			})
+	return seats
 
 
 ## The *Konsten* reservoir at Bohus: a crisp stone-coped basin of calm dark
