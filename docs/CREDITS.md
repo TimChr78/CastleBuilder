@@ -48,7 +48,7 @@ Keepwright ships only procedural, self-made, MIT, CC0-1.0, CC-BY-4.0, or AI-gene
 | sandstone_welsh_albedo.png | `game/assets/textures/pbr/sandstone_welsh_albedo.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
 | slate_roof_albedo.png | `game/assets/textures/pbr/slate_roof_albedo.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
 | sky_autumn_amber.exr | `game/assets/textures/sky_autumn_amber.exr` | Poly Haven (Greg Zaal / Jarod Guest) | CC0-1.0 | [polyhaven.com/a/kloppenheim_06_puresky](https://polyhaven.com/a/kloppenheim_06_puresky) |
-| sky_summer_golden.exr | `game/assets/textures/sky_summer_golden.exr` | Poly Haven (Greg Zaal / Jarod Guest) | CC0-1.0 | [polyhaven.com/a/citrus_orchard_puresky](https://polyhaven.com/a/citrus_orchard_puresky) |
+| sky_summer_golden.exr | `game/assets/textures/sky_summer_golden.exr` | Poly Haven (Greg Zaal / Sergej Majboroda / Jarod Guest) | CC0-1.0 | [polyhaven.com/a/sunflowers_puresky](https://polyhaven.com/a/sunflowers_puresky) |
 | sky_winter_nordic.exr | `game/assets/textures/sky_winter_nordic.exr` | Poly Haven (Greg Zaal / Jarod Guest) | CC0-1.0 | [polyhaven.com/a/evening_road_01_puresky](https://polyhaven.com/a/evening_road_01_puresky) |
 
 ### Models

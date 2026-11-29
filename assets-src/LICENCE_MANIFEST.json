@@ -364,10 +364,10 @@
     {
       "path": "game/assets/textures/sky_summer_golden.exr",
       "kind": "texture",
-      "source": "Poly Haven CC0 HDRI 'Citrus Orchard (Pure Sky)' 2K EXR, sun-aligned to +Z and 16-bit HALF ZIP encoded in Blender 5.3.",
-      "author": "Poly Haven (Greg Zaal / Jarod Guest)",
+      "source": "Poly Haven CC0 HDRI 'Sunflowers (Pure Sky)' 2K EXR, sun-aligned to +Z with warm golden-afternoon horizon grading and 16-bit HALF ZIP encoded in Blender 5.3.",
+      "author": "Poly Haven (Greg Zaal / Sergej Majboroda / Jarod Guest)",
       "licence": "CC0-1.0",
-      "url": "https://polyhaven.com/a/citrus_orchard_puresky",
+      "url": "https://polyhaven.com/a/sunflowers_puresky",
       "shipped": true,
       "ai_generated": false
     },

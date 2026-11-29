@@ -3526,62 +3526,79 @@ func _scatter_bohus_heath(
 	_counts["bohus_heath_tufts"] = tuft_placed
 
 
-## Scatter compact fragments along the actual shallow riverbed, with a separate
-## pool beside the jetty so its floes stay visible from the south apron.
+## Scatter broken drift-ice clusters on the island shallows and in the channel.
 func _scatter_bohus_ice(verts: PackedVector3Array, water_level: float) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = _site_seed("bohus_bagaholmen") + 197
 	var shore := PackedVector3Array()
-	var banks := PackedVector3Array()
+	var channel := PackedVector3Array()
 	var jetty := PackedVector3Array()
 	for point in verts:
 		var depth := water_level - point.y
-		var planar := Vector2(point.x, point.z)
-		if depth < 0.22:
+		if depth < 0.45 or absf(point.z) > 74.0 or absf(point.x) > 105.0:
 			continue
+		var planar := Vector2(point.x, point.z)
 		var jetty_local := (planar - Vector2(18.0, 44.0)).rotated(deg_to_rad(18.0))
-		if absf(jetty_local.x) > 1.7 and absf(jetty_local.x) < 6.0 and jetty_local.y > -1.0 and jetty_local.y < 11.0:
-			jetty.append(point)
-		elif depth < 2.4:
-			if absf(point.z) > 74.0:
-				banks.append(point)
-			elif absf(point.x) < 74.0:
-				shore.append(point)
+		if jetty_local.y > -2.0 and jetty_local.y < 16.0:
+			if absf(jetty_local.x) < 3.6:
+				continue
+			if absf(jetty_local.x) < 12.0:
+				jetty.append(point)
+				continue
+		if depth < 3.2:
+			shore.append(point)
+		elif depth > 3.8:
+			channel.append(point)
 
 	var material := StandardMaterial3D.new()
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.albedo_color = Color(0.76, 0.84, 0.90, 0.72)
 	material.vertex_color_use_as_albedo = true
-	material.roughness = 0.58
-	var limits := [68, 56, 20]
-	var capacity: int = limits[0] + limits[1] + limits[2]
-	_bohus_ice = _create_layer("BohusWinterIce", _build_ice_floe(rng), material, capacity, false)
+	material.roughness = 0.28
+	material.metallic = 0.0
+	material.metallic_specular = 0.28
+	# The transparent water plane must blend before the plates above it.
+	material.render_priority = 1
+	var capacity := 144
+	_bohus_ice = _create_layer("BohusWinterIce", _build_ice_floe(rng), material, capacity, false, false)
 	var mm := _bohus_ice.multimesh
-	var used: Array[Vector2] = []
-	var pools := [shore, banks, jetty]
+	var used: Array[Vector3] = []
+	var pools := [shore, jetty, channel]
+	var cluster_counts := [12, 3, 13]
 	for group in range(pools.size()):
 		var pool: PackedVector3Array = pools[group]
-		var target: int = limits[group]
-		var placed := 0
-		for _attempt in range(target * 18):
-			if placed >= target or pool.is_empty():
-				break
-			var point := pool[rng.randi_range(0, pool.size() - 1)]
-			var planar := Vector2(point.x, point.z)
-			var width := rng.randf_range(0.42, 1.28)
-			var clear := true
-			for occupied in used:
-				if occupied.distance_squared_to(planar) < 2.25:
-					clear = false
+		if pool.is_empty():
+			continue
+		for _cluster in range(cluster_counts[group]):
+			var anchor := pool[rng.randi_range(0, pool.size() - 1)]
+			var radius := rng.randf_range(5.0, 12.0)
+			var candidates := PackedVector3Array()
+			for point in pool:
+				if Vector2(point.x - anchor.x, point.z - anchor.z).length_squared() < radius * radius:
+					candidates.append(point)
+			var target := rng.randi_range(3, 7)
+			var placed := 0
+			for _attempt in range(target * 12):
+				if placed >= target or used.size() >= capacity:
 					break
-			if not clear:
-				continue
-			var basis := Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(
-				width * rng.randf_range(0.80, 1.30), rng.randf_range(0.70, 1.40), width
-			))
-			point.y = water_level
-			mm.set_instance_transform(used.size(), Transform3D(basis, point))
-			mm.set_instance_color(used.size(), Color(0.87, 0.97, 1.0).lerp(Color.WHITE, rng.randf()))
-			used.append(planar)
-			placed += 1
+				var point := candidates[rng.randi_range(0, candidates.size() - 1)]
+				var planar := Vector2(point.x, point.z)
+				var scale_xz := rng.randf_range(0.65, 1.8)
+				var width := clampf(2.4 * scale_xz, 1.6, 4.2)
+				var clear := true
+				for occupied in used:
+					var spacing := (occupied.y + width) * 0.5 + 0.15
+					if Vector2(occupied.x, occupied.z).distance_squared_to(planar) < spacing * spacing:
+						clear = false
+						break
+				if not clear:
+					continue
+				var scale := Vector3(width / 2.4, rng.randf_range(0.84, 1.16), width / 2.4)
+				var basis := Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(scale)
+				point.y = water_level
+				mm.set_instance_transform(used.size(), Transform3D(basis, point))
+				used.append(Vector3(planar.x, width, planar.y))
+				placed += 1
 	mm.visible_instance_count = used.size()
 	_counts["bohus_ice_floes"] = used.size()
 
@@ -3590,26 +3607,29 @@ func _build_ice_floe(rng: RandomNumberGenerator) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var rim := PackedVector3Array()
-	var segments := 7
+	var segments := 9
 	for i in range(segments):
-		var angle := TAU * float(i) / float(segments) + rng.randf_range(-0.21, 0.21)
-		var radius := rng.randf_range(0.64, 1.0)
-		rim.append(Vector3(cos(angle) * radius, 0.07, sin(angle) * radius))
-	var centre := Vector3(-0.12, 0.18, 0.14)
-	var white := Color(0.84, 0.94, 0.98)
-	var edge := Color(0.30, 0.50, 0.59)
+		var angle := TAU * float(i) / float(segments) + rng.randf_range(-0.22, 0.22)
+		var radius := rng.randf_range(0.57, 1.0)
+		rim.append(Vector3(cos(angle) * radius, 0.0, sin(angle) * radius * 0.78))
+	var diameter := 0.0
+	for a in rim:
+		for b in rim:
+			diameter = maxf(diameter, a.distance_to(b))
 	for i in range(segments):
-		var a := rim[i]
-		var b := rim[(i + 1) % segments]
-		var top_a := a * Vector3(0.81, 1.0, 0.81) + Vector3.UP * 0.07
-		var top_b := b * Vector3(0.81, 1.0, 0.81) + Vector3.UP * 0.07
-		var outward := Vector3(a.x + b.x, 0.0, a.z + b.z)
-		var frost := white.lerp(Color(0.62, 0.81, 0.89), rng.randf_range(0.0, 0.55))
-		_add_outward_tri(st, centre, top_a, top_b, Vector3.UP, white, frost, frost)
-		_add_outward_tri(st, top_a, a, b, outward + Vector3.UP, frost, edge, edge)
-		_add_outward_tri(st, top_a, b, top_b, outward + Vector3.UP, frost, edge, frost)
-		var bottom_a := a - Vector3.UP * 0.23
-		var bottom_b := b - Vector3.UP * 0.23
+		var a := rim[i] * (2.4 / diameter)
+		var b := rim[(i + 1) % segments] * (2.4 / diameter)
+		var top_a := a * 0.96 + Vector3.UP * 0.025
+		var top_b := b * 0.96 + Vector3.UP * 0.025
+		var bottom_a := a * 0.97 - Vector3.UP * 0.032
+		var bottom_b := b * 0.97 - Vector3.UP * 0.032
+		var outward := Vector3(b.z - a.z, 0.0, a.x - b.x).normalized()
+		var frost := Color(0.86, 0.93, 0.97, 0.90)
+		var edge := Color(0.71, 0.84, 0.92, 0.65)
+		var bevel := outward + Vector3.UP
+		_add_outward_tri(st, Vector3.UP * 0.025, top_a, top_b, Vector3.UP, Color.WHITE, frost, frost)
+		_add_outward_tri(st, top_a, a, b, bevel, frost, edge, edge)
+		_add_outward_tri(st, top_a, b, top_b, bevel, frost, edge, frost)
 		_add_outward_tri(st, a, bottom_a, bottom_b, outward, edge)
 		_add_outward_tri(st, a, bottom_b, b, outward, edge)
 	return st.commit()

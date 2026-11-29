@@ -52,11 +52,8 @@ float fbm2(vec2 p) {
 	return sum;
 }
 
-// Phase 27A: jittered 2D Voronoi field cells. Returns
-// x = distance to the nearest feature point, y = straight-edged distance to the
-// nearest polygon border (d2 - d1), z = deterministic per-cell ID in [0, 1].
-// Because y is a true bisector distance, the borders are exact straight
-// hedgerows rather than the curving contour lines a warped grid produces.
+// Jittered Voronoi cells. Y is the distance gap between the two nearest
+// seeds and Z is the deterministic ID of the nearest seed.
 vec3 voronoi_fields(vec2 p) {
 	vec2 n = floor(p);
 	vec2 f = fract(p);
@@ -126,52 +123,40 @@ void fragment() {
 	albedo = mix(albedo, albedo * vec3(1.20, 1.08, 0.68), dry * 0.46);
 	albedo = mix(albedo, albedo * vec3(0.68, 0.94, 0.68), mossy * 0.44);
 
-	// --- Phase 27A: true Voronoi field-parcel patchwork ---------------------
-	// Phase 26A's noise-warped grid read as curving topographic contour lines
-	// and ovals. It is replaced by a real 2D jittered Voronoi field system: each
-	// polygon is one land parcel with its own deterministic ID, so its borders
-	// are exact straight-edged hedgerows and ~18% of the parcels are dark
-	// woodland copses. The pattern is a broad ~120 m landform, not fine detail,
-	// so it is NEVER band-limited by the pixel footprint, and it is gated above
-	// wp.y > 4.2 so the wet riverbanks and the plan-view low meadows stay clean.
+	// Elongated parcels bend at both field and hedgerow scales.
 	float field_gate = smoothstep(4.2, 6.5, wp.y);
-	// Phase 29A: elongated medieval strip fields. Isotropic Voronoi cells read
-	// as a hexagonal "giraffe / cracked-mud" pattern from the plan view; the
-	// coordinates are now anisotropically stretched (long thin parcels) and
-	// gently domain-warped so the strip boundaries meander like real historic
-	// field systems instead of forming perfect tessellation.
 	vec2 field_warp = vec2(
-		fbm2(wp.xz * 0.0026 + vec2(3.1, 7.4)),
-		fbm2(wp.xz * 0.0026 + vec2(19.7, 2.3))
+		fbm2(wp.xz * 0.014 + vec2(3.1, 7.4)),
+		fbm2(wp.xz * 0.014 + vec2(19.7, 2.3))
 	) - 0.5;
-	vec3 vf = voronoi_fields(wp.xz * vec2(0.0065, 0.024) + field_warp * 0.55);
+	vec3 vf = voronoi_fields(wp.xz * vec2(0.0065, 0.024) + field_warp * 1.25);
 	float edge_dist = vf.y;
 	float cell_id = vf.z;
-	// A narrow parcel boundary and a broken shoulder for hedge growth.
-	float edge_px = fwidth(edge_dist);
-	float hedge_aa = clamp(edge_px * 0.5, 0.005, 0.045);
-	float hedge = 1.0 - smoothstep(0.026 - hedge_aa, 0.026 + hedge_aa, edge_dist);
-	hedge *= 1.0 - smoothstep(0.055, 0.13, edge_px);
+	float edge_aa = clamp(fwidth(edge_dist) * 0.75, 0.005, 0.12);
+	// Fade each parcel into shared meadow at the boundary, then grow broken
+	// hedgerow patches over the transition.
+	float parcel_interior = smoothstep(0.0, 0.11 + edge_aa, edge_dist);
 	float hedge_noise_vis = 1.0 - smoothstep(0.10, 0.45, px * 0.09);
 	float hedge_noise = mix(0.55, fbm2(wp.xz * 0.09 + vec2(13.7, 6.1)), hedge_noise_vis);
-	float hedge_w = mix(0.045, 0.080, hedge_noise);
-	float hedge_soft = 1.0 - smoothstep(hedge_w * 0.45, hedge_w + hedge_aa, edge_dist);
-	hedge_soft *= 1.0 - smoothstep(5.0, 18.0, px);
-	// Wetter boundaries carry hedges, with occasional grey stone-wall runs.
-	float stone_wall = smoothstep(0.57, 0.70, fbm2(wp.xz * 0.018 + vec2(8.5, 3.0)));
-	vec3 hedge_col = mix(vec3(0.012, 0.030, 0.009), vec3(0.065, 0.073, 0.058), stone_wall);
+	float hedge_breaks = smoothstep(0.36, 0.67, fbm2(wp.xz * 0.034 + vec2(4.1, 16.7)));
+	float hedge_width = mix(0.050, 0.115, hedge_noise);
+	float parcel_visibility = 1.0 - smoothstep(0.35, 0.85, snow_cover);
+	float hedge_soft = (1.0 - smoothstep(0.0, hedge_width + edge_aa, edge_dist))
+		* hedge_breaks * (1.0 - smoothstep(5.0, 18.0, px))
+		* parcel_visibility;
 	float is_woodland = step(cell_id, 0.22);
 	float parcel_var = fract(cell_id * 17.31);
 	float slope_rock = smoothstep(0.06, 0.30, 1.0 - n.y);
 	float field_open_w = field_gate * (1.0 - slope_rock);
-	float field_summer_w = (1.0 - snow_cover) * (1.0 - autumn_warmth);
-	float field_autumn_w = autumn_warmth * (1.0 - snow_cover);
+	float parcel_w = field_open_w * parcel_interior;
+	float field_summer_w = parcel_visibility * (1.0 - autumn_warmth);
+	float field_autumn_w = autumn_warmth * parcel_visibility;
 
 	// Phase 28A: four distinct medieval land-use classes per parcel, with real
 	// brightness contrast between lush pasture, sunlit hay meadow, damp clover
 	// and warm tilled upland, so the Summer countryside reads as genuinely
 	// managed farmland rather than two alternating green tints.
-	float summer_w = field_summer_w * field_open_w;
+	float summer_w = field_summer_w * parcel_w;
 	// Phase 44C: five natural muted Nordic crop tones instead of four flat
 	// tints, so neighbouring parcels read as real managed countryside: deep
 	// clover-emerald, muted sage pasture, warm golden barley, pale dry stubble
@@ -200,8 +185,7 @@ void fragment() {
 		* (1.0 + (soil_var - 0.5) * 0.30 + (moisture - 0.5) * 0.14);
 	albedo = mix(albedo, summer_crop_var, summer_w * 0.76);
 	albedo = mix(albedo, vec3(0.020, 0.052, 0.016), summer_w * 0.78 * is_woodland);
-	albedo = mix(albedo, vec3(0.027, 0.052, 0.021), summer_w * 0.34 * hedge_soft);
-	albedo = mix(albedo, hedge_col, summer_w * 0.86 * hedge);
+	albedo = mix(albedo, vec3(0.028, 0.064, 0.024), field_summer_w * field_open_w * 0.55 * hedge_soft);
 
 	// --- Phase 37A: per-field ploughed/mown furrow stripes -------------------
 	// Each Voronoi parcel gets its own deterministic orientation so neighbouring
@@ -215,12 +199,12 @@ void fragment() {
 	float sn = sin(f_ang);
 	float furrow_coord = (cs * wp.x - sn * wp.z) * 0.85 + fbm2(wp.xz * 0.03) * 1.4;
 	float furrow = 0.5 + 0.5 * sin(furrow_coord);
-	albedo *= mix(1.0, 0.88 + 0.22 * furrow, field_open_w * furrow_fade * (1.0 - is_woodland) * (1.0 - snow_cover * 0.65));
+	albedo *= mix(1.0, 0.88 + 0.22 * furrow, parcel_w * furrow_fade * (1.0 - is_woodland) * parcel_visibility);
 
 	// Directional soil clods break up the regular furrows at closer distances.
 	vec2 grain_uv = vec2(cs * wp.x - sn * wp.z, sn * wp.x + cs * wp.z);
 	float grain = fbm2(grain_uv * vec2(0.76, 0.24));
-	float grain_w = field_open_w * (1.0 - is_woodland) * (1.0 - snow_cover)
+	float grain_w = parcel_w * (1.0 - is_woodland) * parcel_visibility
 		* (1.0 - hedge_soft) * (1.0 - smoothstep(0.22, 1.10, px));
 	albedo *= 1.0 + (grain - 0.5) * 0.18 * grain_w;
 
@@ -237,8 +221,8 @@ void fragment() {
 	float uz = fbm2(relief_p + vec2(0.0, 0.04));
 	vec3 relief_slope = vec3(u0 - ux, 0.0, u0 - uz) * 2.6;
 	float furrow_slope = cos(furrow_coord) * 0.85
-		* field_open_w * furrow_fade * (1.0 - is_woodland)
-		* (1.0 - snow_cover * 0.65);
+		* parcel_w * furrow_fade * (1.0 - is_woodland)
+		* parcel_visibility;
 	vec3 furrow_n = vec3(cs, 0.0, -sn) * furrow_slope * 0.045;
 	vec3 relief_n = relief_slope * 0.32 * relief_fade + furrow_n;
 	// Hedgerow crests crown slightly so the soft strips catch light as raised
@@ -348,7 +332,7 @@ void fragment() {
 		// ochre. Pale wheat stubble, dark freshly ploughed umber loam, green
 		// fallow pasture and warm russet-olive heath give the parcels real value
 		// contrast, so the valley never reads as cracked dry mud.
-		float autumn_open_w = field_autumn_w * field_open_w * 0.72;
+		float autumn_open_w = field_autumn_w * parcel_w * 0.72;
 		// Phase 44C: same five-tone Nordic palette, retuned for Autumn stubble,
 		// loam, sage fallow pasture and russet heath.
 		vec3 autumn_crop;
@@ -370,17 +354,10 @@ void fragment() {
 			vec3(0.055, 0.042, 0.018),
 			autumn_open_w * 0.76 * is_woodland
 		);
-		// Phase 29A: crisp dark hedgerow lines, not wide blurred grey seams.
-		autumn_valley = mix(
-			autumn_valley,
-			vec3(0.022, 0.022, 0.010),
-			autumn_open_w * 0.75 * hedge
-		);
-		// Phase 44C: thick soft mossy-green treeline shoulders under Autumn too.
 		autumn_valley = mix(
 			autumn_valley,
 			vec3(0.045, 0.075, 0.035),
-			autumn_open_w * 0.42 * hedge_soft
+			field_autumn_w * field_open_w * 0.48 * hedge_soft
 		);
 		albedo = mix(albedo, autumn_valley, autumn_warmth * 0.84);
 	}
@@ -401,16 +378,10 @@ void fragment() {
 		// blanket so the Winter distance reads as dramatic snow-covered ridges
 		// rather than one continuous white wall.
 		snow *= 1.0 - ridge_rock * 0.65;
-		// Phase 20B: stronger pine-belt / bare-ridge contrast so Winter reads as
-		// unmistakable dark forest belts and exposed slate instead of white wall.
-		snow *= mix(1.0, 0.45, max(woodland * is_woodland, macro_forest) * 0.62);
-		// Phase 27A: the Voronoi woodland copses carve dark spruce blocks through
-		// the snow blanket so the Winter hills carry real landform depth instead
-		// of one flat white sheet.
-		// Phase 29A: feathered, noise-broken copse mask so Winter woodland blends
-		// organically into the snow slopes instead of stamping hard grey polygons.
-		float winter_copse = smoothstep(0.42, 0.78, is_woodland * 0.65 + fbm2(wp.xz * 0.018 + vec2(4.2, 8.9)) * 0.55);
-		snow *= mix(1.0, 0.60, winter_copse * field_gate);
+		// Winter spruce drifts follow continuous terrain noise instead of parcel IDs.
+		snow *= mix(1.0, 0.45, macro_forest * 0.62);
+		float winter_copse = smoothstep(0.48, 0.75, fbm2(wp.xz * 0.018 + vec2(4.2, 8.9)));
+		snow *= mix(1.0, 0.72, winter_copse * field_gate);
 		// Desaturate the underlying valley albedo before laying snow so no
 		// faint green tint bleeds through the Winter distant hills.
 		albedo = mix(albedo, vec3(dot(albedo, vec3(0.2126, 0.7152, 0.0722))), snow_cover * 0.75);
@@ -424,28 +395,10 @@ void fragment() {
 			clamp(n.y * 0.65 + 0.35 * fbm2(wp.xz * 0.014), 0.0, 1.0)
 		);
 		albedo = mix(albedo, snow_col, snow);
-		// Phase 28A: unmistakable dark frosted spruce copses and dark snow-dusted
-		// hedgerow lines tied to the parcel boundaries, so the Winter landscape
-		// reads as real managed Nordic countryside under snow.
-		// Phase 29A: the copses use the feathered winter_copse mask (no hard grey
-		// polygons) and the hedge line stays subtle under the snow blanket.
-		// Phase 34A: soften the distant Winter grey copse bands so they read as
-		// gentle frosted spruce drifts instead of flat grey rectangular bands.
 		albedo = mix(
 			albedo,
 			vec3(0.14, 0.20, 0.22),
-			winter_copse * field_gate * snow_cover * 0.38
-		);
-		albedo = mix(
-			albedo,
-			vec3(0.18, 0.24, 0.30),
-			hedge * field_gate * snow_cover * 0.52
-		);
-		// Phase 42B: hedgerow crests keep a faint soft shoulder under snow too.
-		albedo = mix(
-			albedo,
-			vec3(0.20, 0.27, 0.32),
-			hedge_soft * field_gate * snow_cover * 0.20
+			winter_copse * field_gate * snow_cover * 0.24
 		);
 
 		// --- Phase 42B: wind-swept snow drift streaks ----------------------

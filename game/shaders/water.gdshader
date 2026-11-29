@@ -47,6 +47,7 @@ uniform float max_alpha = 0.94;
 // Phase 29A: driven directly by main.gd in Winter, so the cold slate water
 // never misses the season just because the sky's chroma heuristic misreads it.
 uniform bool summer_water = false;
+uniform bool bohus_river = false;
 uniform bool sheltered_lake = false;
 uniform float winter_factor : hint_range(0.0, 1.0) = 0.0;
 
@@ -308,6 +309,12 @@ void fragment() {
 	// water of IMG_0478 instead of a saturated game-teal sheet. Steep down-looks
 	// fall to near-black-green; grazing looks pick up the sky reflection.
 	water = mix(water, water * vec3(0.45, 0.62, 0.68), (1.0 - winter_factor) * 0.62);
+
+	bool summer_river = summer_water && bohus_river;
+	if (summer_river) {
+		vec3 slate = vec3(0.035, 0.055, 0.078);
+		water = mix(mix(water, slate, 0.68), slate, smoothstep(0.0, 0.78, depth_t));
+	}
 
 	// --- Phase 37A/38B: Winter ice mask, resolved before the reflections ----
 	// Driven strictly by winter_factor so Summer/Autumn water is unchanged.
@@ -576,6 +583,10 @@ void fragment() {
 		}
 	}
 	sky_refl = mix(sky_refl, ssr_col * 0.92, ssr_hit * 0.88 * (1.0 - ice_mask));
+	if (summer_river) {
+		float reflection_luma = dot(sky_refl, vec3(0.2126, 0.7152, 0.0722));
+		sky_refl = mix(sky_refl, reflection_luma * vec3(0.90, 1.00, 1.09), 0.30);
+	}
 
 	// Deep teal troughs survive at steep view angles because Fresnel is tiny
 	// there; grazing pixels become a bright sky/cloud mirror.
@@ -616,7 +627,8 @@ void fragment() {
 	// water luminous rather than a flat opaque sheet.
 	float crest = smoothstep(-0.05, 0.45, h0);
 	float sun_face = clamp(dot(n, sun), 0.0, 1.0);
-	col += vec3(0.10, 0.32, 0.28) * (crest * sun_face * (1.0 - fres) * 0.20);
+	vec3 crest_tint = summer_river ? vec3(0.075, 0.16, 0.21) : vec3(0.10, 0.32, 0.28);
+	col += crest_tint * (crest * sun_face * (1.0 - fres) * 0.20);
 	vec3 halfway = normalize(sun + view_dir);
 	float glint = pow(max(dot(n, halfway), 0.0), sun_glint_power);
 	float sparkle = 0.60 + 0.35 * smoothstep(-0.15, 0.65, s0);

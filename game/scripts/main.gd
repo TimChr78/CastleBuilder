@@ -21,9 +21,9 @@ const WATER_SHADER := preload("res://shaders/water.gdshader")
 ## checkout or a parallel edit still falls back to ProceduralSkyMaterial.
 const SKY_CLOUDS_SHADER_PATH := "res://shaders/sky_clouds.gdshader"
 # Scene-linear equator colors measured from our CC0 Poly Haven puresky EXR HDRIs
-# (citrus_orchard_puresky, kloppenheim_06_puresky, evening_road_01_puresky), shared by fog & water.
+# (sunflowers_puresky, kloppenheim_06_puresky, evening_road_01_puresky), shared by fog & water.
 const HDR_SKIES := {
-	"summer": ["res://assets/textures/sky_summer_golden.exr", Color(0.46, 0.55, 0.67)],
+	"summer": ["res://assets/textures/sky_summer_golden.exr", Color(0.44, 0.46, 0.39)],
 	"autumn": ["res://assets/textures/sky_autumn_amber.exr", Color(0.76, 0.68, 0.58)],
 	"winter": ["res://assets/textures/sky_winter_nordic.exr", Color(0.74, 0.84, 0.90)],
 }
@@ -530,6 +530,7 @@ func _configure_water(
 		_water_material.set_shader_parameter("deep_color", deep)
 		_water_material.set_shader_parameter("foam_color", foam)
 		_water_material.set_shader_parameter("sheltered_lake", _active_site_id == "lake_island")
+		_water_material.set_shader_parameter("bohus_river", _active_site_id == "bohus_bagaholmen")
 
 
 func _load_hdr_sky_texture(res_path: String) -> Texture2D:
@@ -603,7 +604,7 @@ func _setup_environment() -> void:
 	# wash. Shadows then carry authentic multi-bounce GI depth and the granite
 	# reads sculptural rather than milky.
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	environment.ambient_light_sky_contribution = 0.85
+	environment.ambient_light_sky_contribution = 0.72
 	# Phase 46A: cool Nordic sky-blue fill so shaded walls and snow read as
 	# cold atmosphere against the warm low key instead of muddy neutral grey.
 	environment.ambient_light_color = Color(0.56, 0.70, 0.92)
@@ -826,7 +827,6 @@ func _apply_sun_time(hour: float) -> void:
 	sun_color = sun_color.lerp(Color(1.0, 0.82, 0.58), smoothstep(0.0, 0.45, midday))
 	# Only the true midday peak whitens the key; the golden afternoon holds.
 	sun_color = sun_color.lerp(Color(1.0, 0.95, 0.86), smoothstep(0.72, 0.96, midday))
-	_sun.light_color = sun_color
 	# Phase 47: crisp golden-hour key energy. The lit stone faces must glow
 	# warmly against the cool blue shadows instead of a hot neutral wash.
 	# Winter gets its own strong-but-pale low sun, which the 0.90 winter scale
@@ -860,20 +860,16 @@ func _apply_sun_time(hour: float) -> void:
 	sun_color = graded[0]
 	horizon = graded[1]
 	top_color = graded[2]
-	# Phase 47: lock the key to a warm late-afternoon palette regardless of the
-	# hourly ramp, so golden-hour light is unmistakable: Summer/Headland
-	# (1.0, 0.80, 0.54), Autumn deep amber-gold (1.0, 0.74, 0.44), Winter pale
-	# rose-gold (1.0, 0.78, 0.54) over the deep cold Nordic fill.
-	if _visual_season == "winter":
-		sun_color = Color(1.0, 0.78, 0.54)
-	elif _active_site_id == "bohus_bagaholmen":
-		sun_color = (
-			Color(1.0, 0.74, 0.44)
-			if _visual_season == "autumn"
-			else Color(1.0, 0.80, 0.54)
-		)
-	elif _active_site_id == "coastal_headland":
-		sun_color = Color(1.0, 0.80, 0.54)
+	match _visual_season:
+		"summer":
+			sun_color = Color(1.0, 0.89, 0.72)
+		"autumn":
+			sun_color = Color(1.0, 0.80, 0.56)
+		"winter":
+			sun_color = Color(1.0, 0.78, 0.54)
+		"spring":
+			if _active_site_id in ["bohus_bagaholmen", "coastal_headland"]:
+				sun_color = Color(1.0, 0.80, 0.54)
 	# Phase 21A: on the Headland the 3.6 km sea ends right at the sky, so pull
 	# the sky horizon itself toward the same cool maritime blue the fog uses.
 	# Phase 23B: a crisper, slightly deeper maritime blue-grey (and a stronger
@@ -1043,7 +1039,13 @@ func _apply_sun_time(hour: float) -> void:
 			_environment.tonemap_exposure = 0.92
 		else:
 			_environment.tonemap_exposure = lerpf(0.98, 1.02, midday)
-		_environment.ambient_light_sky_contribution = 0.90 if hdr_sky else 0.85
+		match _visual_season:
+			"summer":
+				_environment.ambient_light_sky_contribution = 0.72
+			"autumn":
+				_environment.ambient_light_sky_contribution = 0.70
+			_:
+				_environment.ambient_light_sky_contribution = 0.90 if hdr_sky else 0.85
 		_environment.glow_hdr_threshold = 1.60 if hdr_sky else 1.15
 		_environment.glow_bloom = 0.04 if hdr_sky else 0.08
 		# Phase 24B: cool crisp Nordic atmospheric mist so Summer and Winter
@@ -1237,6 +1239,8 @@ func _season_grade_colors(
 ## spring is a touch brighter and fresher, autumn/summer keep the hero exposure.
 func _season_energy_scale() -> float:
 	match _visual_season:
+		"summer", "autumn":
+			return 1.12
 		"winter":
 			return 0.90
 		"spring":

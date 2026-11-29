@@ -656,7 +656,7 @@ void fragment() {
 			previous = centre;
 		}
 		float tread_distance = pd;
-		pd = max(pd + (fbm2(wp.xz * 0.74) - 0.5) * 0.70, 0.0);
+		pd = max(pd + (fbm2(wp.xz * 0.74) - 0.5) * 0.94, 0.0);
 		// Crisp multi-scale pebble/grit grain: coarse gravel clumps plus fine
 		// sharp grit, so the tread reads as compacted dirt and stone rather
 		// than a smooth colour swatch, even at the close-up camera.
@@ -676,9 +676,11 @@ void fragment() {
 		float rut_field = fbm2(wp.xz * 0.85 + vec2(31.0, 7.0));
 		float rut = (1.0 - smoothstep(0.05, 0.62, tread_distance)) * (0.4 + rut_field);
 		path_earth *= 1.0 - rut * 0.16;
-		float path_mask = (1.0 - smoothstep(0.85, 2.45, pd))
+		float end_fade = 1.0 - smoothstep(0.68, 1.0, path_u);
+		float tread_width = mix(0.35, 1.0, end_fade);
+		float path_mask = (1.0 - smoothstep(0.55, 2.55, pd / tread_width))
 			* smoothstep(0.0, 0.08, path_u)
-			* (1.0 - smoothstep(0.90, 1.0, path_u))
+			* end_fade
 			* smoothstep(shore_height + 0.35, shore_height + 0.95, wp.y);
 		// Ragged feathered verge: stray heath survives into the track edges.
 		float path_edge = smoothstep(1.0, 1.8, pd) * (1.0 - smoothstep(2.05, 2.65, pd));
@@ -686,7 +688,7 @@ void fragment() {
 			* smoothstep(0.52, 0.84, tri_noise(wp, n, 4.6, 2.0)) * 0.50;
 		path_mask = clamp(path_mask, 0.0, 1.0);
 		path_gloss_gate = path_mask;
-		path_surface = path_earth;
+		path_surface = path_earth * 0.76;
 		// Nearly opaque centre tread so the ochre gravel dominates the turf.
 		path_coverage = path_mask * 0.97;
 
