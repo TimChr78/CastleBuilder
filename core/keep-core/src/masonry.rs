@@ -234,14 +234,28 @@ fn layout_wall(
 
         // Priority-ordered junction trimming: wall stones may only exist in
         // these run intervals once towers and higher-priority walls have taken
-        // their volume. The higher-priority wall of an angled corner is
-        // extended past the shared endpoint so the outer mitre stays solid.
+        // their volume. A true mitred corner terminates both walls on one
+        // shared plane, so its run end is the mitre intersection rather than a
+        // protruding butt-end or a tuck behind the neighbour's face.
+        let start_mitre = junction::wall_mitre_at(
+            document, wall, false, d0_bot, d1_bot, d0_top, d1_top, y0, y1, terrain,
+        );
+        let end_mitre = junction::wall_mitre_at(
+            document, wall, true, d0_bot, d1_bot, d0_top, d1_top, y0, y1, terrain,
+        );
         let (extend_start, extend_end) =
             junction::wall_corner_extensions(document, wall, y0, y1, terrain);
-        let run_lo = -extend_start;
-        let run_hi = length_mm + extend_end;
+        // The ordinary run stops at the *flat* inner boundary of each mitre
+        // wedge. The wedge itself is emitted as its own trapezoidal quoin so a
+        // strongly slanted mitre can never fold the last stone inside out.
+        let regular_lo = start_mitre
+            .map(|mitre| mitre.corners.iter().copied().max().unwrap_or(0))
+            .unwrap_or(-extend_start);
+        let regular_hi = end_mitre
+            .map(|mitre| mitre.corners.iter().copied().min().unwrap_or(length_mm))
+            .unwrap_or(length_mm + extend_end);
         let intervals = junction::wall_course_intervals(
-            document, wall, d0_bot, d1_bot, d0_top, d1_top, run_lo, run_hi, y0, y1, terrain,
+            document, wall, d0_bot, d1_bot, d0_top, d1_top, regular_lo, regular_hi, y0, y1, terrain,
         );
         let mut solid = intervals.clone();
         let mut active_cuts: Vec<usize> = Vec::new();
@@ -270,7 +284,9 @@ fn layout_wall(
             && intervals[0] == (0, length_mm)
             && solid.len() == 1
             && solid[0] == (0, length_mm)
-            && active_cuts.is_empty();
+            && active_cuts.is_empty()
+            && start_mitre.is_none()
+            && end_mitre.is_none();
 
         if full_untouched {
             layout_full_course(
@@ -329,8 +345,16 @@ fn layout_wall(
                 if end <= start {
                     continue;
                 }
-                let expose_start = boundary_exposed(start, length_mm, &intervals, &jamb_edges);
-                let expose_end = boundary_exposed(end, length_mm, &intervals, &jamb_edges);
+                let mut expose_start = boundary_exposed(start, length_mm, &intervals, &jamb_edges);
+                let mut expose_end = boundary_exposed(end, length_mm, &intervals, &jamb_edges);
+                // The mitre quoins share these flat boundaries; hide them so
+                // the internal joint never renders as a coincident face.
+                if start_mitre.is_some() && start <= regular_lo {
+                    expose_start = false;
+                }
+                if end_mitre.is_some() && end >= regular_hi {
+                    expose_end = false;
+                }
                 layout_course_run(
                     out,
                     wall,
@@ -394,6 +418,30 @@ fn layout_wall(
                     y0,
                     y1,
                     seam,
+                );
+            }
+            // Finally close each angled wall-to-wall corner with a trapezoidal
+            // mitred quoin. The ordinary run already stopped at the flat inner
+            // boundary, so this wedge fills the corner exactly onto the shared
+            // plane and never protrudes past it.
+            for mitre in [start_mitre, end_mitre].into_iter().flatten() {
+                push_wall_mitre(
+                    out,
+                    wall,
+                    dir,
+                    right,
+                    element_seed,
+                    course_index,
+                    expose_top,
+                    d0_bot,
+                    d1_bot,
+                    d0_top,
+                    d1_top,
+                    y0,
+                    y1,
+                    t,
+                    terrain,
+                    mitre,
                 );
             }
         }
@@ -1146,6 +1194,83 @@ fn dress_tower_seam(
         block.expose[BlockFace::End0 as usize] = false;
     }
     block.role = BlockRole::SeamQuoin;
+}
+
+/// Emit the trapezoidal quoin that closes one half of an angled wall-to-wall
+/// mitre. Its flat face joins the ordinary run at the innermost mitre corner;
+/// its slanted face is exactly the shared mitre plane, so the stone never
+/// protrudes past the neighbour.
+#[allow(clippy::too_many_arguments)]
+fn push_wall_mitre(
+    out: &mut Vec<Block>,
+    wall: &BatteredWall,
+    dir: [f64; 2],
+    right: [f64; 2],
+    element_seed: u64,
+    course_index: i32,
+    expose_top: bool,
+    d0_bot: i64,
+    d1_bot: i64,
+    d0_top: i64,
+    d1_top: i64,
+    y0: i64,
+    y1: i64,
+    height_fraction: f64,
+    terrain: &SiteTerrain,
+    mitre: junction::WallMitre,
+) {
+    let point = |a: i64, d: i64, y: i64| -> [i64; 3] {
+        let x = wall.start_mm[0] as f64 + dir[0] * a as f64 + right[0] * d as f64;
+        let z = wall.start_mm[1] as f64 + dir[1] * a as f64 + right[1] * d as f64;
+        [round(x) as i64, y, round(z) as i64]
+    };
+    let c = mitre.corners;
+    let lo = c.iter().copied().min().unwrap_or(0);
+    let hi = c.iter().copied().max().unwrap_or(0);
+    let corners = if mitre.forward {
+        [
+            point(lo, d0_bot, y0),
+            point(c[0], d0_bot, y0),
+            point(c[1], d1_bot, y0),
+            point(lo, d1_bot, y0),
+            point(lo, d0_top, y1),
+            point(c[2], d0_top, y1),
+            point(c[3], d1_top, y1),
+            point(lo, d1_top, y1),
+        ]
+    } else {
+        [
+            point(c[0], d0_bot, y0),
+            point(hi, d0_bot, y0),
+            point(hi, d1_bot, y0),
+            point(c[1], d1_bot, y0),
+            point(c[2], d0_top, y1),
+            point(hi, d0_top, y1),
+            point(hi, d1_top, y1),
+            point(c[3], d1_top, y1),
+        ]
+    };
+    if is_buried(&corners, terrain) {
+        return;
+    }
+    push_block(
+        out,
+        wall.id,
+        ElementKind::BatteredWall,
+        course_index,
+        lo,
+        corners,
+        (hi - lo).max(1),
+        (y1 - y0).max(1),
+        element_seed,
+        lo / 950,
+        height_fraction,
+        // Front/back and top are visible; both end faces are internal joints,
+        // including the shared mitre plane, so they stay hidden to avoid a
+        // coincident-face z-fight with the neighbouring wall.
+        [false, expose_top, true, true, false, false],
+        BlockRole::SeamQuoin,
+    );
 }
 
 /// Dress the stone at a wall-to-wall corner so its end face lies along the
@@ -2943,7 +3068,10 @@ fn ground_range_tower(tower: &RoundTower, terrain: &SiteTerrain) -> (i64, i64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fixtures::{m0a_showcase_document, m0b_showcase_document, m1_edwardian_document};
+    use crate::fixtures::{
+        bohus_fortress_document, m0a_showcase_document, m0b_showcase_document,
+        m1_edwardian_document,
+    };
 
     #[test]
     fn blocks_have_monotonic_build_indices_and_courses() {
@@ -3585,6 +3713,212 @@ mod tests {
         [low, (low + high) / 2, high]
     }
 
+    fn endpoints_close(a: [i64; 2], b: [i64; 2]) -> bool {
+        let dx = a[0] as i128 - b[0] as i128;
+        let dz = a[1] as i128 - b[1] as i128;
+        let tol = junction::ENDPOINT_TOLERANCE_MM as i128;
+        dx * dx + dz * dz <= tol * tol
+    }
+
+    fn wall_of(doc: &CastleDocument, id: u64) -> &BatteredWall {
+        match doc.get(id).expect("wall exists") {
+            Element::BatteredWall(wall) => wall,
+            _ => panic!("element {id} is not a battered wall"),
+        }
+    }
+
+    /// True when the shared corner is the wall's forward (`end`) endpoint.
+    fn shared_end_is_forward(wall: &BatteredWall, corner: [i64; 2]) -> bool {
+        if endpoints_close(wall.end_mm, corner) {
+            true
+        } else {
+            assert!(
+                endpoints_close(wall.start_mm, corner),
+                "corner {corner:?} is not an endpoint of wall {}",
+                wall.id
+            );
+            false
+        }
+    }
+
+    /// The two world-space endpoints of a wall's mitre plane at elevation `y`:
+    /// where its two faces meet the neighbouring wall's corresponding faces.
+    fn mitre_plane(
+        doc: &CastleDocument,
+        wall: &BatteredWall,
+        forward: bool,
+        y: i64,
+        terrain: &SiteTerrain,
+    ) -> Option<([f64; 2], [f64; 2])> {
+        let half = junction::wall_half_width_at(wall, terrain, y).max(1);
+        let mitre =
+            junction::wall_mitre_at(doc, wall, forward, -half, half, -half, half, y, y, terrain)?;
+        let (dir, right) = wall_frame(wall);
+        let point = |run: i64, d: i64| -> [f64; 2] {
+            [
+                wall.start_mm[0] as f64 + dir[0] * run as f64 + right[0] * d as f64,
+                wall.start_mm[1] as f64 + dir[1] * run as f64 + right[1] * d as f64,
+            ]
+        };
+        Some((
+            point(mitre.corners[0], -half),
+            point(mitre.corners[1], half),
+        ))
+    }
+
+    fn plane_distance(a: [f64; 2], b: [f64; 2]) -> f64 {
+        sqrt((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]))
+    }
+
+    /// No block of `wall` may cross to the far side of its own mitre plane, so
+    /// the old flat butt-end that stuck out past the neighbour is gone. Each
+    /// corner is checked against the plane at its own elevation.
+    fn assert_no_mitre_protrusion(
+        doc: &CastleDocument,
+        terrain: &SiteTerrain,
+        blocks: &[Block],
+        wall: &BatteredWall,
+        forward: bool,
+        label: &str,
+    ) {
+        let (dir, _) = wall_frame(wall);
+        let (_, plinth_top, _) = junction::wall_elevations(wall, terrain);
+        for block in blocks.iter().filter(|b| b.element_id == wall.id) {
+            // A course that straddles the capped plinth ledge deliberately
+            // keeps the projecting plinth profile to its top face, so its
+            // corner legitimately sits a plinth-projection outside the narrow
+            // plane. That step is the plinth moulding, not a butt-end.
+            let course_bottom = block.corners_mm[0][1];
+            let course_top = block.corners_mm[4][1];
+            if course_bottom < plinth_top && plinth_top <= course_top {
+                continue;
+            }
+            for corner in block.corners_mm {
+                let y = corner[1];
+                let Some((p0, p1)) = mitre_plane(doc, wall, forward, y, terrain) else {
+                    continue;
+                };
+                let edge = [p1[0] - p0[0], p1[1] - p0[1]];
+                let edge_len = sqrt(edge[0] * edge[0] + edge[1] * edge[1]).max(1.0);
+                let cross = |q: [f64; 2]| edge[0] * (q[1] - p0[1]) - edge[1] * (q[0] - p0[0]);
+                // A point deep inside the wall, behind the mitre plane.
+                let mid = [(p0[0] + p1[0]) * 0.5, (p0[1] + p1[1]) * 0.5];
+                let back = if forward { -10_000.0 } else { 10_000.0 };
+                let inside = [mid[0] + dir[0] * back, mid[1] + dir[1] * back];
+                let reference = cross(inside);
+                let value = cross([corner[0] as f64, corner[2] as f64]);
+                // 6 mm of slack for integer quantisation of the shared plane.
+                let tolerance = 6.0 * edge_len;
+                let penetrates = if reference >= 0.0 {
+                    value < -tolerance
+                } else {
+                    value > tolerance
+                };
+                assert!(
+                    !penetrates,
+                    "{label}: wall {} corner {corner:?} protrudes past the mitre plane by {:.1} mm",
+                    wall.id,
+                    (if reference >= 0.0 { -value } else { value } - tolerance).abs() / edge_len
+                );
+            }
+        }
+    }
+
+    /// Assert an angled wall-to-wall corner is a true shared mitre: both walls
+    /// resolve the same plane, the plane is fully covered at low, mid and high
+    /// elevations, and neither wall's stones cross it.
+    fn assert_mitre_corner(
+        doc: &CastleDocument,
+        terrain: &SiteTerrain,
+        blocks: &[Block],
+        id_a: u64,
+        id_b: u64,
+        corner: [i64; 2],
+        label: &str,
+    ) {
+        let a = wall_of(doc, id_a);
+        let b = wall_of(doc, id_b);
+        // Only the two walls meeting here can cover the mitre plane.
+        let corner_blocks: Vec<Block> = blocks
+            .iter()
+            .filter(|block| block.element_id == id_a || block.element_id == id_b)
+            .cloned()
+            .collect();
+        let a_forward = shared_end_is_forward(a, corner);
+        let b_forward = shared_end_is_forward(b, corner);
+        assert_no_mitre_protrusion(doc, terrain, blocks, a, a_forward, label);
+        assert_no_mitre_protrusion(doc, terrain, blocks, b, b_forward, label);
+
+        let (_, plinth_a, top_a) = junction::wall_elevations(a, terrain);
+        let (_, plinth_b, top_b) = junction::wall_elevations(b, terrain);
+        let low = plinth_a.max(plinth_b) + 1_200;
+        let high = top_a.min(top_b) - 1_200;
+        let mut samples = 0;
+        for y in sampled_elevations(low, high) {
+            let plane_a = mitre_plane(doc, a, a_forward, y, terrain)
+                .unwrap_or_else(|| panic!("{label}: wall {id_a} resolves no mitre at y={y}"));
+            let plane_b = mitre_plane(doc, b, b_forward, y, terrain)
+                .unwrap_or_else(|| panic!("{label}: wall {id_b} resolves no mitre at y={y}"));
+            // Both walls must describe the same two plane endpoints, in either
+            // face order. This is what makes the corner continuous.
+            let straight =
+                plane_distance(plane_a.0, plane_b.0).max(plane_distance(plane_a.1, plane_b.1));
+            let crossed =
+                plane_distance(plane_a.0, plane_b.1).max(plane_distance(plane_a.1, plane_b.0));
+            assert!(
+                straight.min(crossed) <= 4.0,
+                "{label}: wall {id_a} and {id_b} mitre planes diverge (straight {straight:.1}, crossed {crossed:.1})"
+            );
+            // The shared plane must be solid stone, not daylight.
+            for step in 1..24 {
+                let t = step as f64 / 24.0;
+                let x = plane_a.0[0] + (plane_a.1[0] - plane_a.0[0]) * t;
+                let z = plane_a.0[1] + (plane_a.1[1] - plane_a.0[1]) * t;
+                assert!(
+                    covered(&corner_blocks, x, z, y as f64),
+                    "{label}: daylight on the mitre plane at y={y} (t={t:.2}) point=({x:.0},{z:.0})"
+                );
+                samples += 1;
+            }
+        }
+        assert!(samples >= 40, "{label}: only {samples} mitre samples");
+    }
+
+    #[test]
+    fn angled_wall_corner_is_a_watertight_mitre_at_low_mid_high() {
+        let terrain = SiteTerrain::m0a_promontory();
+        let doc = m0b_showcase_document();
+        let blocks = generate_blocks(&doc, &terrain);
+        // Wall 1's west end meets the lower-priority return wall 2 at an angle.
+        assert_mitre_corner(
+            &doc,
+            &terrain,
+            &blocks,
+            1,
+            2,
+            [-8_000, 0],
+            "m0b angled junction",
+        );
+    }
+
+    #[test]
+    fn bohus_star_bastion_corners_are_watertight_mitres() {
+        let terrain = SiteTerrain::for_site("bohus_bagaholmen").unwrap();
+        let doc = bohus_fortress_document();
+        let blocks = generate_blocks(&doc, &terrain);
+        // Three of the sharp star-bastion salients: Svingelen, Skarpe Nord and
+        // the Lilla Vaghals bend. All are angled wall-to-wall corners with no
+        // tower. (The long southern ramparts between them are collinear and
+        // butt flush instead, so they are not mitred.)
+        for (a, b, corner, label) in [
+            (50u64, 51u64, [-52_000, -6_000], "Svingelen tip"),
+            (57, 58, [28_000, -30_000], "Skarpe Nord tip"),
+            (62, 63, [4_000, 30_000], "Lilla Vaghals south"),
+        ] {
+            assert_mitre_corner(&doc, &terrain, &blocks, a, b, corner, label);
+        }
+    }
+
     #[test]
     fn tower_seam_is_watertight_at_low_mid_high() {
         let terrain = SiteTerrain::m0a_promontory();
@@ -3650,76 +3984,6 @@ mod tests {
             }
         }
         assert!(samples >= 30);
-    }
-
-    #[test]
-    fn angled_wall_corner_is_watertight_at_low_mid_high() {
-        let terrain = SiteTerrain::m0a_promontory();
-        let doc = m0b_showcase_document();
-        let host = match doc.get(1).unwrap() {
-            Element::BatteredWall(w) => w,
-            _ => unreachable!(),
-        };
-        let ret = match doc.get(2).unwrap() {
-            Element::BatteredWall(w) => w,
-            _ => unreachable!(),
-        };
-        let blocks = generate_blocks(&doc, &terrain);
-        let (_, host_plinth, host_top) = junction::wall_elevations(host, &terrain);
-        let (_, ret_plinth, ret_top) = junction::wall_elevations(ret, &terrain);
-        let low = host_plinth.max(ret_plinth) + 1_000;
-        let high = host_top.min(ret_top) - 1_000;
-        let (host_dir, host_right) = wall_frame(host);
-        let (ret_dir, ret_right) = wall_frame(ret);
-        let corner = [host.start_mm[0] as f64, host.start_mm[1] as f64];
-        let mut samples = 0;
-
-        for y in sampled_elevations(low, high) {
-            let yf = y as f64;
-            let (hext_s, hext_e) = junction::wall_corner_extensions(&doc, host, y, y, &terrain);
-            let (rext_s, rext_e) = junction::wall_corner_extensions(&doc, ret, y, y, &terrain);
-            let host_half = junction::wall_half_width_at(host, &terrain, y) as f64;
-            let ret_half = junction::wall_half_width_at(ret, &terrain, y) as f64;
-            let host_len = host.length_mm() as f64;
-            let ret_len = ret.length_mm() as f64;
-            // Sample a little inside each slab so boundary quantisation does
-            // not masquerade as daylight.
-            let inset = 120.0;
-            let span = (host_half.max(ret_half) + 1_500.0).max(3_500.0);
-            let mut x = corner[0] - span;
-            while x <= corner[0] + span {
-                let mut z = corner[1] - span;
-                while z <= corner[1] + span {
-                    let dx = x - host.start_mm[0] as f64;
-                    let dz = z - host.start_mm[1] as f64;
-                    let host_d = (dx * host_right[0] + dz * host_right[1]).abs();
-                    let host_a = dx * host_dir[0] + dz * host_dir[1];
-                    let in_host = host_d <= host_half - inset
-                        && host_a >= -hext_s as f64 + inset
-                        && host_a <= host_len + hext_e as f64 - inset;
-                    let rdx = x - ret.start_mm[0] as f64;
-                    let rdz = z - ret.start_mm[1] as f64;
-                    let ret_d = (rdx * ret_right[0] + rdz * ret_right[1]).abs();
-                    let ret_a = rdx * ret_dir[0] + rdz * ret_dir[1];
-                    let in_ret = ret_d <= ret_half - inset
-                        && ret_a >= -rext_s as f64 + inset
-                        && ret_a <= ret_len + rext_e as f64 - inset;
-                    if in_host || in_ret {
-                        assert!(
-                            covered(&blocks, x, z, yf),
-                            "daylight in angled corner y={y} point=({x:.0},{z:.0})"
-                        );
-                        samples += 1;
-                    }
-                    z += 200.0;
-                }
-                x += 200.0;
-            }
-        }
-        assert!(
-            samples > 200,
-            "corner sampling only covered {samples} points"
-        );
     }
 
     #[test]

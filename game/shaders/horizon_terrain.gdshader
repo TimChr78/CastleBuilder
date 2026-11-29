@@ -118,23 +118,29 @@ void fragment() {
 	albedo *= mix(season_grass_tint, vec3(1.0), autumn_warmth);
 
 	// --- Whole-frame Autumn warmth ---------------------------------------
-	// Shift the entire valley hillside turf into deep, earthy Nordic autumn
-	// umber, peat-ochre and leftover mossy-green stubble.
+	// Phase 12B: grounded Nordic late-autumn valley. Orange/tan saturation is
+	// cut by ~35% in favour of pine woodland, damp umber heath and muted
+	// olive-brown meadow, so the Autumn hills read as Northern Europe rather
+	// than desert dunes.
 	if (autumn_warmth > 0.001) {
 		float autumn_field = fbm2(wp.xz * 0.026 + vec2(9.1, 4.3));
 		// Preserve strong woodland / heathland / clearing tonal contrast across
 		// the distant hills instead of flattening into one uniform mustard.
-		// Muted golden-ochre meadow clearings against rich russet-umber heath.
+		// Damp umber heath against a muted olive-brown meadow clearing.
 		vec3 autumn_valley = mix(
-			vec3(0.24, 0.13, 0.05),
-			vec3(0.26, 0.19, 0.08),
+			vec3(0.18, 0.12, 0.06),
+			vec3(0.14, 0.15, 0.07),
 			clearing
 		);
-		// Deep dark-olive pine woodland patches.
-		autumn_valley = mix(autumn_valley, vec3(0.08, 0.13, 0.06), woodland * 0.85);
+		// Deep, cool pine woodland.
+		autumn_valley = mix(autumn_valley, vec3(0.06, 0.11, 0.05), woodland * 0.85);
 		// Leftover cool mossy-green hollows along the riverbanks.
 		float river_hollow = 1.0 - smoothstep(0.5, 3.5, wp.y);
 		autumn_valley = mix(autumn_valley, vec3(0.10, 0.16, 0.065), river_hollow * 0.70);
+		// ~45% cool mossy-green retention across the lower hills so the valley
+		// keeps its damp Nordic character all the way to the ridge line.
+		float moss_keep = (1.0 - smoothstep(4.0, 22.0, wp.y)) * 0.45;
+		autumn_valley = mix(autumn_valley, vec3(0.11, 0.15, 0.075), moss_keep);
 		// Broad organic tonal drift so the valley never reads as a flat sheet.
 		autumn_valley *= 0.88 + 0.26 * autumn_field;
 		albedo = mix(albedo, autumn_valley, autumn_warmth * 0.84);

@@ -104,7 +104,8 @@ const HEATHER_TIP := Color(0.42, 0.30, 0.34)
 
 var _counts: Dictionary = {
 	"pines": 0, "birches": 0, "broadleaf": 0, "boulders": 0, "tufts": 0,
-	"cliff_slabs": 0, "ivy": 0, "shrubs": 0
+	"cliff_slabs": 0, "ivy": 0, "shrubs": 0,
+	"wall_base_grass": 0, "wall_base_cobbles": 0, "root_tufts": 0
 }
 var _layer_nodes: Array[Node3D] = []
 var _pine_mesh: ArrayMesh
@@ -130,9 +131,17 @@ var _ivy_season_material: Material
 var _shrub_season_material: Material
 var _cliff_season_material: Material
 var _horizon_season_material: Material
+## Season-tinted StandardMaterial3D for the tree-root tufts and the mossy
+## wall-foot cobbles: they sit outside the grass shader, so they carry their
+## own live tint slot instead of being rebuilt on a season switch.
+var _tuft_season_material: StandardMaterial3D
+var _base_cobble_material: StandardMaterial3D
 ## World-space positions of every placed tree, bucketed into a 5 m grid so the
 ## grass carpet can find its wall-base and tree-base lush tufts cheaply.
 var _tree_spots: Array[Vector2] = []
+## Matching full 3D ground points (x, terrain height, z) for the tree-base
+## grounding pass, so root tufts are seated on the real sampled turf.
+var _tree_ground: Array[Vector3] = []
 var _tree_grid: Dictionary = {}
 ## Painterly leaf/pine-bough textures handed in by `main.gd`. When absent the
 ## canopy material falls back to opaque vertex-coloured cards.
@@ -180,9 +189,11 @@ func rebuild(
 	_clear()
 	_counts = {
 		"pines": 0, "birches": 0, "broadleaf": 0, "boulders": 0, "tufts": 0,
-		"grass_blades": 0, "cliff_slabs": 0, "ivy": 0, "shrubs": 0
+		"grass_blades": 0, "cliff_slabs": 0, "ivy": 0, "shrubs": 0,
+		"wall_base_grass": 0, "wall_base_cobbles": 0, "root_tufts": 0
 	}
 	_tree_spots.clear()
+	_tree_ground.clear()
 	_tree_grid.clear()
 
 	if terrain_mesh == null or terrain_mesh.get_surface_count() == 0:
@@ -253,6 +264,13 @@ func rebuild(
 	var wall_green_rng := RandomNumberGenerator.new()
 	wall_green_rng.seed = _site_seed(site_id) + 113
 	_scatter_wall_ivy_and_shrubs(elements, terrain_mesh, site_id, wall_green_rng)
+
+	# Phase 12C grounding: break the hard 90-degree wall-to-turf and
+	# trunk-to-turf seams with dense living clumps instead of a crisp line.
+	var grounding_rng := RandomNumberGenerator.new()
+	grounding_rng.seed = _site_seed(site_id) + 137
+	_scatter_wall_base_grounding(elements, site_id, grounding_rng)
+	_scatter_tree_root_tufts(site_id, grounding_rng)
 
 	var terrain_centre := Vector2.ZERO
 	for vertex in verts:
@@ -364,6 +382,7 @@ func _scatter_pines(
 		if site_id == "bohus_bagaholmen" and not _edge_feather_accept(spot, rng):
 			continue
 		_tree_spots.append(Vector2(spot.x, spot.z))
+		_tree_ground.append(spot)
 		var scale := rng.randf_range(0.55, 1.65)
 		var transform := _transform_at(spot, scale, rng, 0.045)
 		mm.set_instance_transform(placed, transform)
@@ -425,6 +444,7 @@ func _scatter_birches(
 		if site_id == "bohus_bagaholmen" and not _edge_feather_accept(spot, rng):
 			continue
 		_tree_spots.append(Vector2(spot.x, spot.z))
+		_tree_ground.append(spot)
 		var scale := rng.randf_range(0.58, 1.50)
 		mm.set_instance_transform(placed, _transform_at(spot, scale, rng, 0.06))
 		var tint := Color(
@@ -489,6 +509,7 @@ func _scatter_broadleaf(
 		if site_id == "bohus_bagaholmen" and not _edge_feather_accept(spot, rng):
 			continue
 		_tree_spots.append(Vector2(spot.x, spot.z))
+		_tree_ground.append(spot)
 		var scale := rng.randf_range(0.55, 1.65)
 		# Coastal shrubs and windswept broadleaf stay low and gnarled.
 		if site_id == "coastal_headland":
@@ -903,6 +924,10 @@ func _apply_season_tints() -> void:
 	_apply_material_season(_shrub_season_material, shrub, shrub_snow, warmth)
 	_apply_material_season(_cliff_season_material, cliff, cliff_snow, warmth)
 	_apply_material_season(_horizon_season_material, horizon, horizon_snow, warmth)
+	# Phase 12C: the wall-foot fringe and tree-root tufts share the same live
+	# season palette, so winter rimes them and autumn turns them warm amber.
+	_apply_material_season(_tuft_season_material, shrub, shrub_snow * 0.70, warmth)
+	_apply_material_season(_base_cobble_material, cliff, cliff_snow * 0.85, warmth)
 
 
 func _apply_material_season(
@@ -917,9 +942,15 @@ func _apply_material_season(
 		shader_material.set_shader_parameter("snow_cover", snow)
 		shader_material.set_shader_parameter("autumn_warmth", warmth)
 	elif material is StandardMaterial3D:
-		(material as StandardMaterial3D).albedo_color = Color(
-			tint.x, tint.y, tint.z
-		)
+		# StandardMaterial3D multiplies the vertex/instance COLOR stream by
+		# albedo_color, so one shared tint slot can carry frost and autumn amber
+		# without rebuilding any foliage or cobble mesh.
+		var albedo := Color(tint.x, tint.y, tint.z)
+		if warmth > 0.0:
+			albedo = albedo.lerp(Color(1.12, 0.90, 0.56), warmth * 0.62)
+		if snow > 0.0:
+			albedo = albedo.lerp(Color(0.93, 0.95, 0.99), snow * 0.70)
+		(material as StandardMaterial3D).albedo_color = albedo
 
 
 # ---------------------------------------------------------------------------
@@ -1938,6 +1969,258 @@ func _place_wall_shrub(
 	))
 	return slot + 1
 
+
+## Phase 12C organic masonry grounding. Every curtain wall and tower drum gets
+## a dense fringe of lush grass, wildflowers and half-buried mossy cobbles in
+## the 0.10..0.95 m band outside the footing. Wall start/end heights are the
+## exact sampled terrain heights exported by keep-gd, so the fringe is seated on
+## the real turf and the hard 90-degree stone-to-meadow seam dissolves.
+func _scatter_wall_base_grounding(
+	elements: Array, _site_id: String, rng: RandomNumberGenerator
+) -> void:
+	var walls: Array = []
+	var towers: Array = []
+	for entry in elements:
+		if not (entry is Dictionary):
+			continue
+		var element: Dictionary = entry
+		var kind := str(element.get("kind", ""))
+		if kind == "wall":
+			var start: Variant = element.get("start", null)
+			var end: Variant = element.get("end", null)
+			if start is Vector2 and end is Vector2:
+				if (end as Vector2).distance_to(start as Vector2) > 0.9:
+					walls.append(element)
+		elif kind in ["tower", "round_tower"]:
+			var centre: Variant = element.get("center", null)
+			if centre is Vector2:
+				towers.append(element)
+	if walls.is_empty() and towers.is_empty():
+		return
+
+	var grass_material: Material = _grass_material
+	if grass_material == null:
+		grass_material = _make_grass_material()
+	var cobble_material := _make_material()
+	_base_cobble_material = cobble_material
+	var grass_layer := _create_layer(
+		"WallBaseGrass", _grass_clump_mesh, grass_material, 3400, false
+	)
+	var flower_layer := _create_layer(
+		"WallBaseFlowers", _flower_clump_mesh, grass_material, 1200, false
+	)
+	var cobble_layer := _create_layer(
+		"WallBaseCobbles", _boulder_mesh, cobble_material, 2400, true
+	)
+	var grass_mm := grass_layer.multimesh
+	var flower_mm := flower_layer.multimesh
+	var cobble_mm := cobble_layer.multimesh
+	var grass_placed := 0
+	var flower_placed := 0
+	var cobble_placed := 0
+	var castle_centre: Variant = _castle_centre(elements)
+	var wall_total := 0.0
+	for wall in walls:
+		wall_total += _wall_length(wall)
+	# Scale the fringe budget with the real perimeter so a sprawling plan and a
+	# compact keep both stay densely fringed without a fixed cap starving either.
+	var wall_spacing := clampf(wall_total / 1400.0, 0.30, 0.62)
+
+	for wall in walls:
+		var a: Vector2 = wall.get("start", Vector2.ZERO)
+		var b: Vector2 = wall.get("end", Vector2.ZERO)
+		var direction := (b - a).normalized()
+		if direction.length_squared() < 1e-6:
+			continue
+		var length := a.distance_to(b)
+		var perp := Vector2(-direction.y, direction.x)
+		if castle_centre is Vector2:
+			var away := ((a + b) * 0.5 - (castle_centre as Vector2))
+			if perp.dot(away) < 0.0:
+				perp = -perp
+		var thickness := float(wall.get("thickness", 1.0))
+		var base_y_start := float(wall.get("start_y", wall.get("base_y", 0.0)))
+		var base_y_end := float(wall.get("end_y", wall.get("base_y", 0.0)))
+		var samples := maxi(4, int(length / wall_spacing))
+		for i in range(samples):
+			var t := clampf(
+				(float(i) + rng.randf_range(0.15, 0.85)) / float(samples), 0.0, 1.0
+			)
+			var along := a.lerp(b, t) + direction * rng.randf_range(-0.18, 0.18)
+			# Mostly the outward meadow face; a small share dresses the courtyard
+			# face too so wall feet never read as clean on one side only.
+			var side := 1.0 if rng.randf() < 0.86 else -1.0
+			var outward := perp * side
+			var offset := thickness * 0.5 + rng.randf_range(0.10, 0.95)
+			var ground_y := lerpf(base_y_start, base_y_end, clampf(t, 0.0, 1.0))
+			var point := Vector3(
+				along.x + outward.x * offset,
+				ground_y,
+				along.y + outward.y * offset
+			)
+			if rng.randf() < 0.24 and flower_placed < flower_mm.instance_count:
+				var flower_scale := rng.randf_range(0.95, 1.30)
+				flower_mm.set_instance_transform(
+					flower_placed,
+					_transform_at(
+						point - Vector3(0.0, 0.01, 0.0), flower_scale, rng, 0.10
+					)
+				)
+				var petal := rng.randf_range(0.94, 1.10)
+				flower_mm.set_instance_color(
+					flower_placed,
+					Color(petal, petal * rng.randf_range(0.92, 1.0), petal * rng.randf_range(0.88, 1.0))
+				)
+				flower_placed += 1
+			elif grass_placed < grass_mm.instance_count:
+				var grass_scale := rng.randf_range(1.18, 1.95)
+				var grass_transform := _transform_at(
+					point - Vector3(0.0, 0.02, 0.0), grass_scale, rng, 0.11
+				)
+				grass_transform.basis.y *= rng.randf_range(1.15, 1.45)
+				grass_mm.set_instance_transform(grass_placed, grass_transform)
+				var meadow := Color(0.24, 0.46, 0.17).lerp(
+					Color(0.38, 0.56, 0.23), rng.randf()
+				)
+				grass_mm.set_instance_color(
+					grass_placed,
+					Color(
+						meadow.r * rng.randf_range(0.90, 1.12),
+						meadow.g * rng.randf_range(0.94, 1.10),
+						meadow.b * rng.randf_range(0.84, 1.04)
+					)
+				)
+				grass_placed += 1
+			if rng.randf() < 0.40 and cobble_placed < cobble_mm.instance_count:
+				cobble_placed = _place_base_cobble(cobble_mm, cobble_placed, point, rng)
+
+	for tower in towers:
+		var centre: Vector2 = tower.get("center", Vector2.ZERO)
+		var radius := maxf(float(tower.get("radius", 1.0)), 0.8)
+		var base_y := float(tower.get("base_y", 0.0))
+		var circumference := TAU * (radius + 0.6)
+		var samples := maxi(12, int(circumference / 0.46))
+		for i in range(samples):
+			var angle := TAU * (
+				(float(i) + rng.randf_range(0.10, 0.90)) / float(samples)
+			)
+			var outward := Vector2(cos(angle), sin(angle))
+			var offset := radius + rng.randf_range(0.10, 0.95)
+			var point := Vector3(
+				centre.x + outward.x * offset,
+				base_y,
+				centre.y + outward.y * offset
+			)
+			if rng.randf() < 0.26 and flower_placed < flower_mm.instance_count:
+				var flower_scale := rng.randf_range(0.95, 1.30)
+				flower_mm.set_instance_transform(
+					flower_placed,
+					_transform_at(
+						point - Vector3(0.0, 0.01, 0.0), flower_scale, rng, 0.10
+					)
+				)
+				var petal := rng.randf_range(0.94, 1.10)
+				flower_mm.set_instance_color(
+					flower_placed,
+					Color(petal, petal * rng.randf_range(0.92, 1.0), petal * rng.randf_range(0.88, 1.0))
+				)
+				flower_placed += 1
+			elif grass_placed < grass_mm.instance_count:
+				var grass_scale := rng.randf_range(1.18, 1.95)
+				var grass_transform := _transform_at(
+					point - Vector3(0.0, 0.02, 0.0), grass_scale, rng, 0.11
+				)
+				grass_transform.basis.y *= rng.randf_range(1.15, 1.45)
+				grass_mm.set_instance_transform(grass_placed, grass_transform)
+				var meadow := Color(0.24, 0.46, 0.17).lerp(
+					Color(0.38, 0.56, 0.23), rng.randf()
+				)
+				grass_mm.set_instance_color(
+					grass_placed,
+					Color(
+						meadow.r * rng.randf_range(0.90, 1.12),
+						meadow.g * rng.randf_range(0.94, 1.10),
+						meadow.b * rng.randf_range(0.84, 1.04)
+					)
+				)
+				grass_placed += 1
+			if rng.randf() < 0.45 and cobble_placed < cobble_mm.instance_count:
+				cobble_placed = _place_base_cobble(cobble_mm, cobble_placed, point, rng)
+
+	grass_mm.visible_instance_count = grass_placed
+	flower_mm.visible_instance_count = flower_placed
+	cobble_mm.visible_instance_count = cobble_placed
+	_counts["wall_base_grass"] = grass_placed
+	_counts["wall_base_cobbles"] = cobble_placed
+
+
+## One small mossy cobble/scree stone at a wall or tower foot, sunk 50% into the
+## turf so it reads as embedded bedrock rather than a pebble dropped on the
+## lawn. Returns the incremented instance slot.
+func _place_base_cobble(
+	mm: MultiMesh, slot: int, ground: Vector3, rng: RandomNumberGenerator
+) -> int:
+	# 0.25..0.65 m across: small enough to read as footing scree, large enough
+	# to break the silhouette against the lush fringe.
+	var size := rng.randf_range(0.12, 0.25)
+	var basis := Basis(Vector3.UP, rng.randf_range(0.0, TAU))
+	basis = basis * Basis(Vector3.RIGHT, rng.randf_range(-0.30, 0.30))
+	basis = basis.scaled(Vector3(
+		size * rng.randf_range(0.85, 1.30),
+		size * rng.randf_range(0.55, 0.85),
+		size * rng.randf_range(0.85, 1.30)
+	))
+	var sink := size * rng.randf_range(0.42, 0.62)
+	mm.set_instance_transform(
+		slot, Transform3D(basis, ground - Vector3(0.0, sink, 0.0))
+	)
+	# Granite multiplied by a warm mossy green-grey so each chip reads as damp
+	# lichened stone, not a bright beach pebble.
+	mm.set_instance_color(slot, Color(
+		rng.randf_range(0.82, 1.02),
+		rng.randf_range(1.02, 1.22),
+		rng.randf_range(0.72, 0.92)
+	))
+	return slot + 1
+
+
+## Phase 12C tree grounding: 3-5 small grass/fern tufts hugging each placed
+## pine, birch and broadleaf trunk at 0.35..0.85 m from the base. Trunks on the
+## coastal headland and Bohus stop reading as smooth poles stuck into bare turf.
+func _scatter_tree_root_tufts(_site_id: String, rng: RandomNumberGenerator) -> void:
+	if _tree_ground.is_empty():
+		return
+	var material := _make_tuft_material()
+	_tuft_season_material = material
+	var capacity := _tree_ground.size() * 5
+	var layer := _create_layer("TreeRootTufts", _tuft_mesh, material, capacity, false)
+	var mm := layer.multimesh
+	var placed := 0
+	for point in _tree_ground:
+		var count := rng.randi_range(3, 5)
+		for i in range(count):
+			if placed >= mm.instance_count:
+				break
+			var angle := (
+				TAU * ((float(i) + rng.randf_range(0.10, 0.90)) / float(count))
+				+ rng.randf_range(-0.35, 0.35)
+			)
+			var distance := rng.randf_range(0.35, 0.85)
+			var spot := point + Vector3(
+				cos(angle) * distance, -0.02, sin(angle) * distance
+			)
+			var scale := rng.randf_range(0.62, 1.02)
+			var transform := _transform_at(spot, scale, rng, 0.18)
+			transform.basis.y *= rng.randf_range(1.05, 1.35)
+			mm.set_instance_transform(placed, transform)
+			mm.set_instance_color(placed, Color(
+				rng.randf_range(0.86, 1.08),
+				rng.randf_range(0.94, 1.12),
+				rng.randf_range(0.78, 1.00)
+			))
+			placed += 1
+	mm.visible_instance_count = placed
+	_counts["root_tufts"] = placed
 
 
 ## centres, wall/ditch endpoints, and each element's outer footprint samples.

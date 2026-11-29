@@ -157,6 +157,11 @@ func rebuild(elements: Array, style_id: String, terrain_mesh: ArrayMesh = null) 
 		if _is_heated_room(element):
 			_add_chimney(element)
 
+	# Phase 12C: dressed-stone flues also break the flat keep roofline.
+	if style_id == "nordic_granite":
+		for i in range(keeps.size()):
+			_add_keep_chimney(keeps[i], i)
+
 	# Warm practical lanterns at the gatehouse arch, keep entrances and the
 	# tall inner towers: the Tiny-Glade evening read and the only light source
 	# that survives after the sun goes down.
@@ -171,6 +176,11 @@ func rebuild(elements: Array, style_id: String, terrain_mesh: ArrayMesh = null) 
 	_add_wall_buttresses(elements)
 	_add_keep_plinths(keeps, style_id, terrain_mesh, elements)
 	_add_courtyard_props(elements, towers, keeps, style_id, terrain_mesh)
+	# Phase 12C lived-in architecture: warm wrought-iron torches flanking the
+	# gatehouse portal and keep doorstep, plus heraldic banners hung flush on
+	# the upper battered faces. Both are emissive/geometry-only, no new lights.
+	_add_wall_torches(elements, keeps)
+	_add_heraldic_banners(elements, keeps, style_id)
 
 	_apply_visibility()
 
@@ -1199,19 +1209,44 @@ func _add_chimney(element: Dictionary) -> void:
 	# roof and reads as a real masonry flue.
 	var offset := Vector2(cos(yaw), sin(yaw)) * minf(length * 0.22, 2.4)
 	var chimney_position := Vector3(centre_2d.x + offset.x, roof_y, centre_2d.y + offset.y)
+	_add_chimney_stack(chimney_position, yaw, "Range")
 
+
+## One dressed-stone flue: a tapering square shaft, a stepped corbelled crown
+## and a terracotta chimney pot. Phase 12C breaks the flat domestic roofline
+## with a real medieval silhouette instead of a bare box stack.
+func _add_chimney_stack(position: Vector3, yaw: float, tag: String) -> void:
 	var root := Node3D.new()
-	root.name = "Chimney_%d" % _chimney_nodes.size()
-	root.position = chimney_position
+	root.name = "Chimney_%s_%d" % [tag, _chimney_nodes.size()]
+	root.position = position
+	root.rotation.y = yaw
 	add_child(root)
 	_chimney_nodes.append(root)
 
-	var stack := BoxMesh.new()
-	stack.size = Vector3(0.58, 2.25, 0.58)
-	_add_mesh_instance(root, stack, _stone_material, Vector3(0.0, 1.12, 0.0), "Stack", true)
-	var cap := BoxMesh.new()
-	cap.size = Vector3(0.76, 0.16, 0.76)
-	_add_mesh_instance(root, cap, _slate_material, Vector3(0.0, 2.30, 0.0), "Cap", true)
+	# Tapered shaft in two stone courses: broad at the roof, narrower at the
+	# crown, so the stack reads as drawn masonry rather than a straight pipe.
+	var lower := BoxMesh.new()
+	lower.size = Vector3(0.68, 1.55, 0.68)
+	_add_mesh_instance(root, lower, _stone_material, Vector3(0.0, 0.775, 0.0), "ShaftBase", true)
+	var upper := BoxMesh.new()
+	upper.size = Vector3(0.54, 0.98, 0.54)
+	_add_mesh_instance(root, upper, _stone_material, Vector3(0.0, 2.02, 0.0), "ShaftUpper", true)
+	# Stepped corbelled crown: one projecting course, then the coping slab.
+	var corbel := BoxMesh.new()
+	corbel.size = Vector3(0.74, 0.14, 0.74)
+	_add_mesh_instance(root, corbel, _coping_material, Vector3(0.0, 2.56, 0.0), "Corbel", true)
+	var crown := BoxMesh.new()
+	crown.size = Vector3(0.86, 0.13, 0.86)
+	_add_mesh_instance(root, crown, _coping_material, Vector3(0.0, 2.69, 0.0), "Crown", true)
+	# Terracotta pot: the warm red accent that makes the flue legible against
+	# slate and sky.
+	var pot := CylinderMesh.new()
+	pot.top_radius = 0.15
+	pot.bottom_radius = 0.22
+	pot.height = 0.40
+	pot.radial_segments = 10
+	pot.rings = 1
+	_add_mesh_instance(root, pot, _terracotta_material, Vector3(0.0, 2.95, 0.0), "Pot", true)
 
 	# Four soft puffs per flue, each with its own material so they can fade
 	# independently while remaining a single trivial mesh each.
@@ -1237,12 +1272,32 @@ func _add_chimney(element: Dictionary) -> void:
 		_puff_states.append({
 			"node": puff,
 			"material": material,
-			"origin": Vector3(0.0, 2.38, 0.0),
+			"origin": Vector3(0.0, 3.18, 0.0),
 			"phase": float(puff_index) * 0.25 + float(_chimney_nodes.size()) * 0.13,
 			"speed": 0.16 + float(puff_index) * 0.012,
 			"travel": 2.1,
 			"scale": 0.55 + float(puff_index) * 0.07,
 		})
+
+
+## A second chimney stack on the keep roof, seated just off the ridge so it
+## rises cleanly above the slate and never looks socketed into the apex.
+func _add_keep_chimney(keep: Dictionary, index: int) -> void:
+	var apex := float(keep.get("cap_apex", 0.0))
+	if apex <= 0.0:
+		return
+	var centre: Vector2 = keep.get("centre", Vector2.ZERO)
+	var yaw := float(keep.get("yaw", 0.0))
+	# Local offset from the ridge, rotated into world space with the keep.
+	var local := Vector2(1.05, 0.40 if index % 2 == 0 else -0.40)
+	var world := local.rotated(-yaw)
+	var position := Vector3(
+		centre.x + world.x,
+		apex - 1.35,
+		centre.y + world.y
+	)
+	_add_chimney_stack(position, yaw, "Keep")
+
 
 
 func _animate_puff(state: Dictionary) -> void:
@@ -1260,6 +1315,307 @@ func _animate_puff(state: Dictionary) -> void:
 	node.scale = Vector3.ONE * size
 	var alpha := (1.0 - t) * (1.0 - t) * 0.34
 	material.albedo_color = Color(SMOKE.r, SMOKE.g, SMOKE.b, alpha)
+
+
+# ---------------------------------------------------------------------------
+# Wrought-iron torches & heraldic wall banners (Phase 12C)
+# ---------------------------------------------------------------------------
+
+## Warm wrought-iron wall torches flanking the gatehouse portal and courtyard
+## doorways. The flame is an emissive `_window_lit_material` tip only: no extra
+## OmniLight3D per torch, so a torch-heavy ward keeps its frame budget while
+## AgX bloom still picks up the amber glow. Cutaway-hidden via `_detail_nodes`.
+func _add_wall_torches(elements: Array, keeps: Array) -> void:
+	var centroid := Vector2.ZERO
+	var anchors := 0
+	for element in elements:
+		if not (element is Dictionary):
+			continue
+		var kind := str((element as Dictionary).get("kind", ""))
+		if kind != "tower" and kind != "round_tower" and kind != "keep":
+			continue
+		var centre: Variant = _element_centre(element as Dictionary)
+		if centre is Vector2:
+			centroid += centre as Vector2
+			anchors += 1
+	if anchors == 0:
+		return
+	centroid /= float(anchors)
+
+	var index := 0
+	# Gatehouse flank drums are exported as bare tower footprints (no `plan`
+	# key). Pair them and face one torch from each drum toward the passage arch.
+	var gate_drums: Array = []
+	for element in elements:
+		if not (element is Dictionary):
+			continue
+		var entry: Dictionary = element
+		if str(entry.get("kind", "")) != "tower":
+			continue
+		if entry.has("plan"):
+			continue
+		var centre: Variant = _element_centre(entry)
+		if centre is Vector2:
+			gate_drums.append(entry)
+	var gi := 0
+	while gi + 1 < gate_drums.size():
+		var a: Dictionary = gate_drums[gi]
+		var b: Dictionary = gate_drums[gi + 1]
+		var ca: Variant = _element_centre(a)
+		var cb: Variant = _element_centre(b)
+		if not (ca is Vector2) or not (cb is Vector2):
+			gi += 2
+			continue
+		var midpoint := ((ca as Vector2) + (cb as Vector2)) * 0.5
+		for drum: Dictionary in [a, b]:
+			var dc: Vector2 = _element_centre(drum)
+			var to_arch := midpoint - dc
+			if to_arch.length_squared() < 1e-4:
+				continue
+			to_arch = to_arch.normalized()
+			var radius := maxf(float(drum.get("radius", 1.0)), 0.8)
+			var base_y := float(drum.get("base_y", 0.0))
+			var point := dc + to_arch * (radius + 0.07)
+			_add_wall_torch(
+				Vector3(point.x, base_y + 2.35, point.y), to_arch, index
+			)
+			index += 1
+		gi += 2
+
+	# Courtyard doorways: two torches flanking the ward-facing keep entrance.
+	for keep in keeps:
+		var centre: Vector2 = keep.get("centre", Vector2.ZERO)
+		var inward := centroid - centre
+		if inward.length_squared() < 1e-4:
+			inward = Vector2(0.0, 1.0)
+		inward = inward.normalized()
+		var half_w := maxf(float(keep.get("width", 12.0)), 1.0) * 0.5
+		var half_d := maxf(float(keep.get("depth", 10.0)), 1.0) * 0.5
+		var yaw := float(keep.get("yaw", 0.0))
+		var local := inward.rotated(-yaw)
+		var face_t := minf(
+			half_w / maxf(absf(local.x), 0.001),
+			half_d / maxf(absf(local.y), 0.001)
+		)
+		var face := centre + inward * face_t
+		var lateral := Vector2(-inward.y, inward.x)
+		var base_y := float(keep.get("base_y", 0.0))
+		for side: float in [-1.0, 1.0]:
+			var point := face + lateral * (0.95 * side)
+			_add_wall_torch(
+				Vector3(point.x, base_y + 2.45, point.y), inward, index
+			)
+			index += 1
+
+
+## One hand-forged wall torch. Local +Z is the outward wall normal; the bracket
+## hugs the masonry, the cup projects on an iron arm, and the flame is pure
+## emissive geometry (no light node).
+func _add_wall_torch(position: Vector3, outward: Vector2, index: int) -> void:
+	var root := Node3D.new()
+	root.name = "WallTorch_%d" % index
+	root.position = position
+	root.rotation.y = atan2(outward.x, outward.y)
+	add_child(root)
+	_detail_nodes.append(root)
+
+	var plate := BoxMesh.new()
+	plate.size = Vector3(0.10, 0.46, 0.07)
+	_add_mesh_instance(root, plate, _iron_material, Vector3(0.0, 0.0, 0.035), "BackPlate", false)
+	var arm := BoxMesh.new()
+	arm.size = Vector3(0.07, 0.07, 0.36)
+	_add_mesh_instance(root, arm, _iron_material, Vector3(0.0, 0.16, 0.20), "Arm", false)
+	var cup := CylinderMesh.new()
+	cup.top_radius = 0.12
+	cup.bottom_radius = 0.07
+	cup.height = 0.22
+	cup.radial_segments = 8
+	cup.rings = 1
+	_add_mesh_instance(root, cup, _iron_material, Vector3(0.0, 0.28, 0.36), "Cup", false)
+	# Emissive candlelit flame tip only: AgX bloom does the rest.
+	var flame := SphereMesh.new()
+	flame.radius = 0.075
+	flame.height = 0.22
+	flame.radial_segments = 8
+	flame.rings = 5
+	var flame_instance := _add_mesh_instance(
+		root, flame, _window_lit_material, Vector3(0.0, 0.45, 0.36), "Flame", false
+	)
+	flame_instance.scale = Vector3(0.80, 1.30, 0.80)
+
+
+## 2-4 heraldic fabric banners hung from iron crossbars on the upper keep or
+## gatehouse faces. Each is seated 0.08 m proud of the exact battered face and
+## canted to match the batter, so no banner ever floats off the masonry.
+func _add_heraldic_banners(elements: Array, keeps: Array, style_id: String) -> void:
+	var primary := NORDIC_BLUE
+	var secondary := GOLD
+	var accent := Color(0.93, 0.80, 0.34)
+	match style_id:
+		"nordic_granite":
+			# Deep Nordic navy and gold for Bohus.
+			primary = NORDIC_BLUE.darkened(0.10)
+			secondary = GOLD
+			accent = Color(0.92, 0.78, 0.30)
+		"baltic_brick":
+			# Crimson and gold for the M2 Baltic range.
+			primary = CRIMSON
+			secondary = GOLD
+			accent = Color(0.96, 0.82, 0.32)
+		_:
+			# Royal blue and gold for the Edwardian Headland.
+			primary = Color(0.10, 0.20, 0.52)
+			secondary = GOLD
+			accent = Color(0.94, 0.80, 0.30)
+
+	var placed := 0
+	for ki in range(keeps.size()):
+		if placed >= 4:
+			break
+		var keep: Dictionary = keeps[ki]
+		var centre: Vector2 = keep.get("centre", Vector2.ZERO)
+		var yaw := float(keep.get("yaw", 0.0))
+		var half_w := maxf(float(keep.get("width", 12.0)), 1.0) * 0.5
+		var half_d := maxf(float(keep.get("depth", 10.0)), 1.0) * 0.5
+		var base_y := float(keep.get("base_y", 0.0))
+		var keep_height := maxf(float(keep.get("height", 10.0)), 3.0)
+		var top_y := base_y + keep_height
+		var batter := maxf(float(keep.get("batter", 0.0)), 0.0)
+		var x_axis := Vector2(cos(yaw), -sin(yaw))
+		var z_axis := Vector2(sin(yaw), cos(yaw))
+		var faces := [
+			[z_axis, half_d, half_w],
+			[-z_axis, half_d, half_w],
+			[x_axis, half_w, half_d],
+			[-x_axis, half_w, half_d],
+		]
+		# Two perpendicular camera-side faces carry the banners.
+		for fi in [0, 2]:
+			if placed >= 4:
+				break
+			var normal: Vector2 = faces[fi][0]
+			if normal.dot(Vector2(0.70, 0.71)) < 0.15:
+				continue
+			var face_depth := float(faces[fi][1])
+			var face_half_len := float(faces[fi][2])
+			var along := Vector2(-normal.y, normal.x)
+			var banner_height := 1.85
+			var banner_y := top_y - 0.95
+			var mid_y := banner_y - banner_height * 0.5
+			var t_mid := clampf((mid_y - base_y) / keep_height, 0.0, 1.0)
+			var inset := batter * t_mid * 0.5
+			# Exact battered face + 0.08 m proud, offset from a window column.
+			var offset := normal * (face_depth - inset + 0.08) + along * face_half_len * 0.30
+			var position := Vector3(centre.x + offset.x, banner_y, centre.y + offset.y)
+			var tilt := atan(batter * 0.5 / keep_height)
+			_hang_wall_banner(
+				position, atan2(normal.x, normal.y), -tilt,
+				primary, secondary, accent, placed
+			)
+			placed += 1
+
+	# Gatehouse fallback: hang banners on the upper outer face of each flank
+	# drum when there is no keep summary to dress.
+	if placed == 0:
+		var centroid := Vector2.ZERO
+		var anchors := 0
+		for element in elements:
+			if not (element is Dictionary):
+				continue
+			if str((element as Dictionary).get("kind", "")) != "tower":
+				continue
+			var centre: Variant = _element_centre(element as Dictionary)
+			if centre is Vector2:
+				centroid += centre as Vector2
+				anchors += 1
+		if anchors > 0:
+			centroid /= float(anchors)
+		for element in elements:
+			if placed >= 4:
+				break
+			if not (element is Dictionary):
+				continue
+			var entry: Dictionary = element
+			if str(entry.get("kind", "")) != "tower" or entry.has("plan"):
+				continue
+			var drum_centre: Variant = _element_centre(entry)
+			if not (drum_centre is Vector2):
+				continue
+			var dc: Vector2 = drum_centre
+			var outward := dc - centroid
+			if outward.length_squared() < 1e-4:
+				outward = Vector2(1.0, 0.0)
+			outward = outward.normalized()
+			var radius := maxf(float(entry.get("radius", 1.0)), 0.8)
+			var base_y := float(entry.get("base_y", 0.0))
+			var top_y := base_y + maxf(float(entry.get("height", 8.0)), 2.0)
+			var mid_y := top_y - 1.75
+			var point := dc + outward * (radius + 0.08)
+			_hang_wall_banner(
+				Vector3(point.x, mid_y, point.y),
+				atan2(outward.x, outward.y), 0.0,
+				primary, secondary, accent, placed
+			)
+			placed += 1
+
+
+## Build one hanging banner: iron crossbar with gold finials, a static cloth
+## panel (vertex-coloured heraldic banding) and a small gold lozenge.
+func _hang_wall_banner(
+	position: Vector3,
+	yaw: float,
+	tilt: float,
+	primary: Color,
+	secondary: Color,
+	accent: Color,
+	index: int
+) -> void:
+	var root := Node3D.new()
+	root.name = "WallBanner_%d" % index
+	root.position = position
+	root.rotation.y = yaw
+	root.rotation.x = tilt
+	add_child(root)
+	_detail_nodes.append(root)
+
+	var bar := CylinderMesh.new()
+	bar.top_radius = 0.035
+	bar.bottom_radius = 0.035
+	bar.height = 1.16
+	bar.radial_segments = 6
+	bar.rings = 1
+	var bar_instance := _add_mesh_instance(
+		root, bar, _iron_material, Vector3(0.0, 0.04, 0.03), "Crossbar", false
+	)
+	bar_instance.rotation.z = PI * 0.5
+	for side: float in [-1.0, 1.0]:
+		var finial := SphereMesh.new()
+		finial.radius = 0.055
+		finial.height = 0.11
+		finial.radial_segments = 6
+		finial.rings = 3
+		_add_mesh_instance(
+			root, finial, _gold_material,
+			Vector3(side * 0.58, 0.04, 0.03), "Finial", false
+		)
+
+	var cloth := _build_cloth(0.92, 1.72, primary, secondary, accent)
+	var cloth_instance := MeshInstance3D.new()
+	cloth_instance.name = "Cloth"
+	cloth_instance.mesh = cloth["mesh"]
+	cloth_instance.material_override = _cloth_material
+	cloth_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	cloth_instance.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+	# Cloth hangs downward from its top edge; centre it on the crossbar.
+	cloth_instance.position = Vector3(-0.46, -0.04, 0.02)
+	root.add_child(cloth_instance)
+
+	var lozenge := BoxMesh.new()
+	lozenge.size = Vector3(0.20, 0.20, 0.03)
+	var lozenge_instance := _add_mesh_instance(
+		root, lozenge, _gold_material, Vector3(0.0, -0.86, 0.055), "Emblem", false
+	)
+	lozenge_instance.rotation.z = PI * 0.25
 
 
 # ---------------------------------------------------------------------------
@@ -1292,6 +1648,7 @@ func _collect_towers(elements: Array) -> Array:
 			"plan": str(element.get("plan", "round")),
 			"orientation_deg": float(element.get("orientation_deg", 0.0)),
 			"batter": maxf(float(element.get("batter", 0.0)), 0.0),
+			"thickness": maxf(float(element.get("thickness", 1.3)), 0.4),
 		})
 	return towers
 
@@ -1698,7 +2055,7 @@ func _add_architectural_windows(towers: Array, keeps: Array, elements: Array) ->
 				# Square towers have 4 flat cardinal faces at +/-U, +/-V rotated
 				# by orientation_deg; place one centered window per face, flush
 				# against the battered flat face (never at random circle angles).
-				var face_dist := maxf(r_out - 0.01, 0.7)
+				var face_dist := maxf(r_out - 0.02, 0.7)
 				for fi in range(4):
 					var angle := orient_rad + float(fi) * (PI * 0.5)
 					var dir := Vector2(cos(angle), sin(angle))
@@ -1710,6 +2067,37 @@ func _add_architectural_windows(towers: Array, keeps: Array, elements: Array) ->
 					var lit := ((ti * 7 + li * 5 + fi * 3) % 10) < 6
 					_add_window_assembly(kit, position, atan2(dir.x, dir.y), lit, false, index)
 					index += 1
+				continue
+			if plan == "d_shaped":
+				# D-shaped towers have a curved front semicircle (u >= 0, local
+				# angle in [-PI/2, +PI/2]) and a flat rear gorge wall at u = -thickness.
+				# Never place windows on the missing back semicircle!
+				var sagitta_d := (0.86 * 0.86) / maxf(8.0 * r_out, 1.0)
+				var arc_r := maxf(r_out - sagitta_d * 0.5, 0.7)
+				for di in range(3):
+					var local_a := (float(di) - 1.0) * (PI * 0.30)
+					var angle := orient_rad + local_a
+					var dir := Vector2(cos(angle), sin(angle))
+					var position := Vector3(
+						centre.x + dir.x * arc_r,
+						levels[li],
+						centre.y + dir.y * arc_r
+					)
+					var lit := ((ti * 7 + li * 5 + di * 3) % 10) < 6
+					_add_window_assembly(kit, position, atan2(dir.x, dir.y), lit, false, index)
+					index += 1
+				# One centered window on the flat rear gorge wall at u = -thickness.
+				var rear_dist := maxf(float(tower.get("thickness", 1.3)) - 0.02, 0.4)
+				var rear_dir := Vector2(-cos(orient_rad), -sin(orient_rad))
+				var rear_pos := Vector3(
+					centre.x + rear_dir.x * rear_dist,
+					levels[li],
+					centre.y + rear_dir.y * rear_dist
+				)
+				_add_window_assembly(
+					kit, rear_pos, atan2(rear_dir.x, rear_dir.y), (li % 2) == 0, false, index
+				)
+				index += 1
 				continue
 			var count := 4 + (ti + li) % 3
 			# Deterministic bearing so neighbouring drums never align their

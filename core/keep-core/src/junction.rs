@@ -14,10 +14,11 @@
 //!
 //! Two details keep the seams watertight:
 //!
-//! * The higher-priority wall of an angled wall-to-wall corner is extended
-//!   slightly past the shared endpoint so the outer mitre is solid; the lower
-//!   wall is trimmed to the incumbent's *course-elevation* face with a small
-//!   tuck-in so no daylight opens between the two runs.
+//! * An angled wall-to-wall corner is a true mitre: both walls terminate on the
+//!   one plane where their outer faces and inner faces intersect, so neither
+//!   wall sticks past the other as a flat butt-end. The corner stone of each
+//!   wall is emitted as a trapezoidal quoin whose two faces end at their exact
+//!   per-elevation intersections.
 //! * Wall-to-tower trims are solved independently at the wall's two faces and
 //!   at the course bottom/top, producing a trapezoidal seam quoin. The trim is
 //!   pushed a little into the tower shell so the flat tower facets never show a
@@ -36,6 +37,15 @@ pub const SEAM_TOLERANCE_MM: i64 = 2;
 pub const SEAM_TUCK_MM: i64 = 20;
 /// How far a wall is pushed into a tower shell to hide its faceted surface.
 pub const TOWER_BURY_MM: i64 = 40;
+/// Two wall endpoints closer than this are treated as the same corner.
+pub const ENDPOINT_TOLERANCE_MM: i64 = 80;
+/// Walls meeting at a smaller sine than this are treated as parallel: no
+/// meaningful mitre plane exists, so they keep the flat run cut.
+const MIN_MITRE_SIN: f64 = 0.15;
+/// A face intersection is clamped this many half-widths either side of the
+/// shared endpoint so a near-parallel or extremely acute corner can never
+/// produce a runaway spike.
+const MITRE_CLAMP_HALF_WIDTHS: f64 = 2.4;
 
 /// Relative priority of an element kind. Higher wins.
 fn kind_priority(element: &Element) -> i32 {
@@ -191,6 +201,163 @@ fn wall_frame(wall: &BatteredWall) -> Option<([f64; 2], [f64; 2], f64)> {
     Some((dir, [-dir[1], dir[0]], len))
 }
 
+/// True when two plan points coincide within [`ENDPOINT_TOLERANCE_MM`].
+fn endpoints_near(a: [i64; 2], b: [i64; 2]) -> bool {
+    let dx = a[0] as i128 - b[0] as i128;
+    let dz = a[1] as i128 - b[1] as i128;
+    let tol = ENDPOINT_TOLERANCE_MM as i128;
+    dx * dx + dz * dz <= tol * tol
+}
+
+/// True when a round tower (or a gatehouse flank tower) covers `point`, which
+/// means the endpoint belongs to a tower junction and must not be mitred.
+fn tower_covers_point(document: &CastleDocument, point: [i64; 2], terrain: &SiteTerrain) -> bool {
+    let covers = |tower: &RoundTower| -> bool {
+        let (foundation_y, _, _) = tower_elevations(tower, terrain);
+        let radius = tower_outer_radius_at(tower, terrain, foundation_y) as f64
+            + ENDPOINT_TOLERANCE_MM as f64;
+        let dx = point[0] as f64 - tower.centre_mm[0] as f64;
+        let dz = point[1] as f64 - tower.centre_mm[1] as f64;
+        dx * dx + dz * dz <= radius * radius
+    };
+    document.elements().any(|element| match element {
+        Element::RoundTower(tower) => covers(tower),
+        Element::Gatehouse(gatehouse) => gatehouse.flank_towers().iter().any(&covers),
+        _ => false,
+    })
+}
+
+/// The neighbouring wall that forms a true mitred corner with `wall` at its
+/// forward (`end`) or backward (`start`) endpoint. Only angled wall-to-wall
+/// corners with no tower on the shared endpoint qualify; ties are broken by
+/// the lower [`ElementId`] so the choice is deterministic.
+fn mitre_partner<'a>(
+    document: &'a CastleDocument,
+    wall: &BatteredWall,
+    forward: bool,
+    terrain: &SiteTerrain,
+) -> Option<&'a BatteredWall> {
+    let (dir, _, _) = wall_frame(wall)?;
+    let shared = if forward { wall.end_mm } else { wall.start_mm };
+    let mut best: Option<&BatteredWall> = None;
+    for element in document.elements() {
+        let Element::BatteredWall(other) = element else {
+            continue;
+        };
+        if other.id == wall.id {
+            continue;
+        }
+        let Some((odir, _, _)) = wall_frame(other) else {
+            continue;
+        };
+        if !(endpoints_near(shared, other.start_mm) || endpoints_near(shared, other.end_mm)) {
+            continue;
+        }
+        if (dir[0] * odir[1] - dir[1] * odir[0]).abs() < MIN_MITRE_SIN {
+            continue;
+        }
+        if best.is_none_or(|b| other.id < b.id) {
+            best = Some(other);
+        }
+    }
+    // Only pay for the tower footprint test when a corner actually exists.
+    let best = best?;
+    if tower_covers_point(document, shared, terrain) {
+        return None;
+    }
+    Some(best)
+}
+
+/// The mitre partners at a wall's `(backward, forward)` endpoints, resolved
+/// once per course so the per-element junction loops stay linear.
+fn mitre_partner_ids(
+    document: &CastleDocument,
+    wall: &BatteredWall,
+    terrain: &SiteTerrain,
+) -> (Option<ElementId>, Option<ElementId>) {
+    (
+        mitre_partner(document, wall, false, terrain).map(|other| other.id),
+        mitre_partner(document, wall, true, terrain).map(|other| other.id),
+    )
+}
+
+/// The exact run positions where a wall's four course corners terminate on a
+/// mitre plane shared with a neighbouring wall.
+///
+/// The four `corners` are the run coordinates of the end corners `(d0,y0)`,
+/// `(d1,y0)`, `(d0,y1)`, `(d1,y1)`. Each face ends where its own plane crosses
+/// the neighbour's matching (outward or inward) face plane, so both walls
+/// share one continuous, watertight cut plane from foundation to parapet.
+#[derive(Clone, Copy, Debug)]
+pub struct WallMitre {
+    pub forward: bool,
+    pub corners: [i64; 4],
+}
+
+/// Resolve the mitre profile for one end of `wall` against the neighbour that
+/// shares that endpoint. Returns `None` when the end is not a wall-to-wall
+/// mitre (tower junction, near-parallel run or a free end).
+#[allow(clippy::too_many_arguments)]
+pub fn wall_mitre_at(
+    document: &CastleDocument,
+    wall: &BatteredWall,
+    forward: bool,
+    d0_bot: i64,
+    d1_bot: i64,
+    d0_top: i64,
+    d1_top: i64,
+    y0: i64,
+    y1: i64,
+    terrain: &SiteTerrain,
+) -> Option<WallMitre> {
+    let (dir, right, _) = wall_frame(wall)?;
+    let other = mitre_partner(document, wall, forward, terrain)?;
+    let (odir, oright, _) = wall_frame(other)?;
+    let shared = if forward { wall.end_mm } else { wall.start_mm };
+    let other_shares_start = endpoints_near(shared, other.start_mm);
+
+    let endpoint_run = if forward {
+        wall.length_mm() as f64
+    } else {
+        0.0
+    };
+    let mut corners = [0i64; 4];
+    for (index, (d, y)) in [(d0_bot, y0), (d1_bot, y0), (d0_top, y1), (d1_top, y1)]
+        .into_iter()
+        .enumerate()
+    {
+        // Signed side of this face relative to travel *through* the corner:
+        // approach along this wall, then leave along the neighbour. Faces on
+        // the same side of that continuous path are the ones that mitre.
+        let side = if forward { d } else { -d };
+        let neighbour_offset = if other_shares_start { side } else { -side };
+        let neighbour_half = wall_half_width_at(other, terrain, y) as f64;
+        let neighbour_d = if neighbour_offset >= 0 {
+            neighbour_half
+        } else {
+            -neighbour_half
+        };
+        // Solve `start + dir*a + right*d = other.start + odir*b + oright*nd`.
+        let rhs = [
+            other.start_mm[0] as f64 - wall.start_mm[0] as f64 + oright[0] * neighbour_d
+                - right[0] * d as f64,
+            other.start_mm[1] as f64 - wall.start_mm[1] as f64 + oright[1] * neighbour_d
+                - right[1] * d as f64,
+        ];
+        let denom = dir[0] * odir[1] - dir[1] * odir[0];
+        if denom.abs() < 1.0e-9 {
+            return None;
+        }
+        let a = (rhs[0] * odir[1] - rhs[1] * odir[0]) / denom;
+        let max_half = wall_half_width_at(wall, terrain, y)
+            .max(wall_half_width_at(other, terrain, y))
+            .max(1) as f64;
+        let cap = (max_half * MITRE_CLAMP_HALF_WIDTHS).max(1_000.0);
+        corners[index] = round(a.clamp(endpoint_run - cap, endpoint_run + cap)) as i64;
+    }
+    Some(WallMitre { forward, corners })
+}
+
 /// How far a wall must be extended past each end so an angled corner with a
 /// lower-priority wall is completely closed with solid masonry.
 ///
@@ -206,12 +373,8 @@ pub fn wall_corner_extensions(
     let Some((dir, _, _)) = wall_frame(wall) else {
         return (0, 0);
     };
-    const ENDPOINT_TOLERANCE_MM: i64 = 60;
-    let near = |a: [i64; 2], b: [i64; 2]| -> bool {
-        let dx = a[0] as i128 - b[0] as i128;
-        let dz = a[1] as i128 - b[1] as i128;
-        dx * dx + dz * dz <= (ENDPOINT_TOLERANCE_MM as i128) * (ENDPOINT_TOLERANCE_MM as i128)
-    };
+    let near = |a: [i64; 2], b: [i64; 2]| -> bool { endpoints_near(a, b) };
+    let (mitre_start, mitre_end) = mitre_partner_ids(document, wall, terrain);
 
     let mut extend_start = 0i64;
     let mut extend_end = 0i64;
@@ -222,13 +385,18 @@ pub fn wall_corner_extensions(
         if other.id == wall.id || !wall_outranks(wall, element) {
             continue;
         }
+        // A true mitred corner terminates both walls on the same plane; no
+        // butt-end extension is wanted there.
+        if mitre_start == Some(other.id) || mitre_end == Some(other.id) {
+            continue;
+        }
         let Some((odir, _, _)) = wall_frame(other) else {
             continue;
         };
         // Near-parallel walls have no meaningful mitre; extending them would
         // create a long, spurious protrusion instead of closing a corner.
         let sin_theta = (dir[0] * odir[1] - dir[1] * odir[0]).abs();
-        if sin_theta < 0.15 {
+        if sin_theta < MIN_MITRE_SIN {
             continue;
         }
         let other_half = wall_half_width_at(other, terrain, y0)
@@ -269,6 +437,7 @@ pub fn wall_course_intervals(
     let Some((dir, right, _)) = wall_frame(wall) else {
         return Vec::new();
     };
+    let (mitre_start, mitre_end) = mitre_partner_ids(document, wall, terrain);
     let mut allowed = vec![(run_start, run_end)];
 
     for element in document.elements() {
@@ -299,6 +468,11 @@ pub fn wall_course_intervals(
                 }
             }
             Element::BatteredWall(other) => {
+                // A mitred corner is laid out by `wall_mitre_at`; trimming it
+                // against the partner would shear the shared plane open.
+                if mitre_start == Some(other.id) || mitre_end == Some(other.id) {
+                    continue;
+                }
                 if let Some((lo, hi)) = blocked_by_wall(
                     document, wall, dir, right, d0_bot, d1_bot, run_start, run_end, y0, y1, other,
                     terrain,
@@ -577,10 +751,7 @@ pub struct WallSeam {
 }
 
 fn endpoints_touch(a: [i64; 2], b: [i64; 2]) -> bool {
-    let dx = a[0] as i128 - b[0] as i128;
-    let dz = a[1] as i128 - b[1] as i128;
-    const TOL: i128 = 60;
-    dx * dx + dz * dz <= TOL * TOL
+    endpoints_near(a, b)
 }
 
 /// Resolve the mitre profiles for a lower-priority wall whose ends meet
@@ -602,6 +773,7 @@ pub fn wall_seams(
     let Some((dir, right, _)) = wall_frame(wall) else {
         return seams;
     };
+    let (mitre_start, mitre_end) = mitre_partner_ids(document, wall, terrain);
     for forward in [true, false] {
         let mut best: Option<(ElementId, WallSeam)> = None;
         for element in document.elements() {
@@ -612,6 +784,11 @@ pub fn wall_seams(
                 continue;
             };
             if other.id == wall.id {
+                continue;
+            }
+            // Mitred corners are dressed by `wall_mitre_at` for *both* walls;
+            // a one-sided incumbent-face seam would double-cut the mitre.
+            if mitre_start == Some(other.id) || mitre_end == Some(other.id) {
                 continue;
             }
             let shares = if forward {
@@ -892,6 +1069,69 @@ mod tests {
         ));
         assert_eq!(higher_priority(&doc, 1, 2), Some(2));
         assert_eq!(higher_priority(&doc, 1, 3), Some(1));
+    }
+
+    #[test]
+    fn angled_wall_corner_resolves_a_shared_mitre_instead_of_extending() {
+        let terrain = SiteTerrain::m0a_promontory();
+        let mut doc = CastleDocument::new();
+        let a = BatteredWall::new(1, "a", [0, 0], [10_000, 0], 9_000, 2_000);
+        let b = BatteredWall::new(2, "b", [0, 0], [0, 10_000], 8_000, 2_000);
+        doc.add_wall(a.clone());
+        doc.add_wall(b.clone());
+        let (_, plinth_a, top_a) = wall_elevations(&a, &terrain);
+        let (_, plinth_b, top_b) = wall_elevations(&b, &terrain);
+        let y = (plinth_a.max(plinth_b) + 500).min(top_a.min(top_b) - 500);
+        let half_a = wall_half_width_at(&a, &terrain, y).max(1);
+        let half_b = wall_half_width_at(&b, &terrain, y).max(1);
+
+        // A mitred corner needs no butt-end extension at all.
+        assert_eq!(wall_corner_extensions(&doc, &a, y, y, &terrain), (0, 0));
+        assert_eq!(wall_corner_extensions(&doc, &b, y, y, &terrain), (0, 0));
+
+        let ma = wall_mitre_at(
+            &doc, &a, false, -half_a, half_a, -half_a, half_a, y, y, &terrain,
+        )
+        .expect("wall a mitre");
+        let mb = wall_mitre_at(
+            &doc, &b, false, -half_b, half_b, -half_b, half_b, y, y, &terrain,
+        )
+        .expect("wall b mitre");
+
+        // The outer face runs back past the corner and the inner face stops
+        // short of it, which is exactly a mitre.
+        assert!(ma.corners[0] < 0 && ma.corners[1] > 0, "{:?}", ma.corners);
+        assert!(mb.corners[0] > 0 && mb.corners[1] < 0, "{:?}", mb.corners);
+
+        // Both walls must land on the same two world-space plane endpoints.
+        let point = |wall: &BatteredWall, run: i64, d: i64| -> [i64; 2] {
+            let (dir, right, _) = wall_frame(wall).unwrap();
+            [
+                round(wall.start_mm[0] as f64 + dir[0] * run as f64 + right[0] * d as f64) as i64,
+                round(wall.start_mm[1] as f64 + dir[1] * run as f64 + right[1] * d as f64) as i64,
+            ]
+        };
+        let a_faces = [
+            point(&a, ma.corners[0], -half_a),
+            point(&a, ma.corners[1], half_a),
+        ];
+        let b_faces = [
+            point(&b, mb.corners[0], -half_b),
+            point(&b, mb.corners[1], half_b),
+        ];
+        let near = |p: [i64; 2], q: [i64; 2]| -> bool {
+            (p[0] - q[0]).abs() <= 2 && (p[1] - q[1]).abs() <= 2
+        };
+        assert!(
+            (near(a_faces[0], b_faces[0]) && near(a_faces[1], b_faces[1]))
+                || (near(a_faces[0], b_faces[1]) && near(a_faces[1], b_faces[0])),
+            "mitre planes differ: {a_faces:?} vs {b_faces:?}"
+        );
+
+        // The old incumbent-face seam must not also cut this corner.
+        let d0 = -half_a;
+        let d1 = half_a;
+        assert!(wall_seams(&doc, &b, d0, d1, d0, d1, y, y, &terrain).is_empty());
     }
 
     #[test]

@@ -37,7 +37,11 @@ uniform int material_palette = 0;
 uniform vec4 brick_light : source_color = vec4(0.56, 0.24, 0.17, 1.0);
 uniform vec4 brick_warm : source_color = vec4(0.48, 0.20, 0.14, 1.0);
 uniform vec4 brick_cool : source_color = vec4(0.42, 0.17, 0.13, 1.0);
-uniform vec4 brick_mortar : source_color = vec4(0.76, 0.72, 0.65, 1.0);
+// Aged warm lime-sand mortar. The old near-white 0.76 grid drew stark white
+// lines between every brick (and read as toy-like brickwork up close); real
+// Baltic brick sits in a sandy, ochre-grey lime bed that is barely lighter
+// than the brick itself.
+uniform vec4 brick_mortar : source_color = vec4(0.54, 0.46, 0.36, 1.0);
 // --- Nordic grey-rose granite palette (material_palette == 2) ----------
 // Cool weathered Bohus granite ashlar with warm feldspar and dark biotite.
 uniform vec4 granite_light : source_color = vec4(0.46, 0.48, 0.50, 1.0);
@@ -201,7 +205,7 @@ vec3 stone_micro_normal(vec3 wp, vec3 wn, float footprint) {
 //   * damp darkening in the lowest ~2 m, strongest where the wall meets soil;
 //   * a cool, faintly mossy cast on north-facing masonry;
 //   * a warm fresh-mortar blush just behind the active construction lift.
-vec3 weathered_stone(vec3 albedo, vec3 wp, vec3 wn, float fresh_lift, out float contact_ao) {
+vec3 weathered_stone(vec3 albedo, vec3 wp, vec3 wn, float fresh_lift, out float contact_ao, float lichen_scale) {
 	float above_base = max(wp.y - wet_base_y, 0.0);
 	float damp = 1.0 - smoothstep(0.0, damp_height, above_base);
 	float north = smoothstep(0.0, 0.75, -wn.z);
@@ -288,10 +292,13 @@ vec3 weathered_stone(vec3 albedo, vec3 wp, vec3 wn, float fresh_lift, out float 
 	// Subtle sun-bleached stone lift on the tall upper walls above ~6 m.
 	albedo *= mix(1.0, 1.06, smoothstep(6.0, 10.0, above_base));
 	// Pale lichen speckle gathers on the sunlit upper courses, never a flat
-	// pasted band: the FBM field breaks it into organic colonies.
+	// pasted band: the FBM field breaks it into organic colonies. Phase 12B:
+	// lichen_scale < 1 (brick and dressed trim) turns the old chalky white
+	// "bird-dropping" blotches into soft olive-grey moss/soot weathering.
 	float lichen_field = fbm3(wp * 1.7 + vec3(21.3, 6.1, 3.7));
-	float pale_lichen = smoothstep(0.62, 0.80, lichen_field) * bleached * weather;
-	albedo = mix(albedo, vec3(0.66, 0.68, 0.60), pale_lichen * 0.26);
+	float pale_lichen = smoothstep(0.62, 0.80, lichen_field) * bleached * weather * lichen_scale;
+	vec3 lichen_tone = mix(vec3(0.66, 0.68, 0.60), vec3(0.38, 0.41, 0.33), 1.0 - clamp(lichen_scale, 0.0, 1.0));
+	albedo = mix(albedo, lichen_tone, pale_lichen * 0.26);
 	// Strong 0.0-2.0 m ground-contact AO band so walls sit with weighty contact
 	// shadow on the terrain, not floating above it.
 	contact_ao = mix(0.54, 1.0, smoothstep(0.0, 2.0, above_base));
@@ -349,16 +356,63 @@ vec3 palette_mortar() {
 // screen-door aliasing at every distance (including grazing rear walls).
 const vec2 ASHLAR_TEX_SCALE = vec2(1.0 / 10.5, 1.0 / 7.0);
 
+// --- Phase 12B: triplanar sharpness -------------------------------------
+// Exponent 16.0 keeps oblique 45-degree star-bastion facets locked to ONE
+// dominant projection. At the old 6.0 the .zy and .xy projections blended
+// 50/50 there, ghosting two crossed stone grids into vertical/diagonal
+// striping. Straight walls are unaffected (weights stay ~1.0/0.0).
 vec3 ashlar_triplanar_weights(vec3 wn) {
-	vec3 w = pow(abs(wn), vec3(6.0));
+	vec3 w = pow(abs(wn), vec3(16.0));
 	return w / max(w.x + w.y + w.z, 1e-5);
+}
+
+// --- Phase 12B: per-course running-bond randomiser ----------------------
+// The ashlar map holds exactly 6 stone courses per 7.0 m tile, so its mortar
+// grooves sit at uv.y = k / 6 and the tile repeats every 10.5 m x 7.0 m. That
+// fixed running bond is what stamped the visible 45-degree diagonal repeating
+// lines across Bohus's 35 m curtain walls.
+//
+// Shifting U by a hash of the *absolute* course index re-staggers every
+// course's vertical joints. A purely horizontal shift can never move a
+// horizontal mortar groove, so the shift stays perfectly continuous along the
+// course and lands exactly on the texture's own course boundaries: no seams.
+// The course index is unbounded world space (not the wrapped tile index), so
+// it never repeats and the diagonal band cannot re-form. Gradients are always
+// taken from the UNJITTERED UVs and handed to textureGrad, so the mip level
+// never jumps at a course boundary (zero mip-seam artifacts).
+float ashlar_course_phase(float uv_y) {
+	float course_index = floor(uv_y * 6.0);
+	return hash21(vec2(course_index, 3.7));
+}
+
+vec2 ashlar_course_shift(vec2 uv, float amount) {
+	return uv + vec2(ashlar_course_phase(uv.y) * amount, 0.0);
+}
+
+// Explicit-gradient taps preserve the old 0.55 (detail) and 0.65 (normal)
+// mip bias by scaling the footprint gradients (2^bias).
+vec4 sample_ashlar_detail(vec2 uv, float amount) {
+	vec2 shadow = ashlar_course_shift(uv, amount);
+	vec2 ddx = dFdx(uv) * 1.46;
+	vec2 ddy = dFdy(uv) * 1.46;
+	return textureGrad(ashlar_detail_tex, shadow, ddx, ddy);
+}
+
+vec3 sample_ashlar_normal(vec2 uv, float amount) {
+	vec2 shadow = ashlar_course_shift(uv, amount);
+	vec2 ddx = dFdx(uv) * 1.57;
+	vec2 ddy = dFdy(uv) * 1.57;
+	return textureGrad(ashlar_normal_tex, shadow, ddx, ddy).xyz * 2.0 - 1.0;
 }
 
 vec4 triplanar_ashlar_detail(vec3 wp, vec3 wn) {
 	vec3 w = ashlar_triplanar_weights(wn);
-	vec4 dx = texture(ashlar_detail_tex, wp.zy * ASHLAR_TEX_SCALE, 0.55);
-	vec4 dy = texture(ashlar_detail_tex, wp.xz * ASHLAR_TEX_SCALE, 0.55);
-	vec4 dz = texture(ashlar_detail_tex, wp.xy * ASHLAR_TEX_SCALE, 0.55);
+	// Near-horizontal parapet tops keep the plain tiled flagstone: a phase
+	// shift there would read as 1.17 m stripes across the walkway.
+	float jitter = 1.0 - smoothstep(0.65, 0.85, abs(wn.y));
+	vec4 dx = sample_ashlar_detail(wp.zy * ASHLAR_TEX_SCALE, jitter);
+	vec4 dy = sample_ashlar_detail(wp.xz * ASHLAR_TEX_SCALE, jitter);
+	vec4 dz = sample_ashlar_detail(wp.xy * ASHLAR_TEX_SCALE, jitter);
 	return dx * w.x + dy * w.y + dz * w.z;
 }
 
@@ -367,9 +421,10 @@ vec4 triplanar_ashlar_detail(vec3 wp, vec3 wn) {
 // normal, so every stone course and beveled block edge carries real relief.
 vec3 triplanar_ashlar_normal(vec3 wp, vec3 wn) {
 	vec3 w = ashlar_triplanar_weights(wn);
-	vec3 nx = texture(ashlar_normal_tex, wp.zy * ASHLAR_TEX_SCALE, 0.65).xyz * 2.0 - 1.0;
-	vec3 ny = texture(ashlar_normal_tex, wp.xz * ASHLAR_TEX_SCALE, 0.65).xyz * 2.0 - 1.0;
-	vec3 nz = texture(ashlar_normal_tex, wp.xy * ASHLAR_TEX_SCALE, 0.65).xyz * 2.0 - 1.0;
+	float jitter = 1.0 - smoothstep(0.65, 0.85, abs(wn.y));
+	vec3 nx = sample_ashlar_normal(wp.zy * ASHLAR_TEX_SCALE, jitter);
+	vec3 ny = sample_ashlar_normal(wp.xz * ASHLAR_TEX_SCALE, jitter);
+	vec3 nz = sample_ashlar_normal(wp.xy * ASHLAR_TEX_SCALE, jitter);
 	nx = vec3(nx.xy + wn.zy, abs(nx.z) * wn.x);
 	ny = vec3(ny.xy + wn.xz, abs(ny.z) * wn.y);
 	nz = vec3(nz.xy + wn.xy, abs(nz.z) * wn.z);
@@ -584,6 +639,12 @@ void fragment() {
 		float cell_bright = mix(1.0 + (h_bright - 0.5) * bright_amp, 1.0, far_soft);
 		float course_var = 1.0 + (hash21(vec2(row, 7.0)) - 0.5) * course_amp;
 		float view_dist = length(wp - CAMERA_POSITION_WORLD);
+		// Phase 12B: beyond 35..80 m the per-virtual-block tint/seed variation
+		// dissolves into broad world-space mottling, so a distant curtain wall
+		// reads as organic weathered stone instead of repeating running-bond
+		// bands. Close towers keep their crisp dressed ashlar.
+		float far_organic = smoothstep(35.0, 80.0, view_dist);
+		cell_tint = mix(cell_tint, 0.5, far_organic);
 		float granite_mean_blend = (material_palette == 2)
 			? smoothstep(40.0, 120.0, view_dist) * 0.85
 			: 0.0;
@@ -599,6 +660,14 @@ void fragment() {
 		vec3 stone = mix(pal_cool, pal_warm, smoothstep(0.12, 0.92, cell_tint));
 		stone = mix(pal_light, stone, 0.55);
 		stone *= cell_bright * course_var;
+		if (material_palette == 1) {
+			// Baltic brick: per-brick fired hue drift. Sun-baked ochre/terracotta
+			// bricks against dark clinker bricks, so the wall never reads as one
+			// flat toy red (or, on the trim pass, as flat pale grey blocks).
+			float brick_hue = h_tint;
+			stone = mix(stone, stone * vec3(1.14, 1.03, 0.86), smoothstep(0.55, 0.95, brick_hue) * 0.45);
+			stone = mix(stone, stone * vec3(0.86, 0.93, 1.03), smoothstep(0.55, 0.95, 1.0 - brick_hue) * 0.35);
+		}
 		// With mipmapped ashlar textures active the detail map already carries
 		// mineral grain; halve the procedural grain so the two never double up
 		// into a fine dotted/flickery pattern on close towers and window
@@ -621,6 +690,12 @@ void fragment() {
 
 		vec3 granite_mean = mix(pal_light, mix(pal_warm, pal_cool, 0.5), 0.5);
 		stone = mix(stone, granite_mean, granite_mean_blend);
+		// Broad organic world-space mottling replaces the block variation at
+		// distance (~7 m cells at fbm3(wp * 0.14)): weathered granite, not tiles.
+		if (far_organic > 0.001) {
+			float organic = fbm3(wp * 0.14 + vec3(11.3, 5.1, 2.7));
+			stone = mix(stone, stone * mix(0.80, 1.18, organic), far_organic * 0.60);
+		}
 
 		vec3 joint = pal_mortar * (0.85 + 0.30 * patches);
 		// LOD shells keep the roof-tile flag in CUSTOM0.a. Roofs take the exact
@@ -631,7 +706,9 @@ void fragment() {
 		if (is_roof) {
 			albedo = roof_albedo(cell_tint, hash21(cell + vec2(11.9, 5.3)), grain_mix, patches, wp, roof_rough);
 		} else {
-			albedo = mix(stone, joint, mortar * 0.78);
+			// Aged lime-sand brick mortar instead of a stark white grid.
+			float mortar_amt = material_palette == 1 ? 0.62 : 0.78;
+			albedo = mix(stone, joint, mortar * mortar_amt);
 		}
 		if (ashlar_surface) {
 			// Mipmapped stone detail: G = mortar/crevice (vertical walls only so
@@ -650,7 +727,18 @@ void fragment() {
 			albedo *= mix(0.84, 1.04, patches);
 		}
 		float contact_ao = 1.0;
-		albedo = weathered_stone(albedo, wp, wn, fresh_lift, contact_ao);
+		// Brick and dressed trim keep soft olive moss/soot weathering instead
+		// of chalky white lichen blotches.
+		float lichen_amt = material_palette == 1 ? 0.35 : 1.0;
+		albedo = weathered_stone(albedo, wp, wn, fresh_lift, contact_ao, lichen_amt);
+		if (is_roof) {
+			// Soft, broad weathered moss and soot on the tiles: the old pale
+			// speckle read as bird droppings scattered over brick and slate.
+			float soot = smoothstep(0.42, 0.84, fbm3(wp * 0.22 + vec3(5.3, 2.1, 8.9)));
+			albedo = mix(albedo, albedo * vec3(0.76, 0.78, 0.72), soot * 0.34);
+			float tile_moss = smoothstep(0.54, 0.88, fbm3(wp * 0.13 + vec3(13.7, 4.2, 1.5)));
+			albedo = mix(albedo, vec3(0.15, 0.17, 0.11), tile_moss * 0.30);
+		}
 
 		// --- Softened 90-degree architectural corners (edge wear) ---------
 		// Screen-space normal curvature peaks on sharp arrises (merlons,
@@ -703,6 +791,15 @@ void fragment() {
 	// per-block dimensions. Roof tiles encode their height as a negative value,
 	// so read the magnitude and keep the sign as an explicit roof flag.
 	float block_height_m = abs(custom.a);
+	// --- Phase 12B: M2 Baltic dressed limestone trim ---------------------
+	// A Baltic curtain wall is 280 mm brick courses and the keep is 430 mm
+	// ashlar courses, while parapet merlons and coping stones are 700-1400 mm
+	// tall dressed limestone blocks. Height is therefore the reliable
+	// discriminator: anything above 0.60 m is trim, everything else stays brick.
+	// Trim gets the warm-cream weathered limestone treatment instead of the
+	// brick palette, which is what made the merlons read as flat pale cubes.
+	bool brickwork = material_palette == 1;
+	bool dressed_trim = brickwork && block_height_m > 0.60;
 	float dims_valid = step(0.001, custom.b) * step(0.001, block_height_m);
 	vec2 block_size_m = mix(vec2(0.40, 0.25), vec2(custom.b, block_height_m), dims_valid);
 	vec2 edge_uv = min(uv, vec2(1.0) - uv);
@@ -785,6 +882,10 @@ void fragment() {
 	float cam_dist = length(wp - CAMERA_POSITION_WORLD);
 	float normal_dist_fade = 1.0 - smoothstep(26.0, 58.0, cam_dist);
 	float grain_dist_fade = 1.0 - smoothstep(35.0, 75.0, cam_dist);
+	// Phase 12B: beyond 35..80 m per-block tint/seed variation dissolves into
+	// broad world-space mottling so distant curtain walls read as weathered
+	// granite instead of repeating diagonal running-bond bands.
+	float far_organic = smoothstep(35.0, 80.0, cam_dist);
 	if (ashlar_surface) {
 		// Real mipmapped course/bevel relief. Upward-facing parapet tops get a
 		// much gentler 0.22 strength so coping stays crisp with zero
@@ -819,6 +920,8 @@ void fragment() {
 	// both palettes) so individual 0.5 m blocks no longer read as a pixel
 	// checkerboard around curved tower drums at 30-60 m.
 	tint = mix(0.5, tint, 0.12);
+	// Distance also retires the remaining per-block tint drift entirely.
+	tint = mix(tint, 0.5, far_organic);
 	float seed = clamp(v_color.a, 0.0, 1.0);
 	// Per-block brightness and course banding are reduced to whisper-quiet
 	// amplitudes: the checkerboard is gone, and the broad world-space mineral
@@ -834,11 +937,28 @@ void fragment() {
 	vec3 pal_warm = palette_warm();
 	vec3 pal_cool = palette_cool();
 	vec3 pal_mortar = palette_mortar();
+	if (dressed_trim) {
+		// Warm-cream weathered limestone trim. Pushing the brick palette aside
+		// is what stops M2 Baltic merlons and copings reading as flat pale
+		// cubes: they get real ashlar texture and a warm stone tone instead.
+		pal_light = mix(stone_light.rgb, vec3(0.74, 0.69, 0.56), 0.45);
+		pal_warm = mix(stone_warm.rgb, vec3(0.66, 0.58, 0.43), 0.45);
+		pal_cool = mix(stone_cool.rgb, vec3(0.55, 0.56, 0.50), 0.45);
+		pal_mortar = vec3(0.44, 0.40, 0.32);
+	}
 
 	vec3 stone = mix(pal_cool, pal_warm, smoothstep(0.12, 0.92, tint));
 	stone = mix(pal_light, stone, 0.55);
 	stone *= 1.0 + (seed - 0.5) * bright_amp;
 	stone *= course_var;
+	if (brickwork && !dressed_trim) {
+		// Baltic brick: per-brick fired hue drift (sun-baked ochre and terracotta
+		// against dark clinker bricks) so the wall never reads as one flat,
+		// toy-like red.
+		float brick_hue = seed;
+		stone = mix(stone, stone * vec3(1.16, 1.04, 0.84), smoothstep(0.55, 0.95, brick_hue) * 0.45);
+		stone = mix(stone, stone * vec3(0.84, 0.92, 1.04), smoothstep(0.55, 0.95, 1.0 - brick_hue) * 0.35);
+	}
 	// With mipmapped ashlar textures active the detail map already carries
 	// mineral grain; halve the procedural grain so the two never double up into
 	// a fine dotted/flickery pattern on close towers and window surrounds.
@@ -860,9 +980,18 @@ void fragment() {
 
 	vec3 granite_mean = mix(pal_light, mix(pal_warm, pal_cool, 0.5), 0.5);
 	stone = mix(stone, granite_mean, granite_mean_blend);
+	// Broad organic world-space mottling replaces the block variation at
+	// distance (~7 m cells): weathered granite rather than a repeating tiled
+	// running bond.
+	if (far_organic > 0.001) {
+		float organic = fbm3(wp * 0.14 + vec3(11.3, 5.1, 2.7));
+		stone = mix(stone, stone * mix(0.80, 1.18, organic), far_organic * 0.60);
+	}
 
 	vec3 joint = pal_mortar * (0.85 + 0.30 * patches_mix);
-	vec3 albedo = mix(stone, joint, mortar * 0.78);
+	// Aged lime-sand brick mortar instead of a stark white grid.
+	float mortar_amt = brickwork && !dressed_trim ? 0.62 : 0.78;
+	vec3 albedo = mix(stone, joint, mortar * mortar_amt);
 
 	// Explicit roof flag: only blocks the generator tagged as slate carry the
 	// negative encoded height. Short bricks and gatehouse courses stay stone.
@@ -886,9 +1015,32 @@ void fragment() {
 		albedo *= 1.0 + (d.b - 0.5) * 0.24 * mix(0.35, 1.0, wall_mask);
 		albedo *= 0.90 + 0.16 * d.a;
 		albedo *= mix(0.84, 1.04, patches_mix);
+		if (dressed_trim) {
+			// Warm-cream weathered limestone mottle (0.84..1.04) plus damp
+			// crevice darkening low on the wall. Dressed merlons, copings and
+			// plinths now read as centuries-old stone, never flat grey cubes.
+			float trim_mottle = fbm3(wp * 0.42 + vec3(9.3, 2.6, 5.1));
+			albedo *= mix(0.84, 1.04, trim_mottle);
+			albedo = mix(albedo, albedo * vec3(1.05, 1.03, 0.94), 0.35);
+			float trim_above = max(wp.y - wet_base_y, 0.0);
+			float trim_damp = 1.0 - smoothstep(0.0, 1.8, trim_above);
+			float trim_crevice = 1.0 - smoothstep(0.0, 0.055, abs(d.g - 0.55));
+			albedo *= 1.0 - trim_damp * 0.22 - trim_crevice * 0.18;
+		}
 	}
 	float contact_ao = 1.0;
-	albedo = weathered_stone(albedo, wp, wn, fresh_lift, contact_ao);
+	// Brick and dressed trim take soft olive moss/soot weathering rather than
+	// chalky white lichen blotches.
+	float lichen_amt = material_palette == 1 ? 0.35 : 1.0;
+	albedo = weathered_stone(albedo, wp, wn, fresh_lift, contact_ao, lichen_amt);
+	if (slate > 0.5) {
+		// Soft, broad weathered moss and soot patches on the roof tiles: the old
+		// pale speckle read as bird droppings scattered over brick and slate.
+		float soot = smoothstep(0.42, 0.84, fbm3(wp * 0.22 + vec3(5.3, 2.1, 8.9)));
+		albedo = mix(albedo, albedo * vec3(0.76, 0.78, 0.72), soot * 0.34);
+		float tile_moss = smoothstep(0.54, 0.88, fbm3(wp * 0.13 + vec3(13.7, 4.2, 1.5)));
+		albedo = mix(albedo, vec3(0.15, 0.17, 0.11), tile_moss * 0.30);
+	}
 
 	// --- Softened 90-degree architectural corners (edge wear) -------------
 	// Screen-space normal curvature peaks on sharp arrises (merlons, parapets,

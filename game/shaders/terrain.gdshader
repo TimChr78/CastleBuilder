@@ -391,6 +391,31 @@ void fragment() {
 		// transition to scree/bedrock, so no vertical turf projection remains.
 	}
 
+	// --- Phase 12B: band-limited foreground turf breakup ------------------
+	// Two multi-scale meadow fields (2.6 m clover-scale and 0.75 m tussock
+	// scale) give Headland's near lawn rich, tactile grass instead of a flat
+	// blurry wash. Each fades to its mean once its own cell drops below a few
+	// pixels AND is gated by camera distance (full inside 12 m, gone by 40 m),
+	// so distant meadows stay clean and never moiré.
+	float turf_near_dist = smoothstep(40.0, 12.0, length(wp - CAMERA_POSITION_WORLD));
+	float turf_fine = mix(
+		0.5, fbm2(wp.xz * 2.6 + vec2(11.3, 4.7)),
+		1.0 - smoothstep(0.035, 0.16, px * 2.6)
+	);
+	float turf_mid = mix(
+		0.5, fbm2(wp.xz * 0.75 + vec2(3.1, 17.9)),
+		1.0 - smoothstep(0.05, 0.22, px * 0.75)
+	);
+	grass *= mix(1.0, 0.84 + 0.34 * turf_mid, turf_near_dist * 0.55);
+	grass *= mix(1.0, 0.90 + 0.22 * turf_fine, turf_near_dist * 0.45);
+	// Slight warm/cool hue breakup at the same scale so the turf is never one
+	// uniform green even where the albedo texture averages to its mean.
+	grass = mix(
+		grass,
+		grass * mix(vec3(0.92, 1.04, 0.86), vec3(1.10, 1.03, 0.80), turf_mid),
+		turf_near_dist * 0.30
+	);
+
 	// --- Scree and weathered grey-slate / mossy granite bedrock -----------
 	vec3 scree = scree_color.rgb * rock_tint.rgb;
 	scree *= (0.82 + 0.36 * rock_noise) * (0.88 + 0.22 * detail);
@@ -676,7 +701,12 @@ void fragment() {
 		vec3 grass_pert = vec3(mn_xy.x, 0.0, mn_xy.y);
 		grass_pert -= n * dot(grass_pert, n);
 		float meadow_near = 1.0 - smoothstep(26.0, 44.0, length(wp - CAMERA_POSITION_WORLD));
-		bumped = normalize(bumped + grass_pert * 0.36 * meadow_near * grass_mask);
+		// Phase 12B: keep the dual-rotated turf normal crisp inside 0..22 m
+		// (0.48 strength) and ease it back to 0.36 toward its 44 m cutoff, so
+		// Headland's foreground ground reads tactile rather than smooth.
+		float meadow_crisp = 1.0 - smoothstep(16.0, 22.0, length(wp - CAMERA_POSITION_WORLD));
+		float meadow_n_strength = mix(0.36, 0.48, meadow_crisp);
+		bumped = normalize(bumped + grass_pert * meadow_n_strength * meadow_near * grass_mask);
 
 		float cliff_w = smoothstep(0.25, 0.62, bedrock_mask);
 		// Cliffs retain full craggy triplanar normal relief.
