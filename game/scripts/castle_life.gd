@@ -273,6 +273,7 @@ func rebuild(elements: Array, style_id: String, terrain_mesh: ArrayMesh = null) 
 	_add_architectural_windows(towers, keeps, elements)
 	_add_roof_dormers(towers, style_id)
 	_add_wall_buttresses(elements)
+	_add_curtain_wall_coping(elements)
 	_add_keep_plinths(keeps, style_id, terrain_mesh, elements)
 	_add_courtyard_props(elements, towers, keeps, style_id, terrain_mesh)
 	# Phase 12C lived-in architecture: warm wrought-iron torches flanking the
@@ -2670,6 +2671,68 @@ func _add_wall_buttresses(elements: Array) -> void:
 				root, cap_mesh, _coping_material, Vector3(0.0, rise, 0.17), "Cap", true
 			)
 			index += 1
+
+
+## Phase 18A: projecting dressed-stone coping on the Bohus curtain walls. A
+## clean 0.22 m cap projects 0.18 m past the exterior face of each outer wall
+## segment, and tall walls (>= 6 m) get a subtle 0.16 m string-course band at
+## ~68% height. Deterministic, presentation-only and cutaway-hidden via
+## `_detail_nodes` like every other architectural detail.
+func _add_curtain_wall_coping(elements: Array) -> void:
+	if _style_id != "nordic_granite":
+		return
+	var walls := _collect_walls(elements)
+	if walls.is_empty():
+		return
+	# A ring centroid gives every segment a stable outward direction even though
+	# a wall element carries only its start/end line and thickness.
+	var centroid := Vector2.ZERO
+	for wall in walls:
+		centroid += wall["centre"]
+	centroid /= float(walls.size())
+
+	var coping_index := 0
+	for wall in walls:
+		var length := float(wall["length"])
+		var thickness := float(wall["thickness"])
+		if length < 2.0 or thickness < 0.2:
+			continue
+		var start: Vector2 = wall["start"]
+		var end: Vector2 = wall["end"]
+		var centre: Vector2 = wall["centre"]
+		var dir := (end - start).normalized()
+		var outward := Vector2(-dir.y, dir.x)
+		if outward.dot(centre - centroid) < 0.0:
+			outward = -outward
+		var base_y := float(wall["base_y"])
+		var height := maxf(float(wall["height"]), 0.5)
+		var root := Node3D.new()
+		root.name = "WallCoping_%d" % coping_index
+		root.position = Vector3(centre.x, 0.0, centre.y)
+		# Local +Z follows `outward`, so the copings and string courses overhang
+		# cleanly past the exterior face with no per-segment ambiguity.
+		root.rotation.y = atan2(outward.x, outward.y)
+		add_child(root)
+		_detail_nodes.append(root)
+
+		# Dressed-stone coping ledge: bottom flush with the wall top, projecting
+		# 0.18 m past the exterior face (flush with the inner face).
+		var coping_mesh := BoxMesh.new()
+		coping_mesh.size = Vector3(length, 0.22, thickness + 0.18)
+		_add_mesh_instance(
+			root, coping_mesh, _coping_material,
+			Vector3(0.0, base_y + height + 0.11, 0.09), "Coping", true
+		)
+
+		# Slim string course banding tall curtain walls at 68% of their height.
+		if height >= 6.0:
+			var band_mesh := BoxMesh.new()
+			band_mesh.size = Vector3(length, 0.16, thickness + 0.10)
+			_add_mesh_instance(
+				root, band_mesh, _coping_material,
+				Vector3(0.0, base_y + height * 0.68, 0.05), "StringCourse", true
+			)
+		coping_index += 1
 
 
 ## Phase 13A: site-matched foundation stone. The old pale near-white collar read

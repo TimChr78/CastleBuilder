@@ -126,7 +126,7 @@ void fragment() {
 	// Bohus granite. Phase 14B darkens it to the weathered dark-grey crag the
 	// island is cut from, so 3D outcrops sink into the bedrock instead of
 	// popping as pale grey discs.
-	vec3 bare_rock = vec3(0.115, 0.128, 0.138);
+	vec3 bare_rock = vec3(0.088, 0.098, 0.106);
 	float mineral_low = fbm2(wp.xz * 0.55 + wp.y * 0.11);
 	float mineral_mid = fbm2(wp.xz * 2.10 + vec2(13.7, 4.9));
 	bare_rock *= 0.84 + 0.26 * mineral_low;
@@ -152,14 +152,14 @@ void fragment() {
 		smoothstep(0.30, 0.78, warm) * 0.24
 	);
 	vec3 albedo = bare_rock;
-	albedo = mix(albedo, lichen_color.rgb * 0.86, lichen * 0.32);
+	albedo = mix(albedo, lichen_color.rgb * 0.86, lichen * 0.18);
 
 	// Broken, crevice-hugging dark Nordic moss on upwards-facing slab tops.
 	// Phase 14B: richer organic mossy/grassy tops that blend the outcrops into
 	// the island's moss and turf instead of reading as pale pebbles on dirt.
 	float top_moss = smoothstep(0.48, 0.80, n.y)
-		* smoothstep(0.25, 0.68, fbm2(wp.xz * 0.52 + vec2(5.0, 11.0))) * 0.78;
-	vec3 dark_moss = vec3(0.11, 0.18, 0.07);
+		* smoothstep(0.25, 0.68, fbm2(wp.xz * 0.52 + vec2(5.0, 11.0))) * 0.68;
+	vec3 dark_moss = vec3(0.080, 0.135, 0.052);
 	albedo = mix(albedo, dark_moss, top_moss * mix(0.55, 1.0, crevice));
 
 	// Autumn: keep the bare granite cool grey; only the mossy tops shift toward
@@ -178,7 +178,11 @@ void fragment() {
 	// shelves catch on every upward-facing ledge of the outcrop.
 	float snow_mask = 0.0;
 	if (snow_cover > 0.001) {
-		snow_mask = clamp(smoothstep(0.32, 0.68, n.y) * snow_cover * 0.96, 0.0, 1.0);
+		// Phase 18B: world-space noise breaks up the sharp geometric snow edge
+		// so winter drifts settle organically over the faceted crag instead of
+		// tracing the low-poly facet boundaries.
+		float snow_noise = fbm2(wp.xz * 0.48 + vec2(3.7, 9.1));
+		snow_mask = clamp(smoothstep(0.36, 0.76, n.y + (snow_noise - 0.5) * 0.28) * snow_cover * 0.94, 0.0, 1.0);
 		albedo = mix(albedo, vec3(0.90, 0.93, 0.97), snow_mask);
 	}
 

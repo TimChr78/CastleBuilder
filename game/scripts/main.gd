@@ -160,6 +160,9 @@ var _site_shadow_normal_bias := 1.35
 var _site_shadow_split_1 := 0.06
 var _site_shadow_split_2 := 0.18
 var _site_shadow_split_3 := 0.42
+# Phase 18A: the live site id so _apply_sun_time can lift the Headland key
+# without disturbing the other sites' exact sun elevation.
+var _active_site_id := "m0a_promontory"
 
 
 func _ready() -> void:
@@ -305,6 +308,8 @@ func _set_masonry_parameter(parameter: StringName, value: Variant) -> void:
 ##   headland    upper shelf +17.5 m, sea-cliff foot  -16.0 m -> sea at -0.3 m
 ##   lake        island +4.2 m, lake basin -3.44 m            -> lake at -1.6 m
 func _apply_site_look(site_id: String) -> void:
+	var site_changed := site_id != _active_site_id
+	_active_site_id = site_id
 	var grass_tint := Color(1.0, 1.0, 1.0)
 	var rock_tint := Color(1.0, 1.0, 1.0)
 	var grass_lush := Color(0.24, 0.34, 0.16)
@@ -384,19 +389,17 @@ func _apply_site_look(site_id: String) -> void:
 			water_shallow = Color(0.05, 0.17, 0.26)
 			water_deep = Color(0.02, 0.08, 0.16)
 			water_foam = Color(0.78, 0.84, 0.84)
-			# Loop 17B / Phase 11B: the Headland's wide panorama keeps a 135 m
-			# cascade so the near 0.045 / 0.14 / 0.36 splits concentrate shadow
-			# resolution right where the foreground trees are. Phase 15A rides
-			# the 8192 map with a 1.35 normal offset. Phase 17A opens the blur
-			# from 0.28 to 0.58 so the now-solid evergreen canopies read as
-			# natural dappled forest shade across the rolling slopes instead of
-			# razor-hard shadow lines.
-			_site_shadow_max_distance = 135.0
-			_site_shadow_blur = 0.58
+			# Phase 18A: tighten the Headland panorama to a 115 m cascade so
+			# the 0.055 / 0.16 / 0.40 splits concentrate nearly all shadow
+			# resolution on the rolling hillside. The 0.32 blur keeps the
+			# evergreen canopy shadows crisp and clean instead of smearing
+			# them into soft 20 m dark bands across the foreground ditch.
+			_site_shadow_max_distance = 115.0
+			_site_shadow_blur = 0.32
 			_site_shadow_normal_bias = 1.35
-			_site_shadow_split_1 = 0.045
-			_site_shadow_split_2 = 0.14
-			_site_shadow_split_3 = 0.36
+			_site_shadow_split_1 = 0.055
+			_site_shadow_split_2 = 0.16
+			_site_shadow_split_3 = 0.40
 		"lake_island":
 			# Lush damp island grass rising out of a blue-green lake.
 			grass_tint = Color(0.94, 1.12, 0.84)
@@ -465,6 +468,10 @@ func _apply_site_look(site_id: String) -> void:
 		# Phase 13A: a 25 m pancake keeps tall Bohus/Baltic keeps inside the
 		# shadow ortho volume without widening the cascade and losing precision.
 		_sun.directional_shadow_pancake_size = 25.0
+	# Phase 18A: replay the current hour so a site switch re-evaluates the
+	# Headland's lifted sun elevation instead of keeping the previous site's arc.
+	if site_changed:
+		_apply_sun_time(_sun_hour)
 
 
 func _ensure_water() -> void:
@@ -712,6 +719,11 @@ func _apply_sun_time(hour: float) -> void:
 	# rake while the clamp keeps the key safely above the horizon.
 	if _visual_season == "autumn":
 		elevation = maxf(elevation - 5.0, 10.0)
+	# Phase 18A: the Headland's rolling coastal hillside needs crisp, shorter
+	# tree shadows, so lift its key by 11 degrees (clamped to 56) while every
+	# other site keeps its exact existing elevation.
+	if _active_site_id == "coastal_headland":
+		elevation = minf(elevation + 11.0, 56.0)
 	var azimuth := lerpf(10.0, 120.0, t)
 	_sun.rotation_degrees = Vector3(-elevation, azimuth, 0.0)
 

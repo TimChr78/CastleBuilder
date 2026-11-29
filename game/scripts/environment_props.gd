@@ -1622,7 +1622,10 @@ func _scatter_cliff_outcrops(
 			var sink := target_height * rng.randf_range(0.18, 0.28)
 			var outward_push := 0.0
 			if bohus:
-				sink = target_height * rng.randf_range(0.44, 0.58) + 0.25
+				# Phase 18A: sink an extra 0.42 m so each crag outcrop emerges
+				# from the granite hillside instead of sitting on it as a
+				# discrete floating plate.
+				sink = target_height * rng.randf_range(0.44, 0.58) + 0.25 + 0.42
 				outward_push = rng.randf_range(0.35, 0.85)
 			elif coastal:
 				outward_push = rng.randf_range(0.8, 1.4)
@@ -3594,11 +3597,13 @@ func _build_flower_clump_mesh() -> ArrayMesh:
 	return st.commit()
 
 
-## Tapering organic climbing ivy cluster (Phase 8B), ~3.6 m wide at the foot and
-## reaching ~9.2 m up the stone. A wide basal mound of big leaf cards gives way
-## to narrower mid-climb cards and finally to thin tendrils, so a single
-## instance reads as a real vine trail rather than a stack of green boxes. The
-## mesh origin is the bottom-centre of the patch at wall-base level.
+## Lush clumped wall ivy (Phase 18A). A wide basal mound of big leaf cards gives
+## way to a rich, broad lower-mid mat that spreads horizontally across the wall
+## face, then two or three organic asymmetric climbing clusters reach ~5.2 m up
+## the stone. The old 4-column thin ribbon trails are gone: each instance now
+## reads as a dense, natural ivy patch hugging the stone rather than a stack of
+## green boxes. The mesh origin is the bottom-centre of the patch at wall-base
+## level.
 func _build_ivy_patch_mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -3609,43 +3614,50 @@ func _build_ivy_patch_mesh() -> ArrayMesh:
 	for offset in base_offsets:
 		var centre := Vector3(
 			offset + rng.randf_range(-0.10, 0.10),
-			0.72 + rng.randf_range(-0.06, 0.06),
-			rng.randf_range(0.0, 0.05)
+			rng.randf_range(0.58, 0.82),
+			rng.randf_range(0.0, 0.03)
 		)
 		_add_ivy_card(
 			st, centre, rng.randf_range(2.35, 2.70), 1.90,
 			rng.randf_range(-0.08, 0.08), rng.randf_range(-0.07, 0.07),
 			rng.randf_range(1.04, 1.20), rng
 		)
-	# Mid climb: the trail narrows as it leaves the wall foot.
-	var mid_offsets := [-0.72, 0.04, 0.78]
-	for offset in mid_offsets:
+	# Rich lower-mid mat: five broad overlapping cards spread the ivy wide across
+	# the face (x -1.35..1.35) so it grows as a lush mat instead of thin stripes.
+	for slot in range(5):
 		var centre := Vector3(
-			offset + rng.randf_range(-0.10, 0.10),
-			rng.randf_range(1.9, 3.5),
-			rng.randf_range(0.0, 0.05)
+			-1.35 + float(slot) * 0.675 + rng.randf_range(-0.05, 0.05),
+			rng.randf_range(1.30, 3.00),
+			rng.randf_range(0.0, 0.03)
 		)
 		_add_ivy_card(
-			st, centre, rng.randf_range(1.45, 1.85), 1.70,
-			rng.randf_range(-0.12, 0.12), rng.randf_range(-0.08, 0.08),
-			rng.randf_range(0.92, 1.08), rng
+			st, centre, rng.randf_range(1.55, 2.05), rng.randf_range(1.35, 1.75),
+			rng.randf_range(-0.10, 0.10), rng.randf_range(-0.10, 0.10),
+			rng.randf_range(0.96, 1.10), rng
 		)
-	# Thin climbing tendrils: narrow cards stack up the face to ~9 m.
-	var trail_offsets := [-0.95, -0.30, 0.38, 1.00]
-	for i in range(trail_offsets.size()):
-		var climb := 4.2 + float(i) * 0.30
-		for step in range(3):
-			var centre := Vector3(
-				trail_offsets[i] + rng.randf_range(-0.16, 0.16),
-				climb + float(step) * 1.45 + rng.randf_range(-0.10, 0.10),
-				rng.randf_range(0.0, 0.06)
+	# Two or three organic asymmetric climbing clusters reach the upper wall
+	# (y 3.2..5.2) with clustered widths that taper as they rise.
+	var cluster_count := rng.randi_range(2, 3)
+	var cluster_x: Array[float] = [-0.72, 0.36, 0.98]
+	for c in range(cluster_count):
+		var base_x := cluster_x[c] + rng.randf_range(-0.12, 0.12)
+		var base_y := rng.randf_range(3.25, 3.60)
+		var top_y := rng.randf_range(4.85, 5.20)
+		for step in range(2):
+			var step_t := float(step)
+			var width := (
+				rng.randf_range(1.05, 1.45) if step == 0
+				else rng.randf_range(0.80, 1.05)
 			)
-			var taper := 1.0 - 0.18 * float(step)
+			var centre := Vector3(
+				base_x + rng.randf_range(-0.14, 0.14) + step_t * rng.randf_range(-0.16, 0.16),
+				lerpf(base_y, top_y, step_t),
+				rng.randf_range(0.0, 0.03)
+			)
 			_add_ivy_card(
-				st, centre, rng.randf_range(0.50, 0.74) * taper,
-				rng.randf_range(1.45, 1.90),
-				rng.randf_range(-0.18, 0.18), rng.randf_range(-0.10, 0.10),
-				rng.randf_range(0.86, 1.02), rng
+				st, centre, width, rng.randf_range(1.10, 1.45),
+				rng.randf_range(-0.16, 0.16), rng.randf_range(-0.12, 0.12),
+				rng.randf_range(0.90, 1.04), rng
 			)
 	var mesh := st.commit()
 	mesh.surface_set_material(0, _make_ivy_material())

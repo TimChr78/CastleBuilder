@@ -1266,9 +1266,11 @@ void fragment() {
 			ALBEDO = mix(ALBEDO, thatch, thatch_mix);
 			ROUGHNESS = mix(ROUGHNESS, 0.94, upward * winter_frost);
 		}
-		// Steep vertical walls: subtle cold rime frost only (<= 0.12).
-		float wall_frost = (1.0 - smoothstep(0.10, 0.42, wn.y)) * s_cov * 0.12;
-		ALBEDO = mix(ALBEDO, vec3(0.86, 0.90, 0.95), wall_frost);
+		// Steep vertical walls: damp cold winter granite darkening instead of
+		// pale white rime, so dark Bohus stone reads dramatically against the
+		// crisp snow above. Upward-facing caps keep their bright snow.
+		float wall_damp = (1.0 - smoothstep(0.10, 0.42, wn.y)) * s_cov;
+		ALBEDO *= mix(vec3(1.0), vec3(0.82, 0.85, 0.90), wall_damp);
 	}
 
 	// --- Warm masonry cross-section on the cut ------------------------

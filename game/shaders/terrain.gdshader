@@ -774,6 +774,9 @@ void fragment() {
 #else
 	// Phase 15B: lift the shadowed meadow midtones so leeward grassy ditch
 	// banks and foreground slopes never crush into dark near-black streaks.
-	EMISSION = albedo * sky_fill * mix(0.22, 0.50, smoothstep(0.20, 0.80, grass_mask));
+	// Phase 18B: lift the shadowed meadow sky-fill so shaded Headland
+	// foreground turf never crushes into near-black pools; sunlit highlights
+	// stay unchanged.
+	EMISSION = albedo * sky_fill * mix(0.24, 0.62, smoothstep(0.20, 0.80, grass_mask));
 #endif
 }
