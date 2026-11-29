@@ -249,6 +249,20 @@ vec3 stone_micro_normal(vec3 wp, vec3 wn, float footprint) {
 	return grad * (0.14 * vis);
 }
 
+// --- Phase 38A: shared damp-base and weathering helpers ---------------
+// 0 at ~1.8 m above the wet base, 1 at the wall foot. Used by both the
+// albedo soak pass and the wet-stone roughness so moisture reads consistently.
+float damp_base_factor(vec3 wp) {
+	float above = max(wp.y - wet_base_y, 0.0);
+	return 1.0 - smoothstep(0.0, 1.8, above);
+}
+
+// Coarse +/-0.08 roughness drift. Hand-weathered masonry never carries one
+// uniform surface polish: whole patches of wall read smoother or chalkier.
+float weather_rough_patch(vec3 wp) {
+	return (fbm2(wp.xz * 0.55 + vec2(wp.y * 0.22, 3.7)) - 0.5) * 0.16;
+}
+
 // Gentle weathering shared by both LOD pipelines:
 //   * damp darkening in the lowest ~2 m, strongest where the wall meets soil;
 //   * a cool, faintly mossy cast on north-facing masonry;
@@ -326,6 +340,15 @@ vec3 weathered_stone(vec3 albedo, vec3 wp, vec3 wn, float fresh_lift, out float 
 	vec3 wash_tint = vec3(0.64, 0.70, 0.60);
 	albedo *= mix(vec3(1.0), wash_tint, rain * (1.0 - abs(wn.y)) * weather);
 
+	// --- Phase 38A: vertical rain/dirt runoff ----------------------------
+	// Rainwater sheds off copings, merlons and sills in narrow vertical
+	// columns. Fast in XZ and very slow in Y so the stain runs straight down
+	// the face; gated to vertical faces so walkway tops never stain. Peaks are
+	// only 7-13% darker, so it reads as organic dirt rather than hard stripes.
+	float runoff_field = fbm3(vec3(wp.x * 1.4, wp.y * 0.18, wp.z * 1.4) + vec3(9.1, 2.4, 5.7));
+	float runoff = smoothstep(0.54, 0.78, runoff_field) * (1.0 - clamp(wn.y, 0.0, 1.0));
+	albedo *= 1.0 - runoff * 0.11 * weather;
+
 	// Damp dirt band at the foot of the wall, strongest where the wall meets
 	// soil. This is the band that stops the base reading like a clean CAD solid.
 	// Phase 17B: deepened to ~28% at the default weather so curtain walls and
@@ -342,6 +365,18 @@ vec3 weathered_stone(vec3 albedo, vec3 wp, vec3 wn, float fresh_lift, out float 
 		mossy_earth,
 		ground_band * damp * 0.48 * weather
 	);
+
+	// --- Phase 38A: damp wall-base soak + summer moss ---------------------
+	// Water wicks up out of the turf, so the lowest ~1.8 m reads as richer,
+	// cooler soaked stone (12-18% darker) rather than a clean CAD footing.
+	float soak = damp_base_factor(wp);
+	albedo *= 1.0 - soak * 0.15 * weather;
+	// Muted olive moss gathers in the crevices of the damp zone through summer
+	// and fades out entirely in winter, so the cold stone never glows green.
+	float crevice_field = fbm3(wp * 1.9 + vec3(7.7, 3.3, 1.1));
+	float crevice = 1.0 - smoothstep(0.0, 0.34, abs(crevice_field - 0.5));
+	float summer_moss = soak * crevice * (1.0 - smoothstep(0.05, 0.30, winter_frost));
+	albedo = mix(albedo, albedo * vec3(0.82, 0.88, 0.74), summer_moss * 0.22 * weather);
 	// --- Height-based weathering gradient ------------------------------
 	// Centuries-old masonry reads as a vertical gradient: a damp, mossy,
 	// near-black base (0.0..2.8 m above the wet base) easing smoothly into
@@ -545,11 +580,54 @@ vec3 pbr_palette_tint(vec3 pal) {
 	return clamp(pal / lum, vec3(0.55), vec3(1.85));
 }
 
+// --- Phase 39A: course-preserving dual-tap wall detiling ----------------
+// One seamless wall map repeats every 1.0 / pbr_wall_scale metres (~3.6 m),
+// which stamped a readable grid across the tall Baltic brick keep face and the
+// broad sandstone/granite curtain walls. Every vertical wall projection is
+// sampled twice and cross-faded by an organic world-space mask. Tap B is
+// mirrored in the horizontal UV axis and offset by the prime 0.37, so vertical
+// joints and distinctive dark bricks never line up with tap A. V is left
+// untouched, so horizontal mortar courses stay exactly level and continuous
+// through the blend: courses are never blurred, moved or broken.
+void wall_detile_params(vec3 wp, out float shift_k, out float detile_w) {
+	// Low-frequency quarry-bay offset (~0.11 cycles/m, ~9 m spans): each bay
+	// samples a different horizontal slice of the map, so repeating bricks and
+	// stone blocks never align across a 20 m wall. floor() keeps every bay
+	// rigid; the short smoothstep ramp removes the seam a raw step would leave
+	// where the bay index changes.
+	float shift_t = fbm2(vec2(wp.x + wp.z, wp.y) * 0.11 + vec2(14.2, 5.8)) * 3.0;
+	shift_k = (floor(shift_t) + smoothstep(0.55, 0.95, fract(shift_t))) * 0.31;
+	detile_w = smoothstep(0.28, 0.72, fbm2(vec2(wp.x + wp.z, wp.y) * 0.22 + vec2(3.7, 9.1)));
+}
+
+vec2 wall_detile_uv_a(vec2 uv, float shift_k) {
+	return vec2(uv.x + shift_k, uv.y);
+}
+
+// Horizontal mirror plus prime offset. Only U is reflected; V is untouched so
+// every horizontal mortar course stays exactly in place.
+vec2 wall_detile_uv_b(vec2 uv, float shift_k) {
+	return vec2(0.37 - uv.x - shift_k, uv.y);
+}
+
 vec3 pbr_wall_albedo_tri(vec3 wp, vec3 wn) {
 	vec3 w = pbr_tri_weights(wn);
-	vec3 cx = texture(pbr_wall_albedo, wp.zy * pbr_wall_scale).rgb;
+	float shift_k;
+	float detile_w;
+	wall_detile_params(wp, shift_k, detile_w);
+	// Vertical projections (.zy and .xy) get the dual-tap detiling; the plan
+	// projection (.xz) stays a single clean flagstone tap.
+	vec3 cx = mix(
+		texture(pbr_wall_albedo, wall_detile_uv_a(wp.zy * pbr_wall_scale, shift_k)).rgb,
+		texture(pbr_wall_albedo, wall_detile_uv_b(wp.zy * pbr_wall_scale, shift_k)).rgb,
+		detile_w
+	);
 	vec3 cy = texture(pbr_wall_albedo, wp.xz * pbr_wall_scale).rgb;
-	vec3 cz = texture(pbr_wall_albedo, wp.xy * pbr_wall_scale).rgb;
+	vec3 cz = mix(
+		texture(pbr_wall_albedo, wall_detile_uv_a(wp.xy * pbr_wall_scale, shift_k)).rgb,
+		texture(pbr_wall_albedo, wall_detile_uv_b(wp.xy * pbr_wall_scale, shift_k)).rgb,
+		detile_w
+	);
 	return cx * w.x + cy * w.y + cz * w.z;
 }
 
@@ -574,9 +652,22 @@ vec3 pbr_wall_albedo_for_palette(vec3 wp, vec3 wn) {
 
 vec3 pbr_wall_normal_tri(vec3 wp, vec3 wn) {
 	vec3 w = pbr_tri_weights(wn);
-	vec3 nx = texture(pbr_wall_normal, wp.zy * pbr_wall_scale).xyz * 2.0 - 1.0;
+	float shift_k;
+	float detile_w;
+	wall_detile_params(wp, shift_k, detile_w);
+	vec3 nx_a = texture(pbr_wall_normal, wall_detile_uv_a(wp.zy * pbr_wall_scale, shift_k)).xyz * 2.0 - 1.0;
+	vec3 nx_b = texture(pbr_wall_normal, wall_detile_uv_b(wp.zy * pbr_wall_scale, shift_k)).xyz * 2.0 - 1.0;
+	// Mirroring U reflects the tangent-space X (U) relief component: negate it
+	// before blending (equivalent to 1.0 - raw.x on the encoded texel) so the
+	// second tap lights from the correct side and the relief stays physically
+	// accurate across the cross-fade.
+	nx_b.x = -nx_b.x;
+	vec3 nx = mix(nx_a, nx_b, detile_w);
 	vec3 ny = texture(pbr_wall_normal, wp.xz * pbr_wall_scale).xyz * 2.0 - 1.0;
-	vec3 nz = texture(pbr_wall_normal, wp.xy * pbr_wall_scale).xyz * 2.0 - 1.0;
+	vec3 nz_a = texture(pbr_wall_normal, wall_detile_uv_a(wp.xy * pbr_wall_scale, shift_k)).xyz * 2.0 - 1.0;
+	vec3 nz_b = texture(pbr_wall_normal, wall_detile_uv_b(wp.xy * pbr_wall_scale, shift_k)).xyz * 2.0 - 1.0;
+	nz_b.x = -nz_b.x;
+	vec3 nz = mix(nz_a, nz_b, detile_w);
 	nx = vec3(nx.xy + wn.zy, abs(nx.z) * wn.x);
 	ny = vec3(ny.xy + wn.xz, abs(ny.z) * wn.y);
 	nz = vec3(nz.xy + wn.xy, abs(nz.z) * wn.z);
@@ -585,10 +676,36 @@ vec3 pbr_wall_normal_tri(vec3 wp, vec3 wn) {
 
 float pbr_wall_rough_tri(vec3 wp, vec3 wn) {
 	vec3 w = pbr_tri_weights(wn);
-	float rx = texture(pbr_wall_roughness, wp.zy * pbr_wall_scale).r;
+	float shift_k;
+	float detile_w;
+	wall_detile_params(wp, shift_k, detile_w);
+	float rx = mix(
+		texture(pbr_wall_roughness, wall_detile_uv_a(wp.zy * pbr_wall_scale, shift_k)).r,
+		texture(pbr_wall_roughness, wall_detile_uv_b(wp.zy * pbr_wall_scale, shift_k)).r,
+		detile_w
+	);
 	float ry = texture(pbr_wall_roughness, wp.xz * pbr_wall_scale).r;
-	float rz = texture(pbr_wall_roughness, wp.xy * pbr_wall_scale).r;
+	float rz = mix(
+		texture(pbr_wall_roughness, wall_detile_uv_a(wp.xy * pbr_wall_scale, shift_k)).r,
+		texture(pbr_wall_roughness, wall_detile_uv_b(wp.xy * pbr_wall_scale, shift_k)).r,
+		detile_w
+	);
 	return rx * w.x + ry * w.y + rz * w.z;
+}
+
+// --- Phase 39A: macro quarry / kiln-batch variation ---------------------
+// Even after detiling, one seamless map still shares its broad tonal pattern
+// across a whole wall. Two very low-frequency world-space fields split large
+// expanses into authentic medieval masonry lifts and kiln batches: a gentle
+// +/-9% lightness drift (0.91..1.09) plus a subtle warm/cool cast. Both fields
+// are continuous 3D noise, so they introduce no grid, band or seam of their own
+// while the Baltic brick keep and Bohus granite bastions break up naturally.
+vec3 quarry_batch_tint(vec3 wp) {
+	float batch_light = smoothstep(0.30, 0.70, fbm3(wp * 0.12));
+	float batch_hue = smoothstep(0.30, 0.70, fbm3(wp * 0.29));
+	float value = mix(0.91, 1.09, batch_light);
+	vec3 hue = mix(vec3(0.96, 0.98, 1.03), vec3(1.04, 1.00, 0.95), batch_hue);
+	return hue * value;
 }
 
 // Slope-aligned roof frame: u runs horizontally across the pitch and v runs
@@ -1008,6 +1125,11 @@ void fragment() {
 				albedo = mix(albedo, pbr_wall_albedo_for_palette(wp, wn) * mix(vec3(1.0), pbr_palette_tint(pal_light), 0.20), 0.84);
 			}
 		}
+		// Phase 39A: whole wall bays become distinct quarry lifts / kiln
+		// batches, so no tiled tonal grid survives on large flat faces.
+		if (use_pbr_albedo && !is_roof && walk_pave < 0.5) {
+			albedo *= quarry_batch_tint(wp);
+		}
 		float contact_ao = 1.0;
 		// Brick and dressed trim keep soft olive moss/soot weathering instead
 		// of chalky white lichen blotches.
@@ -1053,6 +1175,11 @@ void fragment() {
 			}
 		}
 		ROUGHNESS = mix(ROUGHNESS, 0.56, corner_wear * 0.35);
+		// Phase 38A: coarse hand-weathered roughness patches (+/-0.08) plus a
+		// slightly smoother, moisture-darkened skin at the damp wall foot.
+		ROUGHNESS = clamp(ROUGHNESS + weather_rough_patch(wp), 0.0, 1.0);
+		float base_wet = damp_base_factor(wp) * (1.0 - smoothstep(0.55, 0.85, wn.y));
+		ROUGHNESS = mix(ROUGHNESS, 0.62, base_wet * 0.45);
 		SPECULAR = 0.32;
 		METALLIC = 0.0;
 
@@ -1388,6 +1515,11 @@ void fragment() {
 			albedo = mix(albedo, pbr_wall_albedo_for_palette(wp, wn) * mix(vec3(1.0), pbr_palette_tint(pal_light), 0.20), 0.84);
 		}
 	}
+	// Phase 39A: macro quarry / kiln-batch tonal split over every textured
+	// wall face (roofs and wall-walks keep their own detail authority).
+	if (use_pbr_albedo && slate < 0.5 && walk_pave < 0.5) {
+		albedo *= quarry_batch_tint(wp);
+	}
 	// Phase 32A/33A: natural weathering on Edwardian Welsh sandstone so
 	// Headland's sandy ochre walls are not one flat uniform colour. A broad
 	// low-frequency tint now swings with strong contrast between cool weathered
@@ -1441,6 +1573,11 @@ void fragment() {
 		}
 	}
 	ROUGHNESS = mix(ROUGHNESS, 0.56, corner_wear * 0.35);
+	// Phase 38A: coarse hand-weathered roughness patches (+/-0.08) plus a
+	// slightly smoother, moisture-darkened skin at the damp wall foot.
+	ROUGHNESS = clamp(ROUGHNESS + weather_rough_patch(wp), 0.0, 1.0);
+	float base_wet = damp_base_factor(wp) * (1.0 - smoothstep(0.55, 0.85, wn.y));
+	ROUGHNESS = mix(ROUGHNESS, 0.62, base_wet * 0.45);
 	SPECULAR = 0.32;
 	METALLIC = 0.0;
 
@@ -1533,6 +1670,20 @@ void fragment() {
 		SPECULAR = mix(SPECULAR, 0.18, walk_pave);
 	}
 
+	// --- Phase 38A: weathered pale coping stones -------------------------
+	// Bright sun-bleached coping tops gather a faint warm-grey lichen/dust
+	// patina (5-8%) so close-ups read as hand-weathered medieval stone rather
+	// than freshly cast concrete.
+	vec3 up_n_w = normalize(v_world_normal);
+	float coping_lum = dot(ALBEDO, vec3(0.299, 0.587, 0.114));
+	float pale_coping = smoothstep(0.42, 0.66, coping_lum) * smoothstep(0.55, 0.85, up_n_w.y);
+	float coping_dust = fbm2(v_world_pos.xz * 0.85 + vec2(v_world_pos.y * 0.30, 2.1));
+	ALBEDO = mix(
+		ALBEDO,
+		ALBEDO * vec3(1.02, 0.99, 0.93) + vec3(0.012, 0.010, 0.006),
+		pale_coping * (0.05 + 0.03 * coping_dust)
+	);
+
 	// --- Winter frost / snow caps (M3.2 + Phase 8A) -------------------
 	// Upward-facing surfaces (roof pitches, wall-walks, merlon tops, buttress
 	// caps) collect a dense crisp white snow cap, so the terracotta roofs turn
@@ -1565,6 +1716,30 @@ void fragment() {
 		// crisp snow above. Upward-facing caps keep their bright snow.
 		float wall_damp = (1.0 - smoothstep(0.10, 0.42, wn.y)) * s_cov;
 		ALBEDO *= mix(vec3(1.0), vec3(0.82, 0.85, 0.90), wall_damp);
+
+		// --- Phase 38A: unified ledge snow caps --------------------------
+		// Every upward-facing stone surface — wall-walks, merlon tops, coping
+		// stones, tower ledges and plinth steps — collects crisp Nordic snow in
+		// Winter. Soft multi-scale XZ drift breaks the snowline so it never
+		// reads as a razor-sharp geometric edge; vertical walls stay clean.
+		float up_n = clamp(normalize(v_world_normal).y, 0.0, 1.0);
+		float snow_n = fbm2(v_world_pos.xz * 0.35) * 0.6
+			+ fbm2(v_world_pos.xz * 1.1 + vec2(3.7, 8.1)) * 0.4;
+		float ledge_snow = smoothstep(
+			0.62 - 0.14 * snow_n, 0.88 - 0.08 * snow_n, up_n
+		) * smoothstep(0.15, 0.75, winter_frost);
+		if (ledge_snow > 0.001) {
+			float ls = clamp(ledge_snow * 0.92, 0.0, 1.0);
+			ALBEDO = mix(ALBEDO, vec3(0.84, 0.88, 0.93), ls);
+			ROUGHNESS = mix(ROUGHNESS, 0.86, ls);
+			SPECULAR = mix(SPECULAR, 0.22, ls);
+		}
+		// Near-vertical upper faces gather only a faint patchy rime, never a cap.
+		float rime = smoothstep(0.16, 0.46, up_n)
+			* (1.0 - smoothstep(0.55, 0.80, up_n))
+			* smoothstep(0.35, 0.85, winter_frost)
+			* smoothstep(0.45, 0.80, fbm3(v_world_pos * 1.7 + vec3(2.0, 5.0, 3.0)));
+		ALBEDO = mix(ALBEDO, vec3(0.80, 0.83, 0.87), rime * 0.12);
 	}
 
 	// --- Warm masonry cross-section on the cut ------------------------

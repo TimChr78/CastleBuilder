@@ -60,6 +60,10 @@ uniform float sun_glint_power = 190.0;
 uniform float sun_glint_strength = 0.45;
 
 uniform sampler2D depth_texture : hint_depth_texture, repeat_disable, filter_nearest;
+// Phase 38B: opaque scene colour for cheap screen-space reflections. The water
+// material is blend_mix / depth_draw_never, so Forward+'s built-in opaque SSR
+// pass never sees it; these reflections are marched by hand below.
+uniform sampler2D screen_tex : hint_screen_texture, filter_linear_mipmap, repeat_disable;
 
 varying vec3 v_world_pos;
 varying vec3 v_world_normal;
@@ -111,6 +115,22 @@ float ripple_field(vec2 p, float t) {
 		fbm2(p * 3.1 + vec2(2.4, t * 0.38))
 	);
 	return fbm2(p + (warp - 0.5) * 2.1 + vec2(t * 0.20, -t * 0.16)) - 0.5;
+}
+
+// Reversed-Z view-space linear depth at a screen UV. This is the exact same
+// reconstruction the body below uses for SCREEN_UV: Vulkan Forward+ stores
+// Reversed-Z in [0, 1], OpenGL Compatibility in [-1, 1]. Shared with the
+// screen-space reflection march so both read depth identically.
+float view_linear_depth(vec2 uv, mat4 inv_proj) {
+	float raw = texture(depth_texture, uv).x;
+#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
+	vec3 ndc = vec3(uv * 2.0 - 1.0, raw * 2.0 - 1.0);
+#else
+	vec3 ndc = vec3(uv * 2.0 - 1.0, raw);
+#endif
+	vec4 view = inv_proj * vec4(ndc, 1.0);
+	view.xyz /= view.w;
+	return -view.z;
 }
 
 void vertex() {
@@ -185,15 +205,9 @@ void fragment() {
 	// Vulkan, so the coastal ocean reads as flat pale grey-blue and the
 	// playable shoreline tears away from the horizon river arms. Only the
 	// Compatibility (OpenGL) renderer stores [-1, 1] and needs the remap.
-	float raw_depth = texture(depth_texture, SCREEN_UV).x;
-#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
-	vec3 ndc = vec3(SCREEN_UV * 2.0 - 1.0, raw_depth * 2.0 - 1.0);
-#else
-	vec3 ndc = vec3(SCREEN_UV * 2.0 - 1.0, raw_depth);
-#endif
-	vec4 view = INV_PROJECTION_MATRIX * vec4(ndc, 1.0);
-	view.xyz /= view.w;
-	float bottom_depth = -view.z;
+	// Phase 38B: the reconstruction now lives in view_linear_depth() so the SSR
+	// march below reads the depth buffer with the exact same maths.
+	float bottom_depth = view_linear_depth(SCREEN_UV, INV_PROJECTION_MATRIX);
 	float surface_depth = -VERTEX.z;
 	float water_depth = clamp(bottom_depth - surface_depth, 0.0, 12.0);
 	// Open ocean and river mouths beyond the terrain mesh sample the far clip
@@ -232,6 +246,52 @@ void fragment() {
 	// water of IMG_0478 instead of a saturated game-teal sheet. Steep down-looks
 	// fall to near-black-green; grazing looks pick up the sky reflection.
 	water = mix(water, water * vec3(0.45, 0.62, 0.68), (1.0 - winter_factor) * 0.62);
+
+	// --- Phase 37A/38B: Winter ice mask, resolved before the reflections ----
+	// Driven strictly by winter_factor so Summer/Autumn water is unchanged.
+	// It is computed here because the screen-space reflection blend below must
+	// be suppressed over ice.
+	float ice_mask = 0.0;
+	vec3 ice_col = vec3(0.0);
+	if (winter_factor > 0.01) {
+		// Phase 38B: irregular, broken, feathered ice shelf. Low-frequency
+		// world-space noise swings its width between 0 m (exposed rocky points)
+		// and 3.8 m (sheltered coves); the old even-width rim is gone. A soft
+		// blue-grey gradient feathers the outer edge into the dark winter water.
+		float shelf_field = fbm2(p * 0.055 + vec2(2.7, 8.9));
+		float shelf_w = 3.8 * smoothstep(0.32, 0.76, shelf_field);
+		float shelf_noise = (fbm2(p * 0.24 + vec2(3.1, 7.7)) - 0.5) * 1.4;
+		float shelf_d = d_noisy + shelf_noise * 0.85;
+		float shore_ice = 1.0 - smoothstep(shelf_w * 0.30, shelf_w + 0.06, shelf_d);
+		shore_ice *= smoothstep(0.02, 0.45, shelf_w);
+		float shelf_inner = 1.0 - smoothstep(0.0, max(shelf_w, 0.05), shelf_d);
+		vec3 shelf_col = mix(
+			vec3(0.42, 0.54, 0.66),
+			vec3(0.74, 0.80, 0.86),
+			smoothstep(0.10, 0.85, shelf_inner)
+		);
+
+		// Phase 38B: drifting floe density cut ~65% (far higher threshold) and
+		// biased into calm water near the banks, so no scattered cow-spots dot
+		// the open sea. Each floe is a blue-grey translucent rim fading into a
+		// soft snow-dusted core with fractured, noisy edges — never flat white.
+		float floe_warp = fbm2(p * 0.075 + vec2(11.3, 4.1)) * 1.6;
+		float floe_cell = fbm2(p * 0.16 + vec2(floe_warp, -floe_warp * 0.7));
+		float floe_patch = smoothstep(0.46, 0.74, fbm2(p * 0.032 + vec2(7.1, 2.3)));
+		float bay_bias = 1.0 - smoothstep(6.0, 32.0, d_noisy);
+		float floe_ice = smoothstep(0.70, 0.78, floe_cell)
+			* floe_patch * bay_bias * smoothstep(1.6, 3.4, d_noisy) * 0.88;
+		float floe_core = smoothstep(0.71, 0.82, floe_cell);
+		vec3 floe_col = mix(
+			vec3(0.42, 0.54, 0.66),
+			vec3(0.74, 0.80, 0.86),
+			floe_core * (0.65 + 0.35 * floe_patch)
+		);
+
+		float floe_sel = clamp(floe_ice / max(max(shore_ice, floe_ice), 1e-4), 0.0, 1.0);
+		ice_col = mix(shelf_col, floe_col, floe_sel);
+		ice_mask = clamp(max(shore_ice * 0.88, floe_ice), 0.0, 1.0) * winter_factor;
+	}
 
 	// --- Phase 21A: Schlick Fresnel + procedural sky/cloud reflection ----
 	// Real open water is nearly black looking straight down and turns into a
@@ -317,6 +377,44 @@ void fragment() {
 	// Summer river into the same slate grey as Winter.
 	sky_refl = mix(sky_refl, sky_refl * vec3(0.62, 0.74, 0.92), winter_factor * 0.80);
 
+	// --- Phase 38B: lightweight screen-space reflections -------------------
+	// Water is blend_mix / depth_draw_never, so Forward+'s built-in opaque SSR
+	// pass skips it entirely. A short 14-step view-space march along the
+	// reflected ray compares each step's linear depth against the scene depth
+	// buffer, so castle towers, cliffs and trees mirror in the river and sea;
+	// every miss falls straight back to the procedural sky+cloud mirror above.
+	// The step is clipped in front of the camera and to the safe screen inset.
+	vec3 view_n = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
+	vec3 view_dir_v = normalize(-VERTEX);
+	vec3 refl_v = reflect(-view_dir_v, view_n);
+	float ssr_hit = 0.0;
+	vec3 ssr_col = vec3(0.0);
+	if (refl_v.z < -0.02 && far_sea < 0.65) {
+		vec3 sample_v = VERTEX + refl_v * 0.30;
+		for (int i = 0; i < 14; i++) {
+			sample_v += refl_v * 0.60;
+			vec4 clip = PROJECTION_MATRIX * vec4(sample_v, 1.0);
+			if (clip.w <= 0.0) {
+				break;
+			}
+			vec2 suv = clip.xy / clip.w * 0.5 + 0.5;
+			if (suv.x < 0.01 || suv.x > 0.99 || suv.y < 0.01 || suv.y > 0.99) {
+				break;
+			}
+			float sample_depth = -sample_v.z;
+			float scene_depth = view_linear_depth(suv, INV_PROJECTION_MATRIX);
+			if (sample_depth > scene_depth && (sample_depth - scene_depth) < 12.0) {
+				float edge_fade =
+					smoothstep(0.01, 0.10, suv.x) * smoothstep(0.01, 0.10, 1.0 - suv.x)
+					* smoothstep(0.01, 0.10, suv.y) * smoothstep(0.01, 0.10, 1.0 - suv.y);
+				ssr_col = textureLod(screen_tex, suv, 1.4).rgb;
+				ssr_hit = edge_fade;
+				break;
+			}
+		}
+	}
+	sky_refl = mix(sky_refl, ssr_col * 0.88, ssr_hit * 0.72 * (1.0 - ice_mask));
+
 	// Deep teal troughs survive at steep view angles because Fresnel is tiny
 	// there; grazing pixels become a bright sky/cloud mirror.
 	vec3 col = mix(water, sky_refl, fres);
@@ -334,6 +432,13 @@ void fragment() {
 	float winter_col_luma = dot(col, vec3(0.299, 0.587, 0.114));
 	vec3 winter_slate = mix(vec3(winter_col_luma) * vec3(0.76, 0.85, 0.92), vec3(0.068, 0.102, 0.132), 0.38);
 	col = mix(col, winter_slate, w_eff * 0.85);
+
+	// Phase 38B: close-range river water keeps its dark Nordic slate-navy body
+	// tone instead of washing out to pale periwinkle under direct sun and the
+	// high-energy sky fill. Only the calm near-field body is pulled down, so
+	// distant grazing Fresnel reflections stay untouched.
+	float near_slate = 1.0 - smoothstep(6.0, 34.0, cam_dist);
+	col = mix(col, col * vec3(0.74, 0.86, 0.96), near_slate * 0.40);
 
 	// Crisp sun glint: a tight Blinn-style highlight broken up by the fine
 	// ripple field so it reads as scattered sparkles rather than a blob.
@@ -402,22 +507,10 @@ void fragment() {
 	foam *= foam_var;
 	col = mix(col, foam_color.rgb * 0.88, foam * 0.36);
 
-	// --- Phase 37A: Winter shore-ice shelves & drifting river ice floes ------
-	// Driven strictly by winter_factor so Summer/Autumn water is bit-identical.
-	// Frosted shelves cling to the shallow banks and around the jetty, while
-	// irregular floes drift in the open channel leaving dark open leads.
-	float ice_mask = 0.0;
+	// --- Phase 37A/38B: Winter ice composite --------------------------------
+	// The shelves and floes were resolved before the reflection blend above;
+	// only the final composite lands here, on top of the shoreline foam.
 	if (winter_factor > 0.01) {
-		// Frosted shore-ice shelf clinging unevenly to shallow banks and around the jetty
-		float shelf_noise = (fbm2(p * 0.24 + vec2(3.1, 7.7)) - 0.5) * 1.4;
-		float shore_ice = 1.0 - smoothstep(0.35, 2.35, d_noisy + shelf_noise);
-		// Drifting clusters of irregular floating ice floes in open water, leaving dark open leads
-		float floe_warp = fbm2(p * 0.075 + vec2(11.3, 4.1)) * 1.6;
-		float floe_cell = fbm2(p * 0.16 + vec2(floe_warp, -floe_warp * 0.7));
-		float floe_patch = smoothstep(0.36, 0.66, fbm2(p * 0.032 + vec2(7.1, 2.3)));
-		float floe_ice = smoothstep(0.61, 0.69, floe_cell) * floe_patch * smoothstep(1.2, 2.8, d_noisy);
-		ice_mask = clamp(max(shore_ice * 0.88, floe_ice), 0.0, 1.0) * winter_factor;
-		vec3 ice_col = mix(vec3(0.68, 0.76, 0.84), vec3(0.88, 0.92, 0.96), smoothstep(0.3, 0.8, floe_cell));
 		col = mix(col, ice_col, ice_mask * 0.90);
 	}
 
@@ -441,12 +534,18 @@ void fragment() {
 	float horizon_mist = smoothstep(1100.0, 4000.0, cam_dist);
 	horizon_mist = pow(horizon_mist, 1.15);
 	ALBEDO = col * (1.0 - horizon_mist * 0.92);
-	ROUGHNESS = mix(0.20, 0.36, depth_t);
-	ROUGHNESS = mix(ROUGHNESS, 0.14, clamp(glint, 0.0, 0.70));
-	ROUGHNESS = mix(ROUGHNESS, 0.85, top_down * 0.96);
+	// Phase 38B: open-water roughness stays low (0.05..0.11) so the sky/SSR
+	// reflection reads as crisp dark mirror water at every distance. The old
+	// 0.20..0.36 body plus the near-0.85 overhead push was turning the near river
+	// into a pale diffuse periwinkle sheet under direct sun.
+	ROUGHNESS = mix(0.05, 0.11, depth_t);
+	ROUGHNESS = mix(ROUGHNESS, 0.05, clamp(glint, 0.0, 0.70));
+	// A faint matte bias remains for steep overhead views, but far short of the
+	// old 0.85 push, so the dark slate body never washes out in Plan view.
+	ROUGHNESS = mix(ROUGHNESS, 0.26, top_down * 0.85);
 	// Phase 37A: matte snowy ice so frosted floes and shelves read crisply
 	// against the dark reflective Winter river instead of glinting like water.
-	ROUGHNESS = mix(ROUGHNESS, 0.82, ice_mask);
+	ROUGHNESS = mix(ROUGHNESS, 0.78, ice_mask);
 	SPECULAR = mix(0.32, 0.03, top_down);
 	SPECULAR = mix(SPECULAR, 0.14, ice_mask);
 	METALLIC = 0.0;

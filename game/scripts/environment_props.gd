@@ -97,10 +97,15 @@ const FOLIAGE_SHADER_PATH := "res://shaders/foliage.gdshader"
 const GRASS_SHADER_PATH := "res://shaders/grass_blade.gdshader"
 const CLIFF_ROCK_SHADER_PATH := "res://shaders/cliff_rock.gdshader"
 
-const TUFT_BASE := Color(0.18, 0.30, 0.14)
-const TUFT_MID := Color(0.23, 0.36, 0.16)
-const TUFT_TIP := Color(0.28, 0.42, 0.18)
-const HEATHER_TIP := Color(0.42, 0.30, 0.34)
+# Phase 38B lush tussock ramp: grounded moss shadow at the root, rich meadow
+# green through the blade, and a sunlit warm olive-gold tip. A few blades also
+# carry a drier bentgrass gold so one tussock mixes several natural hues.
+const TUFT_BASE := Color(0.24, 0.34, 0.15)
+const TUFT_MID := Color(0.46, 0.60, 0.26)
+const TUFT_TIP := Color(0.76, 0.82, 0.44)
+const TUFT_TIP_DRY := Color(0.84, 0.78, 0.42)
+const TUFT_INNER_BLADES := 6
+const TUFT_OUTER_BLADES := 8
 
 var _counts: Dictionary = {
 	"pines": 0, "birches": 0, "broadleaf": 0, "boulders": 0, "tufts": 0,
@@ -725,54 +730,136 @@ func _scatter_tufts(
 		mm.visible_instance_count = placed
 		_counts["tufts"] = placed
 		return
-	for _i in range(target * 120):
-		if placed >= target:
+	# Phase 38B: every other site now also gathers its tufts into overlapping
+	# meadow drifts with cohesive per-patch hues instead of a uniform sprinkle of
+	# single tufts. ~78% packs into seeded drift patches, the rest frays the rims.
+	var centre := Vector2.ZERO
+	var anchored := castle_centre is Vector2
+	if anchored:
+		centre = castle_centre
+	var reach := _tuft_reach(site_id)
+	var min_r := 5.0 if anchored else 0.0
+	var max_r := reach if anchored else 1000000.0
+	var drift_centres := _pick_coastal_centres(
+		verts, normals, zones, centre, water_level, rng, 56, min_r, max_r, 0.0, 3.0, 0.80
+	)
+	if drift_centres.is_empty():
+		# Defensive retry without the separation rule so a small island still
+		# gets its meadow instead of no tufts at all.
+		drift_centres = _pick_coastal_centres(
+			verts, normals, zones, centre, water_level, rng, 56, min_r, max_r, 0.0, 0.0, 0.80
+		)
+	var drift_budget := int(round(float(target) * 0.78))
+	var patch_total := drift_centres.size()
+	# Every drift gets its radius and hue up front so the fringe pass can always
+	# read them, even when the budget fills before the last patch is reached.
+	for entry: Dictionary in drift_centres:
+		entry["radius"] = rng.randf_range(2.0, 3.4)
+		entry["hue"] = _tuft_patch_hue(rng)
+	for pi in range(patch_total):
+		if placed >= drift_budget:
 			break
-		var index := rng.randi_range(0, verts.size() - 1)
-		var ground := verts[index]
-		var normal := normals[index]
-		if normal.y < 0.80:
-			continue
-		if ground.y < water_level + 1.0:
-			continue
-		# Grass and heather carpet every lower slope of the island AND the
-		# opposite riverbanks; the castle exclusion zones still keep them out
-		# of the masonry footprint and star bastions.
-		if castle_centre != null:
-			var centre: Vector2 = castle_centre
-			if Vector2(ground.x, ground.z).distance_to(centre) > _tuft_reach(site_id):
+		var entry: Dictionary = drift_centres[pi]
+		var base: Vector3 = entry["ground"]
+		var normal: Vector3 = entry["normal"]
+		var patch_radius: float = entry["radius"]
+		var patch_hue: Color = entry["hue"]
+		var remaining := patch_total - pi
+		var share := int(round(float(drift_budget - placed) / float(maxi(remaining, 1))))
+		var want := clampi(share + rng.randi_range(-3, 3), 16, 30)
+		want = mini(want, drift_budget - placed)
+		var made := 0
+		for _a in range(want * 20):
+			if made >= want:
+				break
+			# Uniform disc sampling keeps the tussocks overlapping shoulder to
+			# shoulder inside one soft drift instead of dotted evenly apart.
+			var angle := rng.randf_range(0.0, TAU)
+			var offset_r := patch_radius * sqrt(rng.randf())
+			var local := Vector2(cos(angle), sin(angle)) * offset_r
+			var spot := Vector3(
+				base.x + local.x,
+				base.y - (local.x * normal.x + local.y * normal.z) / maxf(normal.y, 0.35),
+				base.z + local.y
+			)
+			var planar := Vector2(spot.x, spot.z)
+			if _is_excluded(planar, zones):
 				continue
-		var spot := _jitter_position(rng, ground, 1.0)
-		if _is_excluded(Vector2(spot.x, spot.z), zones):
-			continue
-		# Compact meadow tufts: never taller than ~0.45 m nor wider than
-		# ~0.35 m, so no tuft can read as a pale-green vertical card.
-		var scale := rng.randf_range(0.55, 0.90)
-		var tilt := 0.12
-		var tint := Color(
-			rng.randf_range(0.86, 1.12),
-			rng.randf_range(0.88, 1.10),
-			rng.randf_range(0.82, 1.06)
-		)
-		# Bury the blade roots 6 cm so no tuft card floats off a slope.
-		mm.set_instance_transform(
-			placed, _transform_at(spot - Vector3(0.0, 0.06, 0.0), scale, rng, tilt)
-		)
-		var heather := rng.randf() < 0.28
-		if heather:
-			tint = Color(1.05, 0.78, 0.92)
-		mm.set_instance_color(placed, tint)
-		placed += 1
+			if anchored and planar.distance_to(centre) > reach:
+				continue
+			# Thin the grass directly under tree trunks so canopies never hide it.
+			if _near_tree(planar, 1.3) and rng.randf() < 0.70:
+				continue
+			# Bury the blade roots 6 cm so no tussock floats off a slope.
+			mm.set_instance_transform(
+				placed,
+				_tuft_transform(
+					spot - Vector3(0.0, 0.06, 0.0),
+					rng.randf_range(0.60, 1.00),
+					rng.randf_range(0.55, 0.95),
+					rng,
+					0.14
+				)
+			)
+			mm.set_instance_color(placed, _tuft_jittered_hue(patch_hue, rng))
+			placed += 1
+			made += 1
+	_counts["tuft_clusters"] = placed
+	# The remaining ~22% frays each drift rim so the patches dissolve softly into
+	# the surrounding turf instead of ending in a crisp disc edge.
+	var fringe_budget := target - placed
+	var fringe_placed := 0
+	if not drift_centres.is_empty():
+		for _i in range(fringe_budget * 24):
+			if fringe_placed >= fringe_budget:
+				break
+			var anchor: Dictionary = drift_centres[rng.randi_range(0, drift_centres.size() - 1)]
+			var anchor_base: Vector3 = anchor["ground"]
+			var anchor_normal: Vector3 = anchor["normal"]
+			var anchor_radius: float = anchor["radius"]
+			var anchor_hue: Color = anchor["hue"]
+			var f_angle := rng.randf_range(0.0, TAU)
+			var f_r := rng.randf_range(anchor_radius * 0.85, anchor_radius * 1.45)
+			var f_local := Vector2(cos(f_angle), sin(f_angle)) * f_r
+			var f_spot := Vector3(
+				anchor_base.x + f_local.x,
+				anchor_base.y
+				- (f_local.x * anchor_normal.x + f_local.y * anchor_normal.z)
+				/ maxf(anchor_normal.y, 0.35),
+				anchor_base.z + f_local.y
+			)
+			var f_planar := Vector2(f_spot.x, f_spot.z)
+			if _is_excluded(f_planar, zones):
+				continue
+			if anchored and f_planar.distance_to(centre) > reach:
+				continue
+			mm.set_instance_transform(
+				placed,
+				_tuft_transform(
+					f_spot - Vector3(0.0, 0.06, 0.0),
+					rng.randf_range(0.50, 0.78),
+					rng.randf_range(0.45, 0.72),
+					rng,
+					0.12
+				)
+			)
+			mm.set_instance_color(placed, _tuft_jittered_hue(anchor_hue, rng))
+			placed += 1
+			fringe_placed += 1
+	_counts["tuft_drift"] = fringe_placed
 	mm.visible_instance_count = placed
 	_counts["tufts"] = placed
 
 
-## Phase 37B: true clumped coastal grass drifts. 70% of the headland tuft budget
-## packs into tight 12-20 blade clusters inside ~45 seeded grass-clump centres,
-## and the remaining 30% frays those stand edges as loose tufts hugging the wild
-## scrub thicket margins. The uniform spike grid is gone: the meadow now reads as
-## dense wind-combed tussock drifts separated by open sunlit turf, and every
-## blade still clears the winding gatehouse footpath by 2.6 m.
+## Phase 38B: the headland foreground is now a continuous carpet of overlapping
+## meadow drifts rather than a sparse sprinkle of tussocks. 65% of the 3600-tuft
+## budget packs into ~75 seeded drift patches (2.2-4.2 m radii, 24-40 overlapping
+## tussocks each) banking around the castle walls, hugging the plateau and
+## flanking the worn sandy footpath at >2.3 m centreline clearance. Each patch
+## carries one cohesive hue multiplier, so adjacent drifts shift between lush
+## emerald, sun-warmed golden bentgrass and coastal sage-heather. The remaining
+## 35% frays softly around the 22 coastal scrub thickets and the drift rims so
+## the meadow melts into turf instead of ending in crisp discs.
 func _place_coastal_tufts(
 	verts: PackedVector3Array,
 	normals: PackedVector3Array,
@@ -788,37 +875,50 @@ func _place_coastal_tufts(
 	var centre := Vector2.ZERO
 	if castle_centre is Vector2:
 		centre = castle_centre
-	# 45 seeded grass-clump centres hold the dense 70% of the budget. They are
-	# held 8 m apart so the clumps stay discrete stand cores with open turf
-	# between them instead of merging back into an even carpet.
-	var clump_centres := _pick_coastal_centres(
-		verts, normals, zones, centre, water_level, rng, 45, 9.0, 58.0, 2.6, 8.0, 0.80
+	# 75 drift cores sit only 4 m apart, so their 2.2-4.2 m radii overlap into
+	# long continuous meadow banks with natural glades between the groups.
+	var drifts := _pick_coastal_centres(
+		verts, normals, zones, centre, water_level, rng, 75, 6.0, 62.0, 2.3, 4.0, 0.80
 	)
+	if drifts.is_empty():
+		# Defensive retry without the separation rule before giving up.
+		drifts = _pick_coastal_centres(
+			verts, normals, zones, centre, water_level, rng, 75, 6.0, 62.0, 2.3, 0.0, 0.80
+		)
+	if drifts.is_empty():
+		_counts["tuft_clusters"] = 0
+		_counts["tuft_drift"] = 0
+		return 0
 	var placed := 0
-	var cluster_budget := int(round(float(target) * 0.70))
-	var clump_count := clump_centres.size()
-	for ci in range(clump_count):
-		if placed >= cluster_budget:
+	var drift_budget := int(round(float(target) * 0.65))
+	var patch_total := drifts.size()
+	# Radius and hue are assigned up front so the fringe pass can always read them
+	# even when the drift budget fills before the final patch is reached.
+	for entry: Dictionary in drifts:
+		entry["radius"] = rng.randf_range(2.2, 4.2)
+		entry["hue"] = _tuft_patch_hue(rng)
+	for pi in range(patch_total):
+		if placed >= drift_budget:
 			break
-		var entry: Dictionary = clump_centres[ci]
+		var entry: Dictionary = drifts[pi]
 		var base: Vector3 = entry["ground"]
 		var normal: Vector3 = entry["normal"]
-		# Spread the remaining budget evenly over the remaining clumps, then
-		# jitter each count so no two clumps hold the same blade tally.
-		var remaining_clumps := clump_count - ci
-		var share := int(
-			round(float(cluster_budget - placed) / float(maxi(remaining_clumps, 1)))
-		)
-		var want := clampi(share + rng.randi_range(-2, 2), 12, 20)
-		want = mini(want, cluster_budget - placed)
+		var patch_radius: float = entry["radius"]
+		var patch_hue: Color = entry["hue"]
+		# Spread the remaining budget evenly, then jitter the tally so no two
+		# drifts hold the same tussock count.
+		var remaining := patch_total - pi
+		var share := int(round(float(drift_budget - placed) / float(maxi(remaining, 1))))
+		var want := clampi(share + rng.randi_range(-4, 4), 24, 40)
+		want = mini(want, drift_budget - placed)
 		var made := 0
-		for _a in range(want * 24):
+		for _a in range(want * 18):
 			if made >= want:
 				break
-			# Uniform disc sampling inside 1.8 m keeps the blades packed shoulder
-			# to shoulder around one core, exactly like a real tussock.
+			# Uniform disc sampling packs the tussocks shoulder to shoulder, so
+			# a drift reads as one lush stand rather than dotted specimens.
 			var angle := rng.randf_range(0.0, TAU)
-			var offset_r := 1.8 * sqrt(rng.randf())
+			var offset_r := patch_radius * sqrt(rng.randf())
 			var local := Vector2(cos(angle), sin(angle)) * offset_r
 			var spot := Vector3(
 				base.x + local.x,
@@ -828,52 +928,56 @@ func _place_coastal_tufts(
 			var planar := Vector2(spot.x, spot.z)
 			if _is_excluded(planar, zones):
 				continue
-			if _coastal_footpath_distance(planar) < 2.6:
+			if _coastal_footpath_distance(planar) < 2.3:
 				continue
-			# Stand cores grow tall and broad, with the onshore gust leaning every
+			# Thin the grass directly under tree trunks so canopies stay clean.
+			if _near_tree(planar, 1.4) and rng.randf() < 0.72:
+				continue
+			# Broad, slightly squat cushions with the onshore gust leaning every
 			# tussock off vertical a little.
-			var scale := rng.randf_range(0.72, 1.30)
-			var tint := Color(
-				rng.randf_range(0.74, 1.00),
-				rng.randf_range(0.86, 1.12),
-				rng.randf_range(0.70, 0.96)
-			)
 			mm.set_instance_transform(
 				placed,
-				_transform_at(spot - Vector3(0.0, 0.06, 0.0), scale, rng, 0.22)
+				_tuft_transform(
+					spot - Vector3(0.0, 0.06, 0.0),
+					rng.randf_range(0.85, 1.45),
+					rng.randf_range(0.75, 1.35),
+					rng,
+					0.20
+				)
 			)
-			if rng.randf() < 0.24:
-				tint = Color(1.05, 0.78, 0.92)
-			mm.set_instance_color(placed, tint)
+			mm.set_instance_color(placed, _tuft_jittered_hue(patch_hue, rng))
 			placed += 1
 			made += 1
 	_counts["tuft_clusters"] = placed
-	# 30% of the budget frays the stand outlines: loose low tufts hug the wild
-	# scrub thicket margins (and fall back to the grass-clump rims) so the
-	# clusters never end in a crisp disc edge.
 	var loose_budget := target - placed
 	if loose_budget <= 0:
 		_counts["tuft_drift"] = 0
 		return placed
-	var anchors := _coastal_thicket_centres(verts, normals, zones, centre, water_level)
-	var ring_inner := 2.4
-	var ring_outer := 5.8
-	if anchors.is_empty():
-		anchors = clump_centres
-		ring_inner = 1.6
-		ring_outer = 4.4
-	if anchors.is_empty():
-		_counts["tuft_drift"] = 0
-		return placed
+	# 60% of the fray hugs the 22 wild coastal scrub thickets and 40% dissolves
+	# the drift rims, so patches transition organically into the open turf.
+	var thickets := _coastal_thicket_centres(verts, normals, zones, centre, water_level)
 	var loose_placed := 0
-	for _i in range(loose_budget * 48):
+	for _i in range(loose_budget * 40):
 		if loose_placed >= loose_budget:
 			break
-		var anchor: Dictionary = anchors[rng.randi_range(0, anchors.size() - 1)]
-		var anchor_base: Vector3 = anchor["ground"]
-		var anchor_normal: Vector3 = anchor["normal"]
+		var anchor_base: Vector3
+		var anchor_normal: Vector3
+		var l_r: float
+		var hue: Color
+		if not thickets.is_empty() and rng.randf() < 0.60:
+			var anchor: Dictionary = thickets[rng.randi_range(0, thickets.size() - 1)]
+			anchor_base = anchor["ground"]
+			anchor_normal = anchor["normal"]
+			l_r = sqrt(rng.randf_range(2.4 * 2.4, 5.8 * 5.8))
+			hue = _tuft_patch_hue(rng)
+		else:
+			var drift: Dictionary = drifts[rng.randi_range(0, drifts.size() - 1)]
+			anchor_base = drift["ground"]
+			anchor_normal = drift["normal"]
+			var drift_radius: float = drift["radius"]
+			l_r = rng.randf_range(drift_radius * 0.80, drift_radius * 1.40)
+			hue = drift["hue"]
 		var l_angle := rng.randf_range(0.0, TAU)
-		var l_r := sqrt(rng.randf_range(ring_inner * ring_inner, ring_outer * ring_outer))
 		var l_local := Vector2(cos(l_angle), sin(l_angle)) * l_r
 		var l_spot := Vector3(
 			anchor_base.x + l_local.x,
@@ -885,21 +989,19 @@ func _place_coastal_tufts(
 		var l_planar := Vector2(l_spot.x, l_spot.z)
 		if _is_excluded(l_planar, zones):
 			continue
-		if _coastal_footpath_distance(l_planar) < 2.6:
+		if _coastal_footpath_distance(l_planar) < 2.3:
 			continue
-		var l_scale := rng.randf_range(0.50, 0.94)
-		var l_tint := Color(
-			rng.randf_range(0.78, 1.06),
-			rng.randf_range(0.88, 1.12),
-			rng.randf_range(0.74, 1.00)
-		)
 		mm.set_instance_transform(
 			placed,
-			_transform_at(l_spot - Vector3(0.0, 0.06, 0.0), l_scale, rng, 0.16)
+			_tuft_transform(
+				l_spot - Vector3(0.0, 0.06, 0.0),
+				rng.randf_range(0.65, 1.15),
+				rng.randf_range(0.60, 1.05),
+				rng,
+				0.16
+			)
 		)
-		if rng.randf() < 0.20:
-			l_tint = Color(1.05, 0.78, 0.92)
-		mm.set_instance_color(placed, l_tint)
+		mm.set_instance_color(placed, _tuft_jittered_hue(hue, rng))
 		placed += 1
 		loose_placed += 1
 	_counts["tuft_drift"] = loose_placed
@@ -943,7 +1045,7 @@ func _pick_coastal_centres(
 		var dist := planar.distance_to(centre)
 		if dist < min_radius or dist > max_radius:
 			continue
-		if _coastal_footpath_distance(planar) < path_clearance:
+		if path_clearance > 0.0 and _coastal_footpath_distance(planar) < path_clearance:
 			continue
 		if _is_excluded(planar, zones):
 			continue
@@ -1593,8 +1695,9 @@ func _make_cliff_rock_material(water_level: float) -> Material:
 	return _make_material()
 
 
-func _make_tuft_material() -> StandardMaterial3D:	# Crossed grass-blade cards are genuinely open, double-sided geometry, so
-	# this is the one layer that must keep culling disabled.
+## Tussock blades are genuinely open, double-sided geometry, so this is the one
+## layer that must keep culling disabled.
+func _make_tuft_material() -> StandardMaterial3D:
 	var material := _make_material()
 	material.cull_mode = BaseMaterial3D.CULL_DISABLED
 	material.roughness = 0.98
@@ -1693,6 +1796,45 @@ func _transform_at(
 	return Transform3D(basis, position)
 
 
+## Phase 38B: tussocks are squashed non-uniformly (a wide cushion with a shorter
+## crown), so grass drifts need their own transform builder rather than the
+## uniform `_transform_at`. A small lean keeps wind-combed blades off vertical.
+func _tuft_transform(
+	position: Vector3,
+	width: float,
+	height: float,
+	rng: RandomNumberGenerator,
+	tilt: float
+) -> Transform3D:
+	var basis := Basis(Vector3.UP, rng.randf_range(0.0, TAU))
+	if tilt > 0.0:
+		var axis := Vector3(rng.randf_range(-1.0, 1.0), 0.0, rng.randf_range(-1.0, 1.0))
+		if axis.length_squared() > 1e-4:
+			basis = basis * Basis(axis.normalized(), rng.randf_range(-tilt, tilt))
+	basis = basis.scaled(Vector3(width, height, width))
+	return Transform3D(basis, position)
+
+
+## Phase 38B: cohesive per-drift grass hue. Vertex colours already carry the
+## base green, so these multipliers stay near white: lush emerald, sun-warmed
+## golden bentgrass and coastal sage-heather. Adjacent drifts pick independently,
+## which is what keeps the meadow from flattening into one uniform field.
+func _tuft_patch_hue(rng: RandomNumberGenerator) -> Color:
+	var roll := rng.randf()
+	if roll < 0.42:
+		return Color(0.88, 1.02, 0.80)
+	if roll < 0.74:
+		return Color(1.14, 1.06, 0.74)
+	return Color(0.84, 0.94, 0.78)
+
+
+## One instance colour inside a drift: the shared patch hue with subtle per-tuft
+## jitter, so a drift reads as one stand without every tussock matching exactly.
+func _tuft_jittered_hue(patch_hue: Color, rng: RandomNumberGenerator) -> Color:
+	var jitter := rng.randf_range(0.90, 1.12)
+	return Color(patch_hue.r * jitter, patch_hue.g * jitter, patch_hue.b * jitter)
+
+
 # ---------------------------------------------------------------------------
 # Site targets & deterministic seeding
 # ---------------------------------------------------------------------------
@@ -1779,15 +1921,16 @@ func _boulder_target(site_id: String) -> int:
 func _tuft_target(site_id: String) -> int:
 	match site_id:
 		"coastal_headland":
-			# Phase 36B: the headland reads as a lived-in coastal pasture, so the
-			# meadow tufts almost double and gather into tighter lush drifts.
-			return 900
+			# Phase 38B: the headland foreground is now a continuous meadow of
+			# overlapping tussock drifts rather than sparse dots, so the budget
+			# quadruples (900 -> 3600). One MultiMesh keeps it a single draw call.
+			return 3600
 		"lake_island":
-			return 620
+			return 1550
 		"bohus_bagaholmen":
-			return 600
+			return 1500
 		_:
-			return 560
+			return 1400
 
 
 ## How far from the castle centre tufts may carpet the heightfield. The full
@@ -4283,42 +4426,68 @@ func _build_boulder_mesh() -> ArrayMesh:
 func _build_tuft_mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	# A dense fan of slender, pointed grass blades rather than three broad quad
-	# cards. The cards caught the light like brown boxes from above; these thin
-	# tapered triangles read as meadow grass and heather from every angle.
-	var blade_count := 11
+	# Phase 38B: a lush 14-blade meadow tussock instead of the old skinny
+	# 11-straw pinch. Six tall inner blades form the heart of the clump and
+	# eight shorter outer blades splay wide to fill a soft, cushiony 0.7-0.9 m
+	# footprint, so the tuft still reads as a dense mound from top-down and
+	# side-on instead of a few vertical straws. Every blade is a two-segment
+	# tapered ribbon: wide arched base, narrower mid, soft point.
+	var blade_count := TUFT_INNER_BLADES + TUFT_OUTER_BLADES
 	for i in range(blade_count):
-		var angle := TAU * float(i) / float(blade_count) + 0.21 * float(i % 3)
+		var inner := i < TUFT_INNER_BLADES
+		var slot := i if inner else i - TUFT_INNER_BLADES
+		var slots := TUFT_INNER_BLADES if inner else TUFT_OUTER_BLADES
+		# Cheap deterministic integer hash gives every blade its own organic
+		# proportions without a runtime RNG (the mesh is built exactly once).
+		var w0 := float((i * 37 + 11) % 29) / 28.0
+		var w1 := float((i * 53 + 7) % 31) / 30.0
+		var w2 := float((i * 19 + 23) % 23) / 22.0
+		var angle := TAU * (float(slot) + 0.34 * (w0 - 0.5)) / float(slots)
 		var dir := Vector3(cos(angle), 0.0, sin(angle))
 		var side := Vector3(-dir.z, 0.0, dir.x)
-		var lean := 0.08 + 0.030 * float(i % 4)
-		var height := 0.26 + 0.045 * float((i * 5) % 6)
-		var half_width := 0.024 + 0.008 * float(i % 3)
-		var base := dir * 0.05 + Vector3(0.0, -0.04, 0.0)
-		var mid := dir * (0.05 + lean * 0.45) + Vector3(0.0, height * 0.55, 0.0)
-		var tip := dir * (0.05 + lean) + Vector3(0.0, height, 0.0)
-		var left := base + side * half_width
-		var right := base - side * half_width
-		var mid_left := mid + side * half_width * 0.40
-		var mid_right := mid - side * half_width * 0.40
-		_add_tri_colored(st, left, right, mid_right, TUFT_BASE, TUFT_BASE, TUFT_MID)
-		_add_tri_colored(st, left, mid_right, mid_left, TUFT_BASE, TUFT_MID, TUFT_MID)
-		_add_tri_colored(st, mid_left, mid_right, tip, TUFT_MID, TUFT_MID, TUFT_TIP)
-	# A few muted mauve heather flower spikes stand just proud of the blades.
-	for i in range(3):
-		var angle := TAU * float(i) / 3.0 + 0.8
-		var dir := Vector3(cos(angle), 0.0, sin(angle))
-		var side := Vector3(-dir.z, 0.0, dir.x)
-		var stem_base := dir * 0.09 + Vector3(0.0, 0.24 + 0.03 * float(i), 0.0)
-		var tip := dir * 0.11 + Vector3(0.0, 0.42 + 0.02 * float(i), 0.0)
-		_add_tri_colored(
-			st,
-			stem_base - side * 0.016,
-			stem_base + side * 0.016,
-			tip,
-			TUFT_MID,
-			TUFT_MID,
-			HEATHER_TIP
+		var base_radius: float
+		var height: float
+		var lean: float
+		var half_base: float
+		var half_mid: float
+		if inner:
+			# Tall heart blades: 0.38-0.56 m, gently arching 0.14-0.24 m out.
+			base_radius = 0.05 + 0.05 * w2
+			height = lerpf(0.38, 0.56, w0)
+			lean = lerpf(0.14, 0.24, w1)
+			half_base = lerpf(0.08, 0.11, w2) * 0.5
+			half_mid = lerpf(0.06, 0.08, w2) * 0.5
+		else:
+			# Splayed outer blades: 0.22-0.40 m out from the crown, 0.24-0.40 m
+			# tall, so the silhouette softens into a broad coastal cushion.
+			base_radius = lerpf(0.22, 0.40, w0)
+			height = lerpf(0.24, 0.40, w1)
+			lean = lerpf(0.10, 0.20, w2)
+			half_base = lerpf(0.07, 0.10, w0) * 0.5
+			half_mid = lerpf(0.05, 0.07, w1) * 0.5
+		var root := dir * base_radius + Vector3(0.0, -0.04, 0.0)
+		var mid := dir * (base_radius + lean * 0.42) + Vector3(0.0, height * 0.58, 0.0)
+		var tip := dir * (base_radius + lean) + Vector3(0.0, height, 0.0)
+		var left := root + side * half_base
+		var right := root - side * half_base
+		var mid_left := mid + side * half_mid
+		var mid_right := mid - side * half_mid
+		# One smooth upward-biased normal per blade (never per triangle) keeps
+		# the two-segment arch reading as a soft curved surface that catches
+		# golden-hour light without faceted breaks.
+		var normal := Vector3(dir.x * lean * 0.35, 0.92, dir.z * lean * 0.35).normalized()
+		# Three blades carry a drier bentgrass tip so each tussock mixes a little
+		# natural sun-bleached straw into the lush green.
+		var dry := i == 2 or i == 7 or i == 12
+		var tip_col := TUFT_TIP_DRY if dry else TUFT_TIP
+		_add_tri_lit_colored(
+			st, left, right, mid_right, TUFT_BASE, TUFT_BASE, TUFT_MID, normal
+		)
+		_add_tri_lit_colored(
+			st, left, mid_right, mid_left, TUFT_BASE, TUFT_MID, TUFT_MID, normal
+		)
+		_add_tri_lit_colored(
+			st, mid_left, mid_right, tip, TUFT_MID, TUFT_MID, tip_col, normal
 		)
 	return st.commit()
 
@@ -5069,6 +5238,31 @@ func _add_tri_colored(
 	if normal.length_squared() < 1e-12:
 		return
 	normal = normal.normalized()
+	st.set_normal(normal)
+	st.set_color(ca)
+	st.add_vertex(a)
+	st.set_normal(normal)
+	st.set_color(cb)
+	st.add_vertex(b)
+	st.set_normal(normal)
+	st.set_color(cc)
+	st.add_vertex(c)
+
+
+## Same as `_add_tri_colored` but with a caller-supplied shading normal, so one
+## curved grass blade can share a single smooth upward-biased normal across both
+## of its segments instead of faceting along the arch. Tufts render with culling
+## disabled, so winding never affects visibility here.
+func _add_tri_lit_colored(
+	st: SurfaceTool,
+	a: Vector3,
+	b: Vector3,
+	c: Vector3,
+	ca: Color,
+	cb: Color,
+	cc: Color,
+	normal: Vector3
+) -> void:
 	st.set_normal(normal)
 	st.set_color(ca)
 	st.add_vertex(a)

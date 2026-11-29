@@ -61,6 +61,12 @@ var _banner_nodes: Array[Node3D] = []
 var _chimney_nodes: Array[Node3D] = []
 var _puff_nodes: Array[Node3D] = []
 var _basin_nodes: Array[Node3D] = []
+## Phase 38C: the *Konsten* reservoir freezes over in Winter. Keep the live
+## water surface and its summer water shader so the seasonal swap is a material
+## override instead of a mesh rebuild; the ice material is built once.
+var _cistern_surface: MeshInstance3D
+var _cistern_water_mat: Material
+var _cistern_ice_mat: StandardMaterial3D
 var _lantern_nodes: Array[Node3D] = []
 ## Phase 4 architectural silhouette detail: recessed windows, roof dormers,
 ## eaves corbels, wall buttresses, courtyard vignettes and the river jetty.
@@ -507,6 +513,8 @@ func _apply_roof_season() -> void:
 	for material in [_copper_material, _slate_material]:
 		if material is ShaderMaterial:
 			(material as ShaderMaterial).set_shader_parameter("snow_cover", snow)
+	# Phase 38C: the cistern freezes and thaws with the same season signal.
+	_apply_cistern_season()
 
 
 # ---------------------------------------------------------------------------
@@ -935,6 +943,10 @@ func _add_konsten_basin(terrain_mesh: ArrayMesh = null) -> void:
 	surface.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	surface.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	root.add_child(surface)
+	# Phase 38C: remember the live sheet and its water material so a season
+	# change can freeze or thaw it without touching the basin geometry.
+	_cistern_surface = surface
+	_cistern_water_mat = water_material
 
 	# Substantial weathered granite coping: a 0.75 m wide kerb all round the
 	# basin whose outer face runs from the ground up to the rim top, so it reads
@@ -1009,6 +1021,33 @@ func _add_konsten_basin(terrain_mesh: ArrayMesh = null) -> void:
 		"KonstenBed",
 		false
 	)
+
+	# A fresh basin must adopt the active season immediately: Winter builds the
+	# cistern already frozen instead of flashing an open blue sheet first.
+	_apply_cistern_season()
+
+
+## Phase 38C: freeze the *Konsten* cistern in Winter. The open summer-blue
+## sheet was the brightest patch in a deep snow diorama, so Winter swaps it for
+## matte Nordic blue-grey ice dusted with snow, while every other season
+## restores the deep calm rainwater palette authored above.
+func _apply_cistern_season() -> void:
+	if _cistern_surface == null or not is_instance_valid(_cistern_surface):
+		return
+	if _cistern_water_mat == null:
+		return
+	if _season == "winter":
+		if _cistern_ice_mat == null:
+			_cistern_ice_mat = StandardMaterial3D.new()
+			_cistern_ice_mat.albedo_color = Color(0.68, 0.75, 0.82)
+			_cistern_ice_mat.roughness = 0.78
+			_cistern_ice_mat.metallic = 0.0
+			# Barely any specular sheen: snow-dusted ice is a soft diffuse lid,
+			# not a mirror, so it can never out-glint the winter sky.
+			_cistern_ice_mat.metallic_specular = 0.16
+		_cistern_surface.material_override = _cistern_ice_mat
+	else:
+		_cistern_surface.material_override = _cistern_water_mat
 
 
 # ---------------------------------------------------------------------------
@@ -4248,6 +4287,10 @@ func _apply_visibility() -> void:
 func _clear() -> void:
 	_banner_states.clear()
 	_puff_states.clear()
+	# Phase 38C: the basin nodes are about to be freed, so drop the cistern
+	# handles too or a season change would touch a dead mesh instance.
+	_cistern_surface = null
+	_cistern_water_mat = null
 	for list in [
 		_roof_nodes,
 		_banner_nodes,

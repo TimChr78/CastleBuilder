@@ -265,8 +265,17 @@ void fragment() {
 	// Wide noise-feathered band with a broad world-space FBM perturbation so the
 	// plateau turf rolls over the granite cliff edge instead of showing a
 	// stair-stepped heightfield rim.
+	// Phase 38B: Bohus's gentle-to-moderate south-east apron between the south
+	// curtain wall and the south dock held a bare grey scree/bedrock skin in
+	// Summer, Autumn AND Winter: its slope sits just past the turf threshold, so
+	// grass collapsed and scree took over across the whole face. This gate is 1
+	// on the moderate apron (n.y 0.58..0.78) and 0 on genuinely steep crags
+	// (n.y < 0.56), so the rock below keeps its dark craggy granite while mossy
+	// Nordic heath/grass blends organically down the gentle south slope.
+	float apron_gentle = smoothstep(0.54, 0.78, n.y);
 	float grass_edge = clamp(
-		grass_slope_limit + (macro - 0.5) * 0.12 + (detail - 0.5) * 0.05, 0.0, 0.95
+		grass_slope_limit + apron_gentle * 0.16
+		+ (macro - 0.5) * 0.12 + (detail - 0.5) * 0.05, 0.0, 0.95
 	);
 	float grass_mask = 1.0 - smoothstep(grass_edge - 0.10, grass_edge + 0.16, slope);
 	grass_mask *= 1.0 - smoothstep(0.72, 1.0, elevation) * 0.60;
@@ -274,9 +283,17 @@ void fragment() {
 
 	float scree_mask = smoothstep(grass_slope_limit * 0.80, scree_slope, slope);
 	scree_mask *= 1.0 - smoothstep(scree_slope + 0.12, 0.95, slope);
+	// Phase 38B: hold the grey talus back on the moderate apron, so the turf
+	// that now reaches down it is not immediately overpainted with bare scree.
+	scree_mask *= mix(1.0, 0.28, apron_gentle);
 
 	float bedrock_mask = smoothstep(bedrock_slope, min(bedrock_slope + 0.26, 0.98), slope);
 	bedrock_mask = max(bedrock_mask, smoothstep(0.55, 1.0, elevation) * bedrock_elevation_gain * smoothstep(0.20, 0.60, slope));
+	// Phase 38B: soften the procedural bedrock onset across moderate slopes
+	// (n.y 0.58..0.78) so the apron is never guessed into bare granite. The
+	// authoritative keep-core baked bedrock mask below still always wins, so
+	// real exposed stone (Bohus's crags) stays fully visible.
+	bedrock_mask *= 1.0 - apron_gentle * 0.85;
 	// keep-core's bedrock mask is authoritative: never let the procedural guess
 	// hide rock the heightfield has already exposed.
 	bedrock_mask = max(bedrock_mask, baked_bedrock);
@@ -352,10 +369,34 @@ void fragment() {
 	grass = mix(grass, grass * vec3(1.18, 1.07, 0.70), dry_drift * 0.42);
 	float hollow_low = fbm2(wp.xz * 0.095 + vec2(29.4, 3.7));
 	float deep_hollow = smoothstep(0.38, 0.78, hollow_low) * fp_broad;
-	grass = mix(grass, grass * vec3(0.70, 0.97, 0.72), deep_hollow * 0.40);
+	// Phase 38B: this broad dark hollow dip was reading as dirty turf blotches
+	// across the sunlit Headland plateau. Its darkening is cut ~35% and its
+	// darkest channels are lifted, so the plateau reads as sunlit coastal meadow
+	// while the finer painterly drifts keep the meadow's tonal life.
+	grass = mix(grass, grass * vec3(0.79, 0.98, 0.80), deep_hollow * 0.26);
 	float gold_field = fbm2(wp.xz * 0.072 + vec2(53.1, 11.8));
 	float gold_grass = smoothstep(0.54, 0.86, gold_field) * fp_broad;
 	grass = mix(grass, grass * vec3(1.24, 1.16, 0.74), gold_grass * 0.30);
+
+	// --- Phase 41A: rich multi-scale meadow biome variation ---------------
+	// Three purely low-frequency world-space XZ biome fields so the turf keeps
+	// living tonal variety from 30-300 m away with zero aliasing/moire. These
+	// are ALBEDO-ONLY: the Phase 31 clean grass normal rule is untouched.
+	// A healthy luminance floor keeps every drift sunlit/dappled rather than
+	// sinking into dirty dark stains.
+	vec3 grass_macro_base = grass;
+	float dry_patch = smoothstep(0.42, 0.82, fbm2(wp.xz * 0.032 + vec2(4.1, 11.7)));
+	// 1) Broad sun-warmed dry bentgrass drifts over open sunlit meadow.
+	grass = mix(grass, grass * vec3(1.24, 1.12, 0.74), dry_patch * 0.42);
+	float lush_patch = smoothstep(0.40, 0.80, fbm2(wp.xz * 0.075 + vec2(23.5, 6.2)));
+	// 2) Damp emerald-moss and clover hollows in sheltered swales.
+	grass = mix(grass, grass * vec3(0.76, 0.96, 0.78), lush_patch * 0.34);
+	// 3) Coastal sage-heather and wild-thyme mottling across mid-distance
+	//    slopes: warm olive-russet against muted heather undertones.
+	float heather_n = fbm2(wp.xz * 0.18 + vec2(9.3, 17.8));
+	vec3 heather_tone = mix(vec3(0.92, 0.96, 0.84), vec3(1.12, 0.98, 0.78), heather_n);
+	grass *= mix(vec3(1.0), heather_tone, 0.30);
+	grass = max(grass, grass_macro_base * 0.72);
 
 	// --- Loop 16B: mipmapped painterly meadow turf -----------------------
 	// Two rotated world-space XZ taps blended 55/45 give smooth, isotropic,
@@ -575,7 +616,10 @@ void fragment() {
 		float bracken_patch = smoothstep(0.52, 0.84, heath_bracken) * heath_gate;
 		float heather_patch = smoothstep(0.54, 0.86, heath_heather) * heath_gate;
 		grass = mix(grass, vec3(0.24, 0.22, 0.09), bracken_patch * 0.34);
-		grass = mix(grass, vec3(0.07, 0.14, 0.05), heather_patch * 0.32);
+		// Phase 38B: the deep heather pockets were the darkest low-frequency
+		// blotches on the plateau; lift them ~35% so they stay a cool green heath
+		// shadow instead of a dirty dark patch on sunlit meadow.
+		grass = mix(grass, vec3(0.10, 0.16, 0.07), heather_patch * 0.21);
 
 		// Worn sandy-ochre dirt track worn naturally from the gatehouse
 		// (vec2(4,0)) out across the foreground meadow/slope (vec2(26,18)),
@@ -729,9 +773,15 @@ void fragment() {
 		// Phase 34A: widen the snow band down toward flat ground and pull the
 		// altitude gate down to the waterline so Bohus's whole island apron
 		// carries a coherent Winter blanket right down to the wet shore rock.
-		float snow_up = smoothstep(0.30, 0.70, n.y);
-		float snow_alt = smoothstep(shore_height + 0.3, shore_height + 2.2, wp.y);
-		float drift = 0.72 + 0.28 * snow_field;
+		// Phase 38B: the slope gate is now wide enough that moderate rock
+		// (n.y > 0.54) accumulates continuous Winter snow. Bohus's whole
+		// south-east apron down to the south dock is therefore snow-covered, and
+		// only truly steep vertical crags (n.y < ~0.36) stay dark exposed granite.
+		// The snow line is noise-modulated so it stays ragged, never a contour.
+		float snow_edge = 0.30 + (snow_field - 0.5) * 0.12;
+		float snow_up = smoothstep(snow_edge - 0.10, snow_edge + 0.22, n.y);
+		float snow_alt = smoothstep(shore_height + 0.3, shore_height + 1.8, wp.y);
+		float drift = 0.88 + 0.12 * snow_field;
 		snow_mask = clamp(snow_up * snow_alt * drift * snow_cover, 0.0, 1.0);
 		albedo = mix(albedo, vec3(0.90, 0.93, 0.97), snow_mask);
 
@@ -753,10 +803,21 @@ void fragment() {
 
 		// Wind-blown snow dusting on the steep crag flank so the island crag is
 		// not a bare grey cone beneath the white plateau.
-		float dust = 0.26 * snow_cover * smoothstep(0.22, 0.60, n.y)
+		float dust = 0.34 * snow_cover * smoothstep(0.18, 0.58, n.y)
 			* smoothstep(shore_height + 1.5, shore_height + 5.0, wp.y);
 		albedo = mix(albedo, vec3(0.86, 0.90, 0.95), dust);
 	}
+
+	// --- Phase 38B: narrow wet darkened shoreline band --------------------
+	// A thin, damp, darkened band immediately above the water line grounds the
+	// water-to-bank transition on every river and sea view instead of letting the
+	// dry turf run straight into the surface. Frozen off as snow_cover rises, so
+	// it never cuts a dark wet stripe through a snow-covered winter shore.
+	float shore_h = wp.y - shore_height;
+	float wet_shore = (1.0 - smoothstep(-0.15, 0.95, shore_h))
+		* smoothstep(-0.6, -0.05, shore_h);
+	wet_shore *= shore_valid * (1.0 - snow_cover * 0.7);
+	albedo *= mix(1.0, 0.62, wet_shore);
 
 	ALBEDO = albedo;
 
@@ -773,6 +834,9 @@ void fragment() {
 		ROUGHNESS = mix(ROUGHNESS, 0.62, snow_mask);
 		SPECULAR = mix(SPECULAR, 0.38, snow_mask);
 	}
+	// Phase 38B: the wet shoreline band is glossier than the dry bank above it,
+	// so the water reads as lapping a damp, reflective edge.
+	ROUGHNESS = mix(ROUGHNESS, 0.26, wet_shore);
 	METALLIC = 0.0;
 
 	// Darken crevices through Godot's AO channel as well, so the occlusion

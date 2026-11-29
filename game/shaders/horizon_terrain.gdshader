@@ -235,6 +235,28 @@ void fragment() {
 	float valley_luma = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
 	albedo = mix(albedo, vec3(valley_luma), 0.22);
 
+	// --- Phase 41A: natural pasture & riverbank colour depth ---------------
+	// Sunlit warmth on gentle hilltops and sun-facing slopes, deep Nordic
+	// olive-emerald on the low damp riverbanks. Purely low-frequency, so it
+	// reads cleanly even from 200-800 m away.
+	float sun_slope = smoothstep(0.55, 0.95, n.y) * smoothstep(4.0, 26.0, wp.y);
+	albedo = mix(albedo, albedo * vec3(1.18, 1.08, 0.78), sun_slope * 0.34);
+	float damp_bank = 1.0 - smoothstep(1.5, 5.5, wp.y);
+	albedo = mix(albedo, albedo * vec3(0.78, 0.92, 0.76), damp_bank * 0.32);
+	// Organic pasture mottling: two band-limited low-frequency fields modulate
+	// open pastures and riverbanks by ~18% between warm dry hay-green, fresh
+	// clover-green and muted heather-olive, so no hillside reads as one wash.
+	float pasture_vis_a = 1.0 - smoothstep(0.10, 0.45, px * 0.014);
+	float pasture_vis_b = 1.0 - smoothstep(0.10, 0.45, px * 0.042);
+	float pasture_a = mix(0.5, fbm2(wp.xz * 0.014 + vec2(7.3, 15.1)), pasture_vis_a);
+	float pasture_b = mix(0.5, fbm2(wp.xz * 0.042 + vec2(19.2, 3.8)), pasture_vis_b);
+	vec3 warm_hay = vec3(1.18, 1.08, 0.82);
+	vec3 fresh_clover = vec3(0.84, 1.02, 0.86);
+	vec3 heather_olive = vec3(1.04, 0.98, 0.80);
+	vec3 pasture_tone = mix(warm_hay, fresh_clover, smoothstep(0.30, 0.62, pasture_b));
+	pasture_tone = mix(pasture_tone, heather_olive, smoothstep(0.55, 0.80, pasture_a) * 0.60);
+	albedo = mix(albedo, albedo * pasture_tone, 0.18);
+
 	// Seasonal grass tint (white in Summer, golden ochre in Autumn). In Autumn
 	// the golden multiplier is neutralised so the earthy umber/olive/moss mix
 	// below controls the valley directly instead of bleaching it to sand.

@@ -874,10 +874,14 @@ func _apply_sun_time(hour: float) -> void:
 		# key. Phase 31B lifts the Headland fill to 0.68..0.78; Phase 33B takes
 		# it to 0.76..0.86 so the curtain-wall recess and the foreground tree
 		# shade stay clearly readable without flattening the sunlit towers.
+		# Phase 38C raises the cool sky fill floor again to 0.82..0.90: the
+		# deepest curtain-wall base and courtyard corners still pooled to
+		# crushed black at golden hour, and a slightly higher cool ambient
+		# floor recovers that detail while the raking key keeps its contrast.
 		# Other sites stay on the restrained 0.26..0.34 fill.
 		if _active_site_id == "coastal_headland":
 			_environment.ambient_light_color = Color(0.64, 0.72, 0.82)
-			_environment.ambient_light_energy = lerpf(0.76, 0.86, midday)
+			_environment.ambient_light_energy = lerpf(0.82, 0.90, midday)
 		else:
 			_environment.ambient_light_color = Color(0.56, 0.61, 0.67)
 			_environment.ambient_light_energy = lerpf(0.26, 0.34, midday)
@@ -896,8 +900,11 @@ func _apply_sun_time(hour: float) -> void:
 			# curtain-wall recess and shaded tree foliage stay clearly legible.
 			# Phase 33B trims the occlusion to 0.60 / 0.06 and lifts SDFGI to
 			# 1.70 so the recess and tree shade read clearly while the sunlit
-			# towers keep their crisp contrast. Other sites are untouched.
-			_environment.ssao_intensity = 0.60
+			# towers keep their crisp contrast. Phase 38C trims the occlusion
+			# a further ~15% to 0.51 so the deepest courtyard and curtain-wall
+			# shadow floor is lifted slightly rather than staying crushed.
+			# Other sites are untouched.
+			_environment.ssao_intensity = 0.51
 			_environment.ssao_light_affect = 0.06
 			_environment.sdfgi_energy = 1.70
 		else:

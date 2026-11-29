@@ -167,17 +167,26 @@ void fragment() {
 		albedo *= leaf.rgb;
 	}
 	albedo *= season_tint;
-	// Winter frost dusts upward-facing canopy crowns with crisp sunlit snow,
-	// exactly like Tiny Glade's frosted crowns. FBM breaks the snow into soft
-	// clumps so a crown never reads as a pasted white cap.
+	// Phase 38B: whole-crown Winter frost dusting. The old harsh white-blob cap
+	// is gone: a smooth rime dusting spreads across the upper ~60% of each crown
+	// (n_up -0.08..0.72) modulated by fine 3D noise so it reads as cold frost
+	// caught on the needles. The underlying foliage is gently desaturated and
+	// cooled first, so Winter trees look naturally snow-dusted and cold rather
+	// than white snowballs glued onto bright summer-green leaves.
 	float snow_crown = 0.0;
 	if (snow_cover > 0.001) {
-		float snow_field = fbm3(wp * 1.6 + vec3(5.0, 11.0, 3.0));
-		snow_crown = smoothstep(0.20, 0.72, wn.y);
-		float snow = clamp(
-			snow_crown * snow_cover * (0.55 + 0.45 * snow_field), 0.0, 0.92
+		float rime_field = fbm3(wp * 2.3 + vec3(5.0, 11.0, 3.0));
+		float rime_fine = fbm3(wp * 7.1 + vec3(1.7, 3.3, 9.1));
+		float n_up = wn.y;
+		snow_crown = smoothstep(-0.08, 0.72, n_up);
+		snow_crown *= 0.62 + 0.38 * (rime_field * 0.65 + rime_fine * 0.35);
+		snow_crown = clamp(snow_crown, 0.0, 1.0);
+		float needle_luma = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
+		vec3 cold_needles = mix(
+			vec3(needle_luma) * vec3(0.78, 0.86, 0.96), albedo, 0.55
 		);
-		albedo = mix(albedo, vec3(0.88, 0.92, 0.96), snow);
+		albedo = mix(albedo, cold_needles, snow_cover * 0.45);
+		albedo = mix(albedo, vec3(0.78, 0.84, 0.90), snow_crown * snow_cover * 0.62);
 	}
 	ALBEDO = clamp(albedo, vec3(0.0), vec3(1.0));
 
