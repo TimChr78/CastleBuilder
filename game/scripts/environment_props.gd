@@ -1286,9 +1286,11 @@ func _scatter_coastal_scrub(
 	var golden_bracken := Color(1.18, 1.06, 0.64)
 	var heather_green := Color(0.78, 0.92, 0.68)
 	var placed := 0
-	for entry in thickets:
+	for index in range(thickets.size()):
+		var entry: Dictionary = thickets[index]
 		var base: Vector3 = entry["ground"]
 		var normal: Vector3 = entry["normal"]
+		var tall_thicket := index % 3 == 0
 		var want := rng.randi_range(13, max_per_thicket)
 		var made := 0
 		for _a in range(want * 16):
@@ -1307,11 +1309,15 @@ func _scatter_coastal_scrub(
 			var planar := Vector2(spot.x, spot.z)
 			if _is_excluded(planar, zones):
 				continue
-			if _coastal_footpath_distance(planar) < 2.4:
+			var path_distance := _coastal_footpath_distance(planar)
+			if path_distance < 2.4:
 				continue
-			# Low, wind-pruned coastal scrub: wide cushions, half the height.
+			# Taller bramble and gorse rise out of the low coastal cushions.
 			var width := rng.randf_range(0.75, 1.85)
-			var height := rng.randf_range(0.75, 1.85) * 0.70
+			var height_roll := rng.randf()
+			var height := lerpf(0.75, 1.85, height_roll) * 0.70
+			if tall_thicket and path_distance >= 4.5 and _coastal_gatehouse_view_clear(planar):
+				height = lerpf(1.15, 2.15, height_roll)
 			var basis := Basis(Vector3.UP, rng.randf_range(0.0, TAU))
 			basis = basis.scaled(Vector3(
 				width * rng.randf_range(0.88, 1.16),
@@ -2425,10 +2431,14 @@ func _tree_site_accept(spot: Vector3, zones: Array, site_id: String) -> bool:
 			not _is_excluded_margin(point, zones, 6.0)
 			and _coastal_grove_accept(spot)
 			and _coastal_footpath_distance(point) >= 4.5
-			and _distance_squared_to_segment(point, Vector2(4.0, 0.0), Vector2(27.0, 35.0)) >= 49.0
+			and _coastal_gatehouse_view_clear(point)
 		)
 	var margin := 1.5 if site_id == "lake_island" else 0.0
 	return not _is_excluded_margin(point, zones, margin)
+
+
+func _coastal_gatehouse_view_clear(point: Vector2) -> bool:
+	return _distance_squared_to_segment(point, Vector2(4.0, 0.0), Vector2(27.0, 35.0)) >= 49.0
 
 
 ## Phase 34B: deterministic multi-grove mask for the coastal headland. The
@@ -3300,7 +3310,7 @@ func _scatter_wall_ivy_and_shrubs(
 				)
 			shrub_placed = _place_wall_shrub(
 				shrub_mm, shrub_placed, position, rng,
-				shrub_scale_min, shrub_scale_max, coastal
+				shrub_scale_min, shrub_scale_max, coastal, true
 			)
 
 	# Phase 25B: Headland-specific lush grounding. The flared plinths widen each
@@ -3335,7 +3345,7 @@ func _scatter_wall_ivy_and_shrubs(
 					continue
 				shrub_placed = _place_wall_shrub(
 					shrub_mm, shrub_placed, bush, rng,
-					shrub_scale_min, shrub_scale_max, true
+					shrub_scale_min, shrub_scale_max, true, true
 				)
 
 	# Rocky cliff rims: a sparse pass over the steep heightfield shoulder fills
@@ -3645,14 +3655,29 @@ func _place_wall_shrub(
 	rng: RandomNumberGenerator,
 	scale_min: float = 0.82,
 	scale_max: float = 1.20,
-	coastal: bool = false
+	coastal: bool = false,
+	at_footing: bool = false
 ) -> int:
+	var path_distance := INF
+	var tall_thicket := false
+	if coastal:
+		var point := Vector2(position.x, position.z)
+		path_distance = _coastal_footpath_distance(point)
+		if path_distance < 2.4:
+			return slot
+		tall_thicket = (
+			at_footing and path_distance >= 4.5 and _coastal_gatehouse_view_clear(point)
+			and _value_noise(point.x * 0.34, point.y * 0.34, 173) > 0.56
+		)
 	var basis := Basis(Vector3.UP, rng.randf_range(0.0, TAU))
 	var scale := rng.randf_range(scale_min, scale_max)
+	var width_x := scale * rng.randf_range(0.92, 1.10)
+	var height := scale * rng.randf_range(0.88, 1.08)
+	var width_z := scale * rng.randf_range(0.92, 1.10)
+	if tall_thicket:
+		height = remap(scale, scale_min, scale_max, 1.15, 2.15)
 	basis = basis.scaled(Vector3(
-		scale * rng.randf_range(0.92, 1.10),
-		scale * rng.randf_range(0.88, 1.08),
-		scale * rng.randf_range(0.92, 1.10)
+		width_x, height, width_z
 	))
 	mm.set_instance_transform(slot, Transform3D(basis, position))
 	if coastal:
@@ -4511,8 +4536,8 @@ func _scatter_horizon_trees(
 	var leaf_rng := RandomNumberGenerator.new()
 	leaf_rng.seed = _site_seed(site_id) + 73
 	var bohus := site_id == "bohus_bagaholmen"
-	var pine_target := 660 if bohus else 1560
-	var leaf_target := 400 if bohus else 1092
+	var pine_target := 780 if bohus else 1560
+	var leaf_target := 470 if bohus else 1092
 	var pine_layer := _create_layer("HorizonPines", _pine_mesh, null, pine_target, true)
 	var leaf_layer := _create_layer("HorizonBroadleaf", _broadleaf_mesh, null, leaf_target, true)
 	if bohus:
@@ -4680,7 +4705,7 @@ func _sample_horizon_surface(point: Vector2, centre: Vector2, rows: Array) -> fl
 	return a.y + (b.y - a.y) * offset.cross(ac) / area + (c.y - a.y) * ab.cross(offset) / area
 
 
-## Two overlapping belts on each side of the river follow the wooded slopes.
+## Four wooded slope belts and two deeper stands wrap the river bend.
 ## Both species share the curved footprints and sample the rendered terrain.
 func _place_bohus_woodland(
 	layer: MultiMeshInstance3D, rng: RandomNumberGenerator, rows: Array,
@@ -4692,14 +4717,16 @@ func _place_bohus_woodland(
 		Vector4(-48.0, 104.0, -119.0, -143.0),
 		Vector4(-140.0, 12.0, 149.0, 105.0),
 		Vector4(-16.0, 138.0, 109.0, 148.0),
-		# West / left riverbank pine & broadleaf stand framing the river bend.
-		Vector4(-215.0, -108.0, -35.0, 92.0),
-		# Far north-west valley ridge woodland band.
-		Vector4(-255.0, -80.0, -205.0, -148.0),
+		Vector4(-230.0, -95.0, -43.0, -76.0),
+		Vector4(-230.0, -95.0, 77.0, 108.0),
 	]
-	var target_per_belt := int(mm.instance_count / belts.size())
+	var bank_target := 110 if layer.name == &"HorizonPines" else 66
+	var west_target := (mm.instance_count - bank_target * 4) >> 1
 	var placed := 0
-	for belt: Vector4 in belts:
+	for index in range(belts.size()):
+		var belt: Vector4 = belts[index]
+		var west := index >= 4
+		var target_per_belt := west_target if west else bank_target
 		var belt_count := 0
 		for _attempt in range(target_per_belt * 12):
 			if belt_count >= target_per_belt:
@@ -4708,6 +4735,8 @@ func _place_bohus_woodland(
 			var x := lerpf(belt.x, belt.y, t)
 			var z := lerpf(belt.z, belt.w, t) + sin(x * 0.047) * 7.0
 			var half_width := lerpf(9.0, 22.0, sin(t * PI)) + sin(x * 0.12) * 3.0
+			if west:
+				half_width = lerpf(24.0, 42.0, sin(t * PI))
 			var point := Vector2(x, z + rng.randf_range(-half_width, half_width))
 			var height := _sample_horizon_surface(point, centre, rows)
 			if height < water_level + 4.0:

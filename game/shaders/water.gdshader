@@ -352,17 +352,18 @@ void fragment() {
 			fbm2(p * 0.12 + vec2(4.7, 9.1)),
 			fbm2(p * 0.12 + vec2(8.3, 1.6))
 		) - 0.5;
-		vec2 bank = p + warp * 7.0;
+		vec2 bank = p + warp * 16.0;
 		float shelter = fbm2(bank * 0.085 + vec2(8.3, 6.1));
 		float ragged = fbm2(bank * 0.63 + vec2(2.1, 5.9));
-		float shelf_width = mix(2.2, 4.8, smoothstep(0.28, 0.73, shelter * 0.73 + ragged * 0.27));
+		float width_mod = mix(0.4, 1.8, smoothstep(0.30, 0.63, mix(shelter, ragged, 0.30)));
+		float shelf_width = 3.5 * width_mod;
 		float edge = clamp(fwidth(shore_distance) * 0.65, 0.10, 0.65);
 		float shelf = 1.0 - smoothstep(shelf_width - edge, shelf_width, shore_distance);
 		float shallow = 1.0 - smoothstep(shelf_width * bank_slope, 4.5, -bottom_offset.y);
 		ice_mask = shelf * shallow * winter_factor * step(0.001, water_depth)
 			* step(bottom_depth, 2000.0);
 		brash_share = smoothstep(shelf_width * 0.65, shelf_width, shore_distance);
-		ice_col = vec3(0.84, 0.89, 0.94) * mix(0.92, 1.04, ragged);
+		ice_col = vec3(0.76, 0.88, 1.00) * mix(0.92, 1.04, ragged);
 	} else if (winter_factor > 0.01) {
 		// Phase 38B: irregular, broken, feathered ice shelf. Low-frequency
 		// world-space noise swings its width between 0 m (exposed rocky points)
@@ -647,7 +648,14 @@ void fragment() {
 	vec3 col = mix(water, sky_refl, refl_mix);
 
 	// Keep the Winter body dark while retaining grazing sky and scene reflections.
-	vec3 winter_water = mix(vec3(0.014, 0.026, 0.048), sky_refl, refl_mix);
+	vec3 winter_base = vec3(0.014, 0.026, 0.048);
+	float winter_refl_mix = refl_mix;
+	if (bohus_river && winter_factor > 0.01) {
+		winter_base = vec3(0.010, 0.020, 0.040);
+		// Dim sky Fresnel while retaining reflections of the banks and castle.
+		winter_refl_mix *= mix(0.65, 1.0, ssr_hit * (1.0 - ice_mask));
+	}
+	vec3 winter_water = mix(winter_base, sky_refl, winter_refl_mix);
 	col = mix(col, winter_water, winter_factor);
 
 	// Phase 38B: close-range river water keeps its dark Nordic slate-navy body
@@ -799,6 +807,10 @@ void fragment() {
 	// Ambient light is disabled below (SDFGI cascade boundaries were painting a
 	// circular dark disc around Bagaholmen), so carry the body colour emissively.
 	EMISSION = mix(col * mix(0.28, 0.18, horizon), sky_color.rgb * 0.94, horizon_mist * 0.92);
+	if (bohus_river) {
+		// Cool fill stays blue under warm direct winter sunlight.
+		EMISSION += vec3(0.04, 0.08, 0.14) * ice_mask * (1.0 - horizon_mist);
+	}
 
 	// Phase 42B: steep overhead Plan Summer views keep 80% of the animated
 	// ripple normal instead of the old 58% flattening, so the river surface
