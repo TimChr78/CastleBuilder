@@ -289,12 +289,11 @@ void fragment() {
 	// Phase 22A: under a cool, desaturated winter sky the reflection turns
 	// cold dark Nordic steel-blue instead of bright cyan; warm/rich skies
 	// (autumn amber) keep their full colour. Fresnel stays 0.06..0.54.
-	float sky_luma_w = dot(sky_color.rgb, vec3(0.299, 0.587, 0.114));
-	float sky_chroma = max(sky_color.r, max(sky_color.g, sky_color.b))
-		- min(sky_color.r, min(sky_color.g, sky_color.b));
-	float winter_cool = smoothstep(0.32, 0.14, sky_chroma)
-		* smoothstep(0.42, 0.68, sky_luma_w);
-	sky_refl = mix(sky_refl, sky_refl * vec3(0.62, 0.74, 0.92), winter_cool * 0.80);
+	// Phase 30A: season weight comes ONLY from the explicit winter_factor
+	// uniform (main.gd sets 1.0 in Winter, 0.0 in Summer/Autumn). The old
+	// sky-chroma heuristic fired on the Summer Nordic sky as well, turning the
+	// Summer river into the same slate grey as Winter.
+	sky_refl = mix(sky_refl, sky_refl * vec3(0.62, 0.74, 0.92), winter_factor * 0.80);
 
 	// Deep teal troughs survive at steep view angles because Fresnel is tiny
 	// there; grazing pixels become a bright sky/cloud mirror.
@@ -307,7 +306,9 @@ void fragment() {
 	// sits naturally against the overcast snowy landscape.
 	// Phase 29A: the season weight now takes the max of the sky-chroma guess and
 	// the explicit winter_factor from main.gd, so Winter can never be missed.
-	float w_eff = max(winter_cool, winter_factor);
+	// Phase 30A: the explicit winter_factor alone drives the Winter slate tint,
+	// so Summer keeps its vibrant Nordic blue-teal instead of desaturating.
+	float w_eff = winter_factor;
 	float winter_col_luma = dot(col, vec3(0.299, 0.587, 0.114));
 	vec3 winter_slate = mix(vec3(winter_col_luma) * vec3(0.76, 0.85, 0.92), vec3(0.068, 0.102, 0.132), 0.38);
 	col = mix(col, winter_slate, w_eff * 0.85);
@@ -386,14 +387,13 @@ void fragment() {
 	horizon = pow(horizon, 0.85);
 	vec3 far_sea_col = mix(deep_color.rgb * 1.15, sky_color.rgb * 0.46, 0.42);
 	col = mix(col, far_sea_col, horizon * 0.78);
-	// Phase 29A: smooth coastal atmospheric haze starting at 950 m so the far
-	// sea dissolves gradually into the maritime sky with no ruler-sharp seam.
-	float horizon_mist = smoothstep(950.0, 3600.0, cam_dist);
+	// Phase 30A: seamless sea-to-sky horizon dissolution. Blending ALBEDO with
+	// sky_color produced a warm sun-lit pale band against the unlit sky. The far
+	// water now fades its lit ALBEDO to zero and lets the UNLIT EMISSION converge
+	// to the exact sky horizon colour, so there is zero pale bar and zero seam.
+	float horizon_mist = smoothstep(1100.0, 4000.0, cam_dist);
 	horizon_mist = pow(horizon_mist, 1.15);
-	vec3 horizon_haze_col = mix(far_sea_col, sky_color.rgb * 0.78, 0.72);
-	col = mix(col, horizon_haze_col, horizon_mist * 0.86);
-
-	ALBEDO = col;
+	ALBEDO = col * (1.0 - horizon_mist * 0.92);
 	ROUGHNESS = mix(0.20, 0.36, depth_t);
 	ROUGHNESS = mix(ROUGHNESS, 0.14, clamp(glint, 0.0, 0.70));
 	ROUGHNESS = mix(ROUGHNESS, 0.85, top_down * 0.96);
@@ -404,7 +404,7 @@ void fragment() {
 	ALPHA = clamp(mix(0.74, 1.0, smoothstep(0.0, 0.35, max(depth_t, fres * 0.50))) + foam * 0.14, 0.0, 1.0);
 	// Ambient light is disabled below (SDFGI cascade boundaries were painting a
 	// circular dark disc around Bagaholmen), so carry the body colour emissively.
-	EMISSION = col * mix(0.28, 0.18, horizon);
+	EMISSION = mix(col * mix(0.28, 0.18, horizon), sky_color.rgb * 0.94, horizon_mist * 0.92);
 
 	vec3 final_n = normalize(mix(n, v_world_normal, top_down * 0.58));
 	NORMAL = normalize((VIEW_MATRIX * vec4(final_n, 0.0)).xyz);

@@ -143,7 +143,7 @@ void fragment() {
 		fbm2(wp.xz * 0.0026 + vec2(3.1, 7.4)),
 		fbm2(wp.xz * 0.0026 + vec2(19.7, 2.3))
 	) - 0.5;
-	vec3 vf = voronoi_fields(wp.xz * vec2(0.0062, 0.0118) + field_warp * 0.75);
+	vec3 vf = voronoi_fields(wp.xz * vec2(0.0065, 0.024) + field_warp * 0.55);
 	float edge_dist = vf.y;
 	float cell_id = vf.z;
 	// Phase 29A: crisp THIN dark hedgerow lines. The Phase 28A 0.025..0.115
@@ -290,7 +290,7 @@ void fragment() {
 	if (snow_cover > 0.001) {
 		float snow_field = fbm2(wp.xz * 0.020 + vec2(11.0, 4.0));
 		float snow_up = smoothstep(0.48, 0.84, n.y);
-		float snow_alt = smoothstep(1.5, 16.0, wp.y);
+		float snow_alt = smoothstep(0.8, 12.0, wp.y);
 		float snow = clamp(
 			snow_up * snow_alt * (0.74 + 0.26 * snow_field) * snow_cover,
 			0.0, 1.0
@@ -335,13 +335,13 @@ void fragment() {
 		);
 		albedo = mix(
 			albedo,
-			vec3(0.16, 0.22, 0.30),
-			hedge * field_gate * snow_cover * 0.34
+			vec3(0.18, 0.24, 0.30),
+			hedge * field_gate * snow_cover * 0.52
 		);
 
 		// Winter riverbanks: un-snowed low ground goes cold wet dark earth /
 		// frosted slate so Summer green strips never survive on the banks.
-		float bank_low = (1.0 - smoothstep(2.6, 4.0, wp.y)) * (1.0 - snow);
+		float bank_low = (1.0 - smoothstep(1.8, 4.8, wp.y)) * (1.0 - snow);
 		float bank_field = fbm2(wp.xz * 0.90 + vec2(5.7, 13.1));
 		albedo = mix(
 			albedo,

@@ -227,7 +227,7 @@ void fragment() {
 	float elevation = baked_height;
 
 	float macro = fbm2(wp.xz * macro_scale + vec2(13.0, 7.0));
-	float detail_raw = fbm2(wp.xz * (0.90 * detail_scale));
+	float detail_raw = tri_noise(wp, n, 0.90 * detail_scale, 4.0);
 	// Band-limit the medium turf detail: back to its mean once a 0.9 m cell
 	// drops below a couple of pixels, so mid/far meadows stay smooth.
 	float detail = mix(
@@ -299,8 +299,9 @@ void fragment() {
 	// soft clover patches, all in warped XZ so no elevation contour bands
 	// can form across sloping ground. Medium/fine fields fade to their mean
 	// by world-space pixel footprint so they never stripe at distance.
-	float fp_med = 1.0 - smoothstep(0.20, 0.80, px);
-	float fp_fine = 1.0 - smoothstep(0.05, 0.22, px);
+	float slope_turf_flat = smoothstep(0.58, 0.88, n.y);
+	float fp_med = (1.0 - smoothstep(0.20, 0.80, px)) * slope_turf_flat;
+	float fp_fine = (1.0 - smoothstep(0.05, 0.22, px)) * slope_turf_flat;
 	float hollow = smoothstep(0.32, 0.72, fbm2(wp.xz * 0.22 + gwarp * 1.10));
 	hollow = mix(0.5, hollow, fp_med);
 	grass = mix(grass, grass * vec3(0.80, 1.06, 0.86), hollow * 0.34);
@@ -342,7 +343,7 @@ void fragment() {
 	// dry-olive drifts, deep lush mossy hollows and warm golden-grass
 	// highlights. These give the meadow organic tonal depth from hero and
 	// aerial altitude instead of one flat green wash.
-	float fp_broad = 1.0 - smoothstep(4.0, 18.0, px);
+	float fp_broad = (1.0 - smoothstep(4.0, 18.0, px)) * smoothstep(0.45, 0.82, n.y);
 	float drift_field = fbm2(wp.xz * 0.045 + vec2(7.3, 19.1));
 	float dry_drift = smoothstep(0.36, 0.74, drift_field) * fp_broad;
 	grass = mix(grass, grass * vec3(1.18, 1.07, 0.70), dry_drift * 0.42);

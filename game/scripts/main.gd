@@ -868,9 +868,13 @@ func _apply_sun_time(hour: float) -> void:
 		# stronger GI bounce so the masonry reads inside the deep recesses; the
 		# other sites keep the peak-look values untouched.
 		if _active_site_id == "coastal_headland":
-			_environment.ssao_intensity = 1.10
-			_environment.ssao_light_affect = 0.16
-			_environment.sdfgi_energy = 1.40
+			# Phase 30B: a further soft-occlusion trim recovers the shaded
+			# curtain-wall base and foreground foliage detail that the 1.10 /
+			# 0.16 / 1.40 field still pooled toward black, while the brighter
+			# GI bounce keeps the deep masonry recesses readable.
+			_environment.ssao_intensity = 0.80
+			_environment.ssao_light_affect = 0.10
+			_environment.sdfgi_energy = 1.55
 		else:
 			_environment.ssao_intensity = 2.15
 			_environment.ssao_light_affect = 0.42

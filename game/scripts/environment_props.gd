@@ -640,22 +640,46 @@ func _scatter_tufts(
 		# Compact meadow tufts: never taller than ~0.45 m nor wider than
 		# ~0.35 m, so no tuft can read as a pale-green vertical card.
 		var scale := rng.randf_range(0.55, 0.90)
+		var tilt := 0.12
 		var tint := Color(
 			rng.randf_range(0.86, 1.12),
 			rng.randf_range(0.88, 1.10),
 			rng.randf_range(0.82, 1.06)
 		)
 		if coastal:
-			# Phase 25B: windswept coastal meadow. A two-wave clump mask carves
-			# broad organic tussock stands separated by short grazed turf, and a
-			# wider 0.65..1.55 scale spread makes tall sunlit tussocks alternate
-			# with low dark tufts instead of evenly stamped identical dots.
-			var clump := sin(ground.x * 0.23 + cos(ground.z * 0.17) * 2.1) * cos(
-				ground.z * 0.19 - sin(ground.x * 0.13) * 1.7
+			# Phase 30B: organic meadow clumps and drifts. Two superimposed
+			# low-frequency waves sampled in world XZ carve the lawn into broad
+			# lush stands separated by smooth open sunlit grass, so the scatter
+			# can never read as an even polka-dot grid of identical blades.
+			var clump := clampf(
+				0.5
+				+ 0.5
+				* sin(spot.x * 0.23 + cos(spot.z * 0.19) * 1.8)
+				* cos(spot.z * 0.27 - sin(spot.x * 0.21) * 1.6),
+				0.0, 1.0
 			)
-			if clump < -0.12 and rng.randf() < 0.70:
+			# A finer second octave frays each stand's outline into ragged
+			# strands and wandering drift fingers instead of a smooth contour.
+			var drift := clampf(
+				0.5
+				+ 0.5
+				* sin(spot.x * 0.47 + cos(spot.z * 0.41) * 1.2)
+				* cos(spot.z * 0.53 - sin(spot.x * 0.44) * 1.1),
+				0.0, 1.0
+			)
+			var density := clampf(clump * 0.72 + drift * 0.28, 0.0, 1.0)
+			# Clearings stay genuinely clear; only a rare windswept stray tuft
+			# may seed the smooth open turf, which keeps the drifts organic.
+			if density < 0.42 and rng.randf() > 0.10:
 				continue
-			scale = rng.randf_range(0.65, 1.55) if clump > 0.05 else rng.randf_range(0.65, 1.05)
+			# Stand cores grow tall and broad, drift margins stay low and tight,
+			# with a little per-tuft jitter so no two neighbours match.
+			scale = clampf(
+				lerpf(0.65, 1.45, density) * rng.randf_range(0.90, 1.10), 0.65, 1.45
+			)
+			# Windswept coastal tussocks lean off vertical with the onshore gust
+			# rather than standing at perfect attention.
+			tilt = 0.24 if clump > 0.55 else 0.16
 			# Darker emerald in the shaded clump cores, warmer olive on the
 			# sunlit crests.
 			tint = Color(
@@ -665,7 +689,7 @@ func _scatter_tufts(
 			)
 		# Bury the blade roots 6 cm so no tuft card floats off a slope.
 		mm.set_instance_transform(
-			placed, _transform_at(spot - Vector3(0.0, 0.06, 0.0), scale, rng, 0.12)
+			placed, _transform_at(spot - Vector3(0.0, 0.06, 0.0), scale, rng, tilt)
 		)
 		var heather := rng.randf() < 0.28
 		if heather:
