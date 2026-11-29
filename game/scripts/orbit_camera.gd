@@ -64,10 +64,10 @@ var _last_shadow_span := -1.0
 
 
 func _ready() -> void:
-	# The 3.6 km water plane must survive the far clip out past the 680 m fog:
+	# The 10 km water plane must survive the far clip out past the 680 m fog:
 	# a far plane inside the plane's diagonal would slice the ocean off in a
-	# hard line at the horizon. 2600 m covers the whole plane with margin.
-	far = maxf(far, 2600.0)
+	# hard line at the horizon. 6000 m carries the sea to the geometric horizon.
+	far = maxf(far, 6000.0)
 	_sync_immediate()
 
 

@@ -479,10 +479,11 @@ func _ensure_water() -> void:
 	if _water_instance != null and is_instance_valid(_water_instance):
 		return
 	var plane := PlaneMesh.new()
-	# 3.6 km: the ocean/river runs cleanly past the 680 m depth fog and the
-	# 2600 m far clip so coastal_headland and the Bagaholmen river mouths reach
-	# the fogged horizon with no black/white plane edge anywhere.
-	plane.size = Vector2(3600.0, 3600.0)
+	# Phase 26B: 10 km (5 km in every direction) carries the sea all the way to
+	# the geometric horizon on the flat Headland, so the far sapphire ocean
+	# meets the coastal sky with no visible plane edge anywhere. The camera's
+	# 6000 m far clip keeps that horizon inside the frustum.
+	plane.size = Vector2(10000.0, 10000.0)
 	_water_instance = MeshInstance3D.new()
 	_water_instance.name = "Water"
 	_water_instance.mesh = plane
@@ -821,12 +822,10 @@ func _apply_sun_time(hour: float) -> void:
 		# blue and halving the density lets the sea melt into the coastal sky.
 		if _active_site_id == "coastal_headland":
 			fog_color = horizon.lerp(Color(0.46, 0.56, 0.68), 0.52)
-			# Phase 25B: 0.0024 over the 2.6 km ocean plane still turned the
-			# far sea ~94% solid fog colour and, with sky affect at zero, left a
-			# razor-sharp white horizon wall. Drop the density to 0.00055 so the
-			# deep sapphire ocean stays rich blue all the way out; the sky
-			# affect below then melts that far sea smoothly into the sky.
-			fog_density = 0.00055
+			# Phase 26B: ultra-light coastal air. Over the new 5 km sea horizon
+			# even 0.00055 accumulated into a pale white bar, so 0.00035 keeps
+			# the far sapphire ocean blue all the way to the sky.
+			fog_density = 0.00035
 		_environment.fog_light_color = fog_color
 		_environment.fog_light_energy = 0.95
 		_environment.fog_depth_begin = 320.0
@@ -839,12 +838,11 @@ func _apply_sun_time(hour: float) -> void:
 		_environment.fog_depth_end = 920.0 / winter_fog_scale
 		_environment.fog_density = fog_density * winter_fog_scale
 		_environment.fog_depth_curve = 1.10
-		# Phase 25B: the coastal sea horizon no longer needs a zero sky affect.
-		# A soft 0.32 lets the far sea dissolve into the coastal sky instead of
-		# ending on a hard horizontal white wall; all other sites keep 0.0 so
-		# their ridgelines stay crisp against an unfogged sky.
+		# Phase 26B: a soft 0.25 sky affect melts the far sapphire sea into the
+		# coastal sky instead of ending on a hard horizontal white wall; all
+		# other sites keep 0.0 so their ridgelines stay crisp.
 		_environment.fog_sky_affect = (
-			0.32 if _active_site_id == "coastal_headland" else 0.0
+			0.25 if _active_site_id == "coastal_headland" else 0.0
 		)
 		# Sky-sourced ambient at low energy: SDFGI/SSIL supply the multi-bounce
 		# depth, so the fill only needs to keep shade readable while the raking
@@ -1002,6 +1000,9 @@ func _enforce_shadow_rig() -> void:
 func _setup_camera() -> void:
 	_camera = ORBIT_CAMERA_SCRIPT.new()
 	_camera.name = "OrbitCamera"
+	# Phase 26B: a 10 km ocean plane needs a 6000 m far clip so the sea reaches
+	# the horizon instead of being sliced into a hard line near the camera.
+	_camera.far = 6000.0
 	add_child(_camera)
 	_camera.current = true
 	_camera.connect("auto_orbit_cancelled", Callable(self, "_on_camera_auto_orbit_cancelled"))

@@ -95,6 +95,44 @@ void fragment() {
 	albedo = mix(albedo, albedo * vec3(1.20, 1.08, 0.68), dry * 0.46);
 	albedo = mix(albedo, albedo * vec3(0.68, 0.94, 0.68), mossy * 0.44);
 
+	// --- Phase 26A: medieval hedged field & woodland patchwork -------------
+	// Distant hills past the riverbanks used to read as one uniform sheet in
+	// Summer and Autumn and as a flat white wall in Winter. A gently noise-
+	// warped parcel grid now gives the upper countryside organic irregular
+	// pasture/meadow/woodland blocks with dark hedgerow seams along their
+	// edges. This layer is NEVER band-limited by the pixel footprint (it is a
+	// broad ~120 m landform pattern, not fine detail) and is gated above
+	// wp.y > 3.5 so the wet riverbanks stay clean.
+	float field_gate = smoothstep(3.5, 5.2, wp.y);
+	vec2 field_warp = vec2((fbm2(wp.xz * 0.004 + vec2(3.1, 9.4)) - 0.5) * 7.5);
+	vec2 field_p = wp.xz * 0.0085 + field_warp;
+	vec2 field_cell = floor(field_p);
+	vec2 field_fract = fract(field_p);
+	float field_id = hash12(field_cell);
+	// Distance to the nearest parcel boundary, used for the hedgerow lines.
+	float field_edge = min(
+		min(field_fract.x, 1.0 - field_fract.x),
+		min(field_fract.y, 1.0 - field_fract.y)
+	);
+	// Only some parcel borders are hedged, breaking up the grid regularity.
+	float hedgerow = (1.0 - smoothstep(0.0, 0.07, field_edge))
+		* smoothstep(0.42, 0.62, hash12(field_cell + vec2(7.7, 2.3)));
+	float field_wood = smoothstep(0.70, 0.92, field_id);
+	float field_pasture = smoothstep(0.28, 0.62, field_id) * (1.0 - field_wood);
+
+	// Sunlit golden-olive pasture, rich dark meadow and darker distant
+	// woodland blocks, all multiplicative so the authored valley palette keeps
+	// its identity.
+	vec3 parcel_tone = mix(
+		vec3(1.12, 1.08, 0.84),
+		vec3(0.78, 0.90, 0.72),
+		smoothstep(0.30, 0.68, field_id)
+	);
+	parcel_tone = mix(parcel_tone, vec3(0.52, 0.64, 0.48), field_wood);
+	albedo = mix(albedo, albedo * parcel_tone, field_gate * 0.30);
+	// Dark-green hedgerow lines along the parcel edges.
+	albedo = mix(albedo, albedo * vec3(0.42, 0.52, 0.34), hedgerow * field_gate * 0.55);
+
 	// Phase 19B: very-low-frequency macro landscape field (~180 m features)
 	// that is NEVER band-limited by the pixel footprint. It carves the distant
 	// hills into broad dark Nordic pine-forest belts against open sunlit
@@ -110,12 +148,15 @@ void fragment() {
 	// if it were sRGB; decoded to linear in Forward+ it rendered as pale
 	// chalk-white on the steep left bank, so it is now a true dark linear
 	// weathered Nordic granite tone.
-	float ridge_rock = smoothstep(0.08, 0.24, 1.0 - n.y)
+	float ridge_rock = smoothstep(0.06, 0.30, 1.0 - n.y)
 		* smoothstep(0.38, 0.70, fbm2(wp.xz * 0.022 + vec2(17.0, 2.3)))
 		* smoothstep(4.0, 12.0, wp.y);
 	albedo = mix(albedo, albedo * vec3(0.48, 0.60, 0.48), macro_forest * 0.55);
 	albedo = mix(albedo, albedo * vec3(1.16, 1.10, 0.82), macro_pasture * 0.40);
-	albedo = mix(albedo, vec3(0.068, 0.076, 0.084), ridge_rock * 0.70);
+	// Phase 26A: wider, softer slope threshold and a lighter blend weight so the
+	// exposed granite fades organically into the snow/turf instead of stamping
+	// a harsh dark linear streak down the steep hillside.
+	albedo = mix(albedo, vec3(0.068, 0.076, 0.084), ridge_rock * 0.58);
 
 	// Subtle grey-mossy hilltops: higher ground loses saturation toward a cool
 	// granite-moss tone while keeping its luminance, so ridges read sculptural
@@ -168,6 +209,26 @@ void fragment() {
 		autumn_valley = mix(autumn_valley, vec3(0.11, 0.15, 0.075), moss_keep);
 		// Broad organic tonal drift so the valley never reads as a flat sheet.
 		autumn_valley *= 0.88 + 0.26 * autumn_field;
+		// Phase 26A: drive the autumn patchwork from the hedged field/woodland
+		// parcels so the distant hills break up the flat mustard into deep
+		// pine-green woodland, burnt russet heath and muted olive pasture.
+		autumn_valley = mix(
+			autumn_valley,
+			vec3(0.06, 0.10, 0.05),
+			field_wood * field_gate * 0.82
+		);
+		autumn_valley = mix(
+			autumn_valley,
+			vec3(0.19, 0.10, 0.045),
+			(1.0 - field_wood) * smoothstep(0.18, 0.40, field_id) * field_gate * 0.55
+		);
+		autumn_valley = mix(
+			autumn_valley,
+			vec3(0.13, 0.15, 0.07),
+			field_pasture * field_gate * 0.45
+		);
+		// Hedgerows stay a shade darker than the pasture they divide.
+		autumn_valley *= 1.0 - hedgerow * field_gate * 0.35;
 		albedo = mix(albedo, autumn_valley, autumn_warmth * 0.84);
 	}
 
@@ -190,10 +251,25 @@ void fragment() {
 		// Phase 20B: stronger pine-belt / bare-ridge contrast so Winter reads as
 		// unmistakable dark forest belts and exposed slate instead of white wall.
 		snow *= mix(1.0, 0.45, max(woodland, macro_forest) * 0.75);
+		// Phase 26A: the field/woodland patchwork carves dark conifer blocks
+		// through the snow blanket so the Winter hills carry real landform
+		// depth instead of one flat white sheet.
+		snow *= mix(1.0, 0.55, field_wood * field_gate);
 		// Desaturate the underlying valley albedo before laying snow so no
 		// faint green tint bleeds through the Winter distant hills.
 		albedo = mix(albedo, vec3(dot(albedo, vec3(0.2126, 0.7152, 0.0722))), snow_cover * 0.75);
-		albedo = mix(albedo, vec3(0.90, 0.93, 0.97), snow);
+		// Wind-sculpted blue-grey snow: north/leeward flanks and hollows hold a
+		// cooler shadow tone while sunlit crowns lift to a bright white.
+		vec3 snow_col = mix(
+			vec3(0.72, 0.80, 0.90),
+			vec3(0.93, 0.95, 0.98),
+			clamp(n.y * 0.7 + 0.3 * fbm2(wp.xz * 0.015), 0.0, 1.0)
+		);
+		albedo = mix(albedo, snow_col, snow);
+		// Dark conifer woodland patches and hedgerows show softly through the
+		// snow, wrapping the landform in real 3D relief.
+		albedo = mix(albedo, vec3(0.09, 0.13, 0.09), field_wood * field_gate * snow_cover * 0.40);
+		albedo = mix(albedo, albedo * vec3(0.55, 0.64, 0.52), hedgerow * field_gate * snow_cover * 0.45);
 
 		// Winter riverbanks: un-snowed low ground goes cold wet dark earth /
 		// frosted slate so Summer green strips never survive on the banks.

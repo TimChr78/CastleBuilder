@@ -1006,7 +1006,12 @@ void fragment() {
 		// Screen-space normal curvature peaks on sharp arrises (merlons,
 		// parapets, keeps, buttresses). Lift and slightly polish them so every
 		// right-angle corner reads as centuries of worn stone, not a CAD edge.
-		float corner_wear = clamp(length(fwidth(wn)) * 1.15, 0.0, 1.0) * (1.0 - smoothstep(18.0, 48.0, cam_dist));
+		// Phase 26A: with the crisp PBR Welsh sandstone active on Headland the
+		// derivative-driven corner wear can stamp a staggered quoin-like seam
+		// down a curved drum tower, so attenuate it to a quarter there. The
+		// curved drum then wraps in continuous stone with no vertical stripe.
+		float corner_wear_atten = (use_pbr_albedo && material_palette == 0) ? 0.25 : 1.0;
+		float corner_wear = clamp(length(fwidth(wn)) * 1.15, 0.0, 1.0) * (1.0 - smoothstep(18.0, 48.0, cam_dist)) * corner_wear_atten;
 		albedo = mix(albedo, albedo * vec3(1.12, 1.10, 1.06), corner_wear * 0.42);
 
 		ALBEDO = albedo;
@@ -1379,7 +1384,11 @@ void fragment() {
 	// Screen-space normal curvature peaks on sharp arrises (merlons, parapets,
 	// keeps, buttresses). Lift and slightly polish them so every right-angle
 	// corner reads as centuries of worn stone instead of a razor CAD edge.
-	float corner_wear = clamp(length(fwidth(wn)) * 1.15, 0.0, 1.0) * (1.0 - smoothstep(18.0, 48.0, cam_dist));
+	// Phase 26A: attenuate the derivative corner wear to a quarter when the
+	// crisp PBR Welsh sandstone is active, so the curved Headland drum tower
+	// wraps cleanly instead of showing a staggered quoin-like vertical seam.
+	float corner_wear_atten = (use_pbr_albedo && material_palette == 0) ? 0.25 : 1.0;
+	float corner_wear = clamp(length(fwidth(wn)) * 1.15, 0.0, 1.0) * (1.0 - smoothstep(18.0, 48.0, cam_dist)) * corner_wear_atten;
 	albedo = mix(albedo, albedo * vec3(1.12, 1.10, 1.06), corner_wear * 0.42);
 
 	ALBEDO = albedo;

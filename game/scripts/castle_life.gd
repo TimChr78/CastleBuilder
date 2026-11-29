@@ -34,8 +34,8 @@ const SWEDISH_BLUE := Color(0.06, 0.28, 0.56)
 const SWEDISH_YELLOW := Color(0.95, 0.78, 0.14)
 # Phase 20A: crisp period heraldry for the Edwardian and Baltic banners. These
 # are painted as flat woven pixels, never as a blurry purple-to-orange gradient.
-const EDWARDIAN_CRIMSON := Color(0.56, 0.07, 0.09)  # deep medieval crimson
-const EDWARDIAN_GOLD := Color(0.84, 0.56, 0.10)  # royal gold
+const EDWARDIAN_CRIMSON := Color(0.76, 0.11, 0.13)  # vivid crimson
+const EDWARDIAN_GOLD := Color(0.96, 0.78, 0.20)  # royal gold
 const EDWARDIAN_TRIM := Color(0.18, 0.08, 0.07)
 const BALTIC_CREAM := Color(0.875, 0.855, 0.804)  # #DFDACD
 const BALTIC_CRIMSON := Color(0.541, 0.137, 0.137)  # #8A2323
@@ -296,8 +296,10 @@ func _apply_pbr_textures() -> void:
 				# Phase 25B: match the weathered grey-buff sandstone towers
 				# exactly (0.66, 0.65, 0.62) and open the courses to 0.50 so
 				# the flared plinth reads as the same stone as the wall above.
-				_plinth_material.uv1_scale = Vector3(0.50, 0.50, 0.50)
-				_plinth_material.albedo_color = Color(0.66, 0.65, 0.62)
+				# Phase 26B: the towers' final tone is the cooler 0.58 grey-buff
+				# at 0.52 course scale, so the plinth matches it seamlessly.
+				_plinth_material.uv1_scale = Vector3(0.52, 0.52, 0.52)
+				_plinth_material.albedo_color = Color(0.58, 0.60, 0.60)
 			else:
 				_plinth_material.uv1_scale = Vector3(0.30, 0.30, 0.30)
 				_plinth_material.albedo_color = Color(0.86, 0.86, 0.86)
@@ -1373,8 +1375,13 @@ func _add_banner(candidate: Dictionary, index: int, style_id: String = "") -> vo
 		# AgX's highlight desaturation, bleaching the quartering to pastel
 		# pink/cream. The painted texture's deep crimson and royal gold are
 		# saturated enough on their own, so fly the cloth unlit.
+		# Phase 26B: a whisper of self-illumination (0.07, far below AgX
+		# pastel blow-out) keeps shaded cloth vivid crimson/royal gold instead
+		# of dropping to dark maroon-brown.
 		if style_id == "edwardian_welsh":
-			flag_material.emission_enabled = false
+			flag_material.emission_enabled = true
+			flag_material.emission_texture = flag_texture
+			flag_material.emission_energy_multiplier = 0.07
 		cloth_material = flag_material
 		cloth = _build_cloth(2.35, 1.35, Color.WHITE, Color.WHITE, Color.WHITE)
 	else:
@@ -3029,10 +3036,13 @@ func _add_curtain_wall_coping(elements: Array) -> void:
 
 ## Phase 25B: authentic Edwardian curtain-wall crenellations. Along the exterior
 ## top rim of every thick outer curtain-wall segment, a clean deterministic run
-## of weathered sandstone merlons (0.90 m wide x 0.85 m tall x 0.48 m thick,
-## spaced every 1.75 m) gives the Headland the crenellated medieval silhouette of
-## IMG_0441.jpeg. Each run is inset from the segment ends so no merlon clips the
-## corner towers, and the whole detail is cutaway-hidden via `_detail_nodes`.
+## of weathered sandstone merlons gives the Headland the crenellated medieval
+## silhouette of IMG_0441.jpeg. Each run is inset from the segment ends so no
+## merlon clips the corner towers, and the whole detail is cutaway-hidden via
+## `_detail_nodes`. Phase 26B: slimmer parapet merlons (0.95 x 0.68 x 0.44 m)
+## seated 0.06 m into the wall top and no longer casting shadows, so the small
+## decorative crenellations stop painting harsh dark diagonal bars across the
+## sunlit curtain-wall face.
 func _add_edwardian_wall_merlons(elements: Array) -> void:
 	if _style_id != "edwardian_welsh":
 		return
@@ -3053,7 +3063,7 @@ func _add_edwardian_wall_merlons(elements: Array) -> void:
 	centroid /= float(walls.size())
 
 	var merlon_mesh := BoxMesh.new()
-	merlon_mesh.size = Vector3(0.90, 0.85, 0.48)
+	merlon_mesh.size = Vector3(0.95, 0.68, 0.44)
 	var segment_index := 0
 	for wall in walls:
 		var length := float(wall["length"])
@@ -3093,13 +3103,15 @@ func _add_edwardian_wall_merlons(elements: Array) -> void:
 		add_child(root)
 		_detail_nodes.append(root)
 		# Outer face flush with the curtain-wall face.
-		var z_offset := thickness * 0.5 - 0.24
-		var y_offset := base_y + height + 0.425
+		var z_offset := thickness * 0.5 - 0.22
+		# Seat the merlon 0.06 m into the wall top (zero gap) so no light seam or
+		# shadow slit can appear along the parapet base.
+		var y_offset := base_y + height - 0.06 + 0.34
 		for i in range(count):
 			var along := 0.0 if count == 1 else -span * 0.5 + 1.75 * float(i)
 			_add_mesh_instance(
 				root, merlon_mesh, merlon_material,
-				Vector3(along, y_offset, z_offset), "Merlon", true
+				Vector3(along, y_offset, z_offset), "Merlon", false
 			)
 		segment_index += 1
 

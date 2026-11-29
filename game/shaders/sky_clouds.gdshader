@@ -69,7 +69,13 @@ float cumulus_density(vec2 p, float cov, float soft) {
 
 void sky() {
 	if (EYEDIR.y <= 0.0) {
-		COLOR = sky_horizon_color.rgb;
+		// Phase 26A: never paint a solid pale-white wall below the horizon.
+		// When the water plane ends short of EYEDIR.y == 0.0 this branch fills
+		// the gap, so it now fades smoothly from the horizon haze into a deep
+		// maritime sea tone instead of flashing bright white.
+		float below = clamp(-EYEDIR.y, 0.0, 1.0);
+		vec3 sea_deep = mix(sky_horizon_color.rgb * 0.42, vec3(0.08, 0.18, 0.28), 0.72);
+		COLOR = mix(sky_horizon_color.rgb * 0.88, sea_deep, smoothstep(0.0, 0.045, below));
 	} else {
 		float up = clamp(EYEDIR.y, 0.0, 1.0);
 		vec3 sun_dir = normalize(LIGHT0_DIRECTION);
