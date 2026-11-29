@@ -12,12 +12,25 @@ extends Node3D
 ##
 ##   rebuild(terrain_mesh, elements, site_id, water_level)
 ##   get_instance_counts()
+##   get_grounding_mask_texture()
+##   get_grounding_mask_bounds()
 ##
 ## Castle exclusion zones are padded 3.5 m around walls, towers, gatehouses,
 ## keeps, ranges and ditches so no tree ever grows through masonry while the
 ## woodland still presses close to the outer star bastions.
 
 const EXCLUSION_PADDING := 3.5
+const GROUNDING_MASK_ORIGIN := Vector2(-128.0, -128.0)
+const GROUNDING_MASK_SPAN := 256.0
+const GROUNDING_MASK_SIZE := 512
+# The packed texture is sampled at 0.5 m. Rasterize broad fields on coarser
+# grids to keep dense woodland and long curtain walls cheap to rebuild.
+const GROUNDING_SOFT_SIZE := 80
+const GROUNDING_FOOTPRINT_SIZE := 192
+const GROUNDING_SOFT_TEXELS_PER_METRE := GROUNDING_SOFT_SIZE / GROUNDING_MASK_SPAN
+const GROUNDING_FOOTPRINT_TEXELS_PER_METRE := GROUNDING_FOOTPRINT_SIZE / GROUNDING_MASK_SPAN
+const GROUNDING_WALL_FALLOFF := 3.5
+
 ## Cleared glacis outside an intact fortress enceinte: no tree may stand within
 ## this distance of the outer rampart foot, and none inside the wards at all.
 const FORTRESS_GLACIS := 10.0
@@ -256,6 +269,10 @@ var _tree_spots: Array[Vector2] = []
 ## grounding pass, so root tufts are seated on the real sampled turf.
 var _tree_ground: Array[Vector3] = []
 var _tree_grid: Dictionary = {}
+var _grounding_mask_texture: ImageTexture
+# Planar positions and radii of the instances placed during this rebuild.
+var _canopy_stamps := PackedVector3Array()
+var _cliff_stamps := PackedVector3Array()
 ## Painterly leaf/pine-bough textures handed in by `main.gd`. When absent the
 ## canopy material falls back to opaque vertex-coloured cards.
 var _textures: Dictionary = {}
@@ -330,6 +347,9 @@ func rebuild(
 	_tree_spots.clear()
 	_tree_ground.clear()
 	_tree_grid.clear()
+	_canopy_stamps.clear()
+	_cliff_stamps.clear()
+	_grounding_mask_texture = null
 
 	if terrain_mesh == null or terrain_mesh.get_surface_count() == 0:
 		return
@@ -458,6 +478,190 @@ func rebuild(
 	# (site switch, edit) never snaps back to plain summer.
 	_capture_season_materials()
 	_apply_season_tints()
+	_bake_grounding_mask(elements)
+
+
+## RGB stores masonry contact, canopy density, and cliff contact in world XZ.
+func get_grounding_mask_texture() -> Texture2D:
+	return _grounding_mask_texture
+
+
+func get_grounding_mask_bounds() -> Vector4:
+	return Vector4(GROUNDING_MASK_ORIGIN.x, GROUNDING_MASK_ORIGIN.y, GROUNDING_MASK_SPAN, 1.0)
+
+
+func _record_canopy(spot: Vector3, tree_scale: float) -> void:
+	var radius := clampf(5.0 * tree_scale, 3.8, 6.0)
+	_canopy_stamps.append(Vector3(spot.x, spot.z, radius))
+
+
+func _bake_grounding_mask(elements: Array) -> void:
+	# Canopy and scree are broad gradients. Rasterize those first, then let
+	# Image interpolate them natively before adding the finer masonry footprints.
+	var image := Image.create_empty(GROUNDING_SOFT_SIZE, GROUNDING_SOFT_SIZE, false, Image.FORMAT_RGBA8)
+	image.fill(Color(0.0, 0.0, 0.0, 1.0))
+	var soft_pixels := image.get_data()
+	for stamp in _canopy_stamps:
+		_stamp_grounding_disc(soft_pixels, stamp, 1)
+	for stamp in _cliff_stamps:
+		_stamp_grounding_disc(soft_pixels, stamp, 2)
+	image.set_data(GROUNDING_SOFT_SIZE, GROUNDING_SOFT_SIZE, false, Image.FORMAT_RGBA8, soft_pixels)
+	image.resize(GROUNDING_FOOTPRINT_SIZE, GROUNDING_FOOTPRINT_SIZE, Image.INTERPOLATE_BILINEAR)
+	var pixels := image.get_data()
+	for entry in elements:
+		if entry is Dictionary:
+			_stamp_grounding_footprint(pixels, entry)
+	image.set_data(GROUNDING_FOOTPRINT_SIZE, GROUNDING_FOOTPRINT_SIZE, false, Image.FORMAT_RGBA8, pixels)
+	image.resize(GROUNDING_MASK_SIZE, GROUNDING_MASK_SIZE, Image.INTERPOLATE_BILINEAR)
+	_grounding_mask_texture = ImageTexture.create_from_image(image)
+
+
+func _grounding_pixel(point: Vector2, pixels_per_metre: float) -> Vector2:
+	# An integer pixel coordinate represents the centre of its texel.
+	return (point - GROUNDING_MASK_ORIGIN) * pixels_per_metre - Vector2(0.5, 0.5)
+
+
+func _grounding_stamp_rect(centre: Vector2, reach: Vector2, size: int) -> Rect2i:
+	var low := Vector2i((centre - reach).ceil())
+	var high := Vector2i((centre + reach).floor()) + Vector2i.ONE
+	return Rect2i(low, high - low).intersection(Rect2i(0, 0, size, size))
+
+
+func _stamp_grounding_disc(pixels: PackedByteArray, stamp: Vector3, channel: int) -> void:
+	var cx := (stamp.x - GROUNDING_MASK_ORIGIN.x) * GROUNDING_SOFT_TEXELS_PER_METRE - 0.5
+	var cy := (stamp.y - GROUNDING_MASK_ORIGIN.y) * GROUNDING_SOFT_TEXELS_PER_METRE - 0.5
+	var radius := stamp.z * GROUNDING_SOFT_TEXELS_PER_METRE
+	var left := maxi(0, ceili(cx - radius))
+	var right := mini(GROUNDING_SOFT_SIZE, floori(cx + radius) + 1)
+	var top := maxi(0, ceili(cy - radius))
+	var bottom := mini(GROUNDING_SOFT_SIZE, floori(cy + radius) + 1)
+	var inverse_radius_sq := 1.0 / (radius * radius)
+	var additive := channel == 1
+	for y in range(top, bottom):
+		var dy := y - cy
+		var row_dist := 1.0 - dy * dy * inverse_radius_sq
+		var index := (y * GROUNDING_SOFT_SIZE + left) * 4 + channel
+		for x in range(left, right):
+			var dx := x - cx
+			var falloff := row_dist - dx * dx * inverse_radius_sq
+			if falloff > 0.0:
+				var weight := int(255.0 * falloff * falloff + 0.5)
+				if additive:
+					pixels[index] = mini(255, pixels[index] + weight)
+				else:
+					pixels[index] = maxi(pixels[index], weight)
+			index += 4
+
+
+func _stamp_grounding_footprint(pixels: PackedByteArray, element: Dictionary) -> void:
+	var kind := str(element.get("kind", ""))
+	var centre: Variant = _element_centre(element)
+	var axis := Vector2.RIGHT.rotated(deg_to_rad(float(element.get("orientation_deg", 0.0))))
+	var half_size := Vector2.ZERO
+	var radius := 0.0
+	var half_disc := false
+	match kind:
+		"wall":
+			var start: Variant = element.get("start")
+			var end: Variant = element.get("end")
+			if not (start is Vector2 and end is Vector2):
+				return
+			var edge: Vector2 = end - start
+			var length_m := edge.length()
+			if length_m > 0.0:
+				axis = edge / length_m
+			half_size = Vector2(length_m, float(element.get("thickness", 1.0))) * 0.5
+		"keep", "range":
+			if element.get("center") is Vector3:
+				var point: Vector3 = element["center"]
+				centre = Vector2(point.x, point.z)
+			var width := float(element.get("width", element.get("width_m", 12.0)))
+			if kind == "keep":
+				var depth := float(element.get("depth", element.get("depth_m", 10.0)))
+				half_size = Vector2(width, depth) * 0.5
+			else:
+				var length_m := float(element.get("length", element.get("length_m", 18.0)))
+				half_size = Vector2(length_m, width) * 0.5
+		"tower", "round_tower", "gatehouse":
+			radius = _element_radius(element)
+			match str(element.get("plan", "round")):
+				"square":
+					half_size = Vector2.ONE * radius
+					radius = 0.0
+				"d_shaped":
+					half_disc = true
+		_:
+			return
+	if centre == null:
+		return
+
+	var pixel := _grounding_pixel(centre, GROUNDING_FOOTPRINT_TEXELS_PER_METRE)
+	var side := Vector2(-axis.y, axis.x)
+	half_size *= GROUNDING_FOOTPRINT_TEXELS_PER_METRE
+	radius *= GROUNDING_FOOTPRINT_TEXELS_PER_METRE
+	var fade := GROUNDING_WALL_FALLOFF * GROUNDING_FOOTPRINT_TEXELS_PER_METRE
+	var padded_half := half_size + Vector2.ONE * fade
+	var reach := axis.abs() * padded_half.x + side.abs() * padded_half.y
+	if radius > 0.0:
+		reach = Vector2.ONE * (radius + fade)
+	var rect := _grounding_stamp_rect(pixel, reach, GROUNDING_FOOTPRINT_SIZE)
+	var end := rect.end
+	var inverse_fade := 1.0 / fade
+	var fade_sq := fade * fade
+	var max_radius_sq := (radius + fade) * (radius + fade)
+	var axis_x := axis.x
+	var axis_y := axis.y
+	var half_x := half_size.x
+	var half_y := half_size.y
+	for y in range(rect.position.y, end.y):
+		var dy := y - pixel.y
+		var low := rect.position.x
+		var high := end.x
+		var u_offset := dy * axis_y
+		var v_offset := dy * axis_x
+		if radius == 0.0:
+			# Clip each scanline to the padded oriented footprint so long
+			# diagonal curtain walls visit only their immediate surroundings.
+			if absf(axis_x) > 0.001:
+				var middle := pixel.x - u_offset / axis_x
+				var extent := padded_half.x / absf(axis_x)
+				low = maxi(low, ceili(middle - extent))
+				high = mini(high, floori(middle + extent) + 1)
+			if absf(axis_y) > 0.001:
+				var middle := pixel.x + v_offset / axis_y
+				var extent := padded_half.y / absf(axis_y)
+				low = maxi(low, ceili(middle - extent))
+				high = mini(high, floori(middle + extent) + 1)
+		var index := (y * GROUNDING_FOOTPRINT_SIZE + low) * 4
+		for x in range(low, high):
+			if pixels[index] == 255:
+				index += 4
+				continue
+			var dx := x - pixel.x
+			var distance := 0.0
+			if radius > 0.0 and (not half_disc or dx * axis_x + u_offset >= 0.0):
+				var distance_sq := dx * dx + dy * dy
+				if distance_sq >= max_radius_sq:
+					index += 4
+					continue
+				distance = maxf(sqrt(distance_sq) - radius, 0.0)
+			else:
+				var u := dx * axis_x + u_offset
+				var v := v_offset - dx * axis_y
+				var gap_u := maxf(absf(u) - half_x, 0.0)
+				var gap_v := maxf(absf(v) - half_y, 0.0)
+				if half_disc:
+					# Closest point on the flat gorge wall.
+					gap_v = maxf(absf(v) - radius, 0.0)
+				var distance_sq := gap_u * gap_u + gap_v * gap_v
+				if distance_sq >= fade_sq:
+					index += 4
+					continue
+				distance = sqrt(distance_sq)
+			var t := 1.0 - distance * inverse_fade
+			var weight := int(255.0 * t * t * (3.0 - 2.0 * t) + 0.5)
+			pixels[index] = maxi(pixels[index], weight)
+			index += 4
 
 
 ## Instance counts for HUDs and tests: { "pines", "birches", "broadleaf",
@@ -569,6 +773,7 @@ func _scatter_pines(
 		var slot := counters[variant]
 		if slot >= variant_mm.instance_count:
 			continue
+		_record_canopy(spot, scale)
 		variant_mm.set_instance_transform(
 			slot, _transform_at(spot, scale, rng, 0.045)
 		)
@@ -641,6 +846,7 @@ func _scatter_birches(
 		var slot := counters[variant]
 		if slot >= variant_mm.instance_count:
 			continue
+		_record_canopy(spot, scale)
 		variant_mm.set_instance_transform(
 			slot, _transform_at(spot, scale, rng, 0.06)
 		)
@@ -723,6 +929,7 @@ func _scatter_broadleaf(
 		var slot := counters[variant]
 		if slot >= variant_mm.instance_count:
 			continue
+		_record_canopy(spot, scale)
 		variant_mm.set_instance_transform(
 			slot, _transform_at(spot, scale, rng, 0.07)
 		)
@@ -2991,6 +3198,8 @@ func _scatter_cliff_outcrops(
 			var slab_position := position + Vector3(
 				down.x, 0.0, down.y
 			) * outward_push
+			var collar_radius := clampf(2.5 + target_width * 0.25, 3.2, 5.5)
+			_cliff_stamps.append(Vector3(slab_position.x, slab_position.z, collar_radius))
 			var mm: MultiMesh = mms[variant]
 			var slot: int = int(placed_per[variant])
 			mm.set_instance_transform(
@@ -4743,6 +4952,8 @@ func _place_bohus_woodland(
 				continue
 			var spot := Vector3(point.x, height - 0.35, point.y)
 			var tree_scale := rng.randf_range(0.78, 1.55)
+			if Rect2(GROUNDING_MASK_ORIGIN, Vector2.ONE * GROUNDING_MASK_SPAN).has_point(point):
+				_record_canopy(spot, tree_scale)
 			mm.set_instance_transform(placed, _transform_at(spot, tree_scale, rng, 0.045))
 			var tint := rng.randf_range(0.84, 1.05)
 			mm.set_instance_color(placed, Color(tint * 0.94, tint, tint * 0.96))

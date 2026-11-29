@@ -111,6 +111,7 @@ var _sky_material: ProceduralSkyMaterial
 ## fallback sky is used instead.
 var _sky_shader_material: ShaderMaterial
 var _environment: Environment
+var _color_luts: Dictionary[String, ImageTexture3D] = {}
 var _cutaway_mode := 0
 var _cutaway_pos := 100.0
 var _masonry_bounds := AABB(Vector3(-12.0, 0.0, -12.0), Vector3(24.0, 12.0, 24.0))
@@ -722,14 +723,57 @@ func _setup_environment() -> void:
 	# Phase 47: crisper filmic contrast (1.03 -> 1.09) so golden-hour shadows
 	# are rich and grounded instead of lifted and milky, while saturation is
 	# held at 0.95 so the warm key + cool fill never over-saturate.
-	environment.adjustment_enabled = true
 	environment.adjustment_contrast = 1.09
 	environment.adjustment_saturation = 0.95
+	_apply_season_color_lut()
 
 	var world_environment := WorldEnvironment.new()
 	world_environment.name = "WorldEnvironment"
 	world_environment.environment = environment
 	add_child(world_environment)
+
+
+func _load_color_lut(res_path: String) -> ImageTexture3D:
+	if _color_luts.has(res_path):
+		return _color_luts[res_path]
+
+	const LUT_SIZE := 33
+	var strip: Image
+	if FileAccess.file_exists(res_path):
+		strip = Image.load_from_file(res_path)
+	elif ResourceLoader.exists(res_path, "Texture2D"):
+		# Exported projects can package the imported texture instead of the PNG.
+		var texture := load(res_path) as Texture2D
+		if texture != null:
+			strip = texture.get_image()
+	if strip == null or strip.get_size() != Vector2i(LUT_SIZE * LUT_SIZE, LUT_SIZE):
+		push_warning("Missing or invalid color LUT strip: %s" % res_path)
+		return null
+
+	strip.convert(Image.FORMAT_RGB8)
+	var slices: Array[Image] = []
+	for blue in range(LUT_SIZE):
+		slices.append(strip.get_region(Rect2i(blue * LUT_SIZE, 0, LUT_SIZE, LUT_SIZE)))
+	var lut := ImageTexture3D.new()
+	var result := lut.create(Image.FORMAT_RGB8, LUT_SIZE, LUT_SIZE, LUT_SIZE, false, slices)
+	if result != OK:
+		push_warning("Could not create color LUT %s: %s" % [res_path, error_string(result)])
+		return null
+	_color_luts[res_path] = lut
+	return lut
+
+
+func _apply_season_color_lut() -> void:
+	if _environment == null:
+		return
+	var path := "res://assets/textures/lut_summer_golden.png"
+	match _visual_season:
+		"autumn":
+			path = "res://assets/textures/lut_autumn_amber.png"
+		"winter":
+			path = "res://assets/textures/lut_winter_nordic.png"
+	_environment.adjustment_enabled = true
+	_environment.adjustment_color_correction = _load_color_lut(path)
 
 
 func _setup_sun() -> void:
@@ -1160,6 +1204,7 @@ func _apply_visual_season(season_name: String) -> void:
 	if not season in ["summer", "autumn", "winter", "spring"]:
 		season = "summer"
 	_visual_season = season
+	_apply_season_color_lut()
 
 	var grass_tint := Vector3(1.0, 1.0, 1.0)
 	var snow_cover := 0.0
@@ -2471,6 +2516,17 @@ func _apply_scene(
 			_water_level
 		)
 		_environment_props.call("set_reduced_motion", _reduced_motion)
+		# Phase 59B: bind the baked 512x512 world-space grounding & canopy-understory
+		# mask (R=wall contact, G=canopy understory, B=cliff scree) to terrain & masonry.
+		if _environment_props.has_method("get_grounding_mask_texture"):
+			var gmask: Variant = _environment_props.call("get_grounding_mask_texture")
+			var gbounds: Vector4 = _environment_props.call("get_grounding_mask_bounds")
+			if gmask is Texture2D:
+				if _terrain_material != null:
+					_terrain_material.set_shader_parameter("grounding_mask", gmask)
+					_terrain_material.set_shader_parameter("grounding_bounds", gbounds)
+				_set_masonry_parameter("grounding_mask", gmask)
+				_set_masonry_parameter("grounding_bounds", gbounds)
 	if _castle_life != null:
 		# Phase 14A: hand the shared ashlar normal/detail maps to castle life too,
 		# so the M2 Baltic round-tower merlons, the Headland sandstone plinths and

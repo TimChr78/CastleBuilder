@@ -390,6 +390,36 @@
       "url": "https://polyhaven.com/a/evening_road_01_puresky",
       "shipped": true,
       "ai_generated": false
+    },
+    {
+      "path": "game/assets/textures/lut_summer_golden.png",
+      "kind": "texture",
+      "source": "Summer golden color LUT baked by assets-src/generators/generate_color_luts.py from fitted tonal and color statistics.",
+      "author": "TimChr78",
+      "licence": "self-made",
+      "url": "https://github.com/TimChr78/CastleBuilder",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/textures/lut_autumn_amber.png",
+      "kind": "texture",
+      "source": "Autumn amber color LUT baked by assets-src/generators/generate_color_luts.py from fitted tonal and color statistics.",
+      "author": "TimChr78",
+      "licence": "self-made",
+      "url": "https://github.com/TimChr78/CastleBuilder",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/textures/lut_winter_nordic.png",
+      "kind": "texture",
+      "source": "Winter Nordic color LUT baked by assets-src/generators/generate_color_luts.py from fitted tonal and color statistics.",
+      "author": "TimChr78",
+      "licence": "self-made",
+      "url": "https://github.com/TimChr78/CastleBuilder",
+      "shipped": true,
+      "ai_generated": false
     }
   ]
 }

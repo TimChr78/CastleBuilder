@@ -21,6 +21,9 @@
 shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
 
+uniform sampler2D grounding_mask : filter_linear, repeat_disable;
+uniform vec4 grounding_bounds = vec4(-128.0, -128.0, 256.0, 0.0);
+
 // Meadow green, mossy dry grass, earthy scree and cool grey-slate granite.
 // Rich Nordic mossy greens: saturated enough to read vividly against the cool
 // weathered granite crag instead of blending into it.
@@ -207,6 +210,17 @@ void vertex() {
 	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_world_normal = normalize(MODEL_NORMAL_MATRIX * NORMAL);
 	v_color = COLOR;
+}
+
+// Fade over the outer four metres so clamped texels never bleed beyond the bake.
+vec3 sample_grounding_mask(vec2 world_xz) {
+	if (grounding_bounds.w <= 0.5) {
+		return vec3(0.0);
+	}
+	vec2 uv = (world_xz - grounding_bounds.xy) / grounding_bounds.z;
+	vec2 edge = min(uv, 1.0 - uv) * grounding_bounds.z;
+	float border = smoothstep(0.0, 4.0, min(edge.x, edge.y));
+	return texture(grounding_mask, clamp(uv, vec2(0.01), vec2(0.99))).rgb * border;
 }
 
 void fragment() {
@@ -962,6 +976,28 @@ void fragment() {
 	wet_shore *= shore_valid * (1.0 - snow_cover * 0.7);
 	albedo *= mix(1.0, 0.62, wet_shore);
 
+	vec3 gmask = sample_grounding_mask(wp.xz);
+	float wall_contact = gmask.r;
+	float canopy = gmask.g;
+	float cliff_contact = gmask.b;
+	if (max(wall_contact, max(canopy, cliff_contact)) > 0.0) {
+		vec3 litter = vec3(0.11, 0.10, 0.07) * (0.75 + 0.45 * tri_fine);
+		vec3 snow_understory = mix(vec3(0.10, 0.12, 0.14), albedo * vec3(0.54, 0.65, 0.74), snow_mask);
+		albedo = mix(albedo, mix(litter, snow_understory, snow_cover), canopy * 0.86);
+
+		vec3 mossy_earth = vec3(0.12, 0.14, 0.085) * (0.72 + 0.47 * tri_fine);
+		vec3 granite_grit = mix(scree, bedrock, rock_noise);
+		vec3 scree_soil = mix(mossy_earth, granite_grit, 0.35 + 0.45 * soil_blend);
+		albedo = mix(albedo, scree_soil, cliff_contact * 0.68 * (1.0 - 0.65 * snow_mask));
+		albedo *= mix(1.0, 0.72, cliff_contact);
+
+		// A proximity of ~0.10 is the outer edge of the 2.8 m grit band.
+		float foot_grit = smoothstep(0.10, 0.85, wall_contact);
+		vec3 wall_earth = mix(mossy_earth, granite_grit, 0.24 + 0.40 * tri_fine);
+		albedo = mix(albedo, wall_earth, foot_grit * 0.65 * (1.0 - 0.65 * snow_mask));
+		albedo *= mix(1.0, 0.58, wall_contact);
+	}
+
 	ALBEDO = albedo;
 
 	float base_roughness = mix(mix(0.95, 0.82, scree_mask), 0.72, bedrock_mask);
@@ -990,7 +1026,7 @@ void fragment() {
 		1.0 - crevice * 0.45 - cliff_fracture * 0.30 * crevice_ao_strength - submerged * 0.10,
 		0.0, 1.0
 	);
-	AO = ao_out;
+	AO = ao_out * mix(1.0, 0.62, canopy);
 	AO_LIGHT_AFFECT = 0.35;
 
 	// Subtle procedural bump from the same triplanar field, so cliffs and turf

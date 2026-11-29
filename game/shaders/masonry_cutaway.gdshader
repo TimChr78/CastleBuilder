@@ -18,6 +18,9 @@ shader_type spatial;
 // masonry shader.
 render_mode blend_mix, depth_draw_opaque, cull_disabled, diffuse_burley, specular_schlick_ggx;
 
+uniform sampler2D grounding_mask : filter_linear, repeat_disable;
+uniform vec4 grounding_bounds = vec4(-128.0, -128.0, 256.0, 0.0);
+
 // --- Dollhouse cutaway (M3.1) -----------------------------------------
 // 0 = off, 1 = horizontal Y clip, 2 = vertical X clip, 3 = vertical Z clip.
 // Every face on the positive side of the plane is discarded, and the exposed
@@ -261,6 +264,33 @@ float damp_base_factor(vec3 wp) {
 // uniform surface polish: whole patches of wall read smoother or chalkier.
 float weather_rough_patch(vec3 wp) {
 	return (fbm2(wp.xz * 0.55 + vec2(wp.y * 0.22, 3.7)) - 0.5) * 0.16;
+}
+
+// Fade over the outer four metres so clamped texels never bleed beyond the bake.
+vec3 sample_grounding_mask(vec2 world_xz) {
+	if (grounding_bounds.w <= 0.5) {
+		return vec3(0.0);
+	}
+	vec2 uv = (world_xz - grounding_bounds.xy) / grounding_bounds.z;
+	vec2 edge = min(uv, 1.0 - uv) * grounding_bounds.z;
+	float border = smoothstep(0.0, 4.0, min(edge.x, edge.y));
+	return texture(grounding_mask, clamp(uv, vec2(0.01), vec2(0.99))).rgb * border;
+}
+
+vec3 grounded_stone(vec3 albedo, vec3 wp, float wall_facing, inout float contact_ao) {
+	float above_base = wp.y - wet_base_y;
+	float splash = (1.0 - smoothstep(0.0, 1.1, above_base)) * wall_facing;
+	if (above_base < 0.0 || splash <= 0.0 || grounding_bounds.w <= 0.5) {
+		return albedo;
+	}
+	vec3 gmask = sample_grounding_mask(wp.xz);
+	float damp = max(gmask.r, gmask.b * 0.78) * splash;
+	if (damp <= 0.0) {
+		return albedo;
+	}
+	float moss = smoothstep(0.34, 0.68, fbm2(wp.xz * 2.0 + vec2(wp.y * 1.7, 4.2)));
+	contact_ao *= mix(1.0, 0.90, damp);
+	return albedo * mix(vec3(1.0), mix(vec3(0.84), vec3(0.74, 0.91, 0.66), moss), damp);
 }
 
 // Gentle weathering shared by both LOD pipelines:
@@ -1434,6 +1464,7 @@ void fragment() {
 		vec3 pre_weather_albedo = albedo;
 		albedo = weathered_stone(albedo, wp, wn, fresh_lift, contact_ao, lichen_amt);
 		if (wall_surface) {
+			albedo = grounded_stone(albedo, wp, wall_facing, contact_ao);
 			albedo = max(albedo, pre_weather_albedo * 0.44);
 		}
 		float roof_dust = 0.0;
@@ -1890,6 +1921,7 @@ void fragment() {
 	vec3 pre_weather_albedo = albedo;
 	albedo = weathered_stone(albedo, wp, wn, fresh_lift, contact_ao, lichen_amt);
 	if (wall_surface) {
+		albedo = grounded_stone(albedo, wp, wall_facing, contact_ao);
 		albedo = max(albedo, pre_weather_albedo * 0.44);
 	}
 	float roof_dust = 0.0;
