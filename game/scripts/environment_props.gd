@@ -130,11 +130,9 @@ const GRANITE_MID := Color(0.30, 0.31, 0.31)
 const GRANITE_LIGHT := Color(0.37, 0.38, 0.37)
 const GRANITE_MOSS := Color(0.24, 0.30, 0.21)
 
-# Clinging wall ivy: deep rich emerald shading from a shadowed root to a
-# sunlit leafy crown. Flowering wall shrubs use a slightly brighter, mossier
-# green so the two greens read as separate plants, never one flat paint dab.
-const IVY_BOTTOM := Color(0.16, 0.26, 0.12)
-const IVY_TOP := Color(0.26, 0.36, 0.17)
+# Wall ivy sways more gently than tree crowns. Wall shrubs use a separate
+# palette for their baked leaf tones.
+const IVY_CARD_WIND := 0.03
 const SHRUB_LEAF_BOTTOM := Color(0.09, 0.20, 0.09)
 const SHRUB_LEAF_TOP := Color(0.26, 0.44, 0.19)
 
@@ -289,12 +287,13 @@ func set_reduced_motion(enabled: bool) -> void:
 
 
 ## Push the authored breeze amplitude (or zero for reduced motion) into all
-## three shared leaf-card materials.
+## shared leaf-card materials.
 func _apply_card_wind(reduced: bool) -> void:
 	var materials: Array = [
 		[_pine_card_mat, PINE_CARD_WIND],
 		[_birch_card_mat, BIRCH_CARD_WIND],
 		[_broadleaf_card_mat, BROADLEAF_CARD_WIND],
+		[_ivy_season_material, IVY_CARD_WIND],
 	]
 	for entry in materials:
 		var material: Material = entry[0]
@@ -448,8 +447,8 @@ func rebuild(
 	# Loop 15B: scatter a few low, misty distant coastal headlands instead so
 	# the sea horizon is never an empty flat strip.
 	if site_id != "coastal_headland":
-		_build_horizon_ring(site_id, water_level, terrain_centre)
-		_scatter_horizon_trees(site_id, water_level, terrain_centre)
+		var horizon_points := _build_horizon_ring(site_id, water_level, terrain_centre)
+		_scatter_horizon_trees(site_id, water_level, terrain_centre, horizon_points)
 	else:
 		_build_coastal_distant_isles(water_level)
 		# Staggered coastal ridges frame the sea behind the castle.
@@ -1368,6 +1367,8 @@ func _scatter_grass_carpet(
 		return
 	var material := _make_grass_material()
 	var coastal := site_id == "coastal_headland"
+	if material is ShaderMaterial:
+		material.set_shader_parameter("coastal_heath", coastal)
 	var bohus := site_id == "bohus_bagaholmen"
 	var density := GRASS_BLADE_DENSITY_COASTAL if coastal else GRASS_BLADE_DENSITY_DEFAULT
 	var cap := GRASS_BLADE_CAP_COASTAL if coastal else GRASS_BLADE_CAP_DEFAULT
@@ -2089,7 +2090,8 @@ func _apply_season_tints() -> void:
 	_apply_tree_season(
 		_pine_mesh, _pine_card_mat, pine, crown_snow, minf(warmth, 0.08)
 	)
-	_apply_material_season(_ivy_season_material, shrub, shrub_snow, warmth)
+	var ivy_tint := Vector3(1.24, 0.97, 0.81) if _season == "autumn" else shrub
+	_apply_material_season(_ivy_season_material, ivy_tint, shrub_snow, warmth * 0.20)
 	_apply_material_season(_shrub_season_material, shrub, shrub_snow, warmth)
 	_apply_material_season(_cliff_season_material, cliff, cliff_snow, warmth)
 	_apply_material_season(_horizon_season_material, horizon, horizon_snow, warmth)
@@ -2265,26 +2267,6 @@ func _make_ivy_stem_material() -> StandardMaterial3D:
 	material.cull_mode = BaseMaterial3D.CULL_DISABLED
 	material.roughness = 0.92
 	return material
-
-
-## Clinging wall ivy: the painterly foliage shader in leaf-card mode with a
-## slightly crisper alpha scissor and softer backlight than the tree canopies,
-## so the flat vine tapestry reads as dense overlapping leaves.
-func _make_ivy_material() -> Material:
-	if ResourceLoader.exists(FOLIAGE_SHADER_PATH):
-		var shader := load(FOLIAGE_SHADER_PATH) as Shader
-		if shader != null:
-			var material := ShaderMaterial.new()
-			material.shader = shader
-			var texture: Variant = _textures.get("leaf_cluster", null)
-			material.set_shader_parameter("use_leaf_cards", texture != null)
-			material.set_shader_parameter("leaf_alpha_tex", texture)
-			material.set_shader_parameter("alpha_scissor", 0.40)
-			material.set_shader_parameter("backlight_strength", 0.28)
-			return material
-	var fallback := _make_material()
-	fallback.cull_mode = BaseMaterial3D.CULL_DISABLED
-	return fallback
 
 
 ## Bright blossom material for the flower clusters tucked into every wall
@@ -3066,18 +3048,19 @@ func _scatter_wall_ivy_and_shrubs(
 	# that facing half instead of scattered uniformly round the drum.
 	var front_angle := PI * 0.5 - 0.65
 	# Spare slots guarantee clustered climbing growth on every round tower.
+	# Preserve the leaf shader’s packed per-vertex AO, sway and jitter channels.
 	var ivy_layer := _create_layer(
 		"WallIvy",
 		_ivy_patch_mesh,
 		null,
 		ivy_target * 3 + towers.size() * 9 + 10,
-		false
+		false, false
 	)
 	var ivy_mm := ivy_layer.multimesh
 	var ivy_capacity := ivy_mm.instance_count
-	# Phase 25B: 260 slots leave room for the lush Headland foreground; every
-	# other site keeps its old 75-bush target inside the larger buffer.
-	var shrub_layer := _create_layer("WallShrubs", _shrub_mesh, null, 260, false)
+	var coastal := site_id == "coastal_headland"
+	var shrub_target := 320 if coastal else 75
+	var shrub_layer := _create_layer("WallShrubs", _shrub_mesh, null, shrub_target, false)
 	var shrub_mm := shrub_layer.multimesh
 	var castle_centre: Variant = _castle_centre(elements)
 	var ivy_placed := 0
@@ -3188,11 +3171,6 @@ func _scatter_wall_ivy_and_shrubs(
 					tangent.y * lateral
 				)
 				ivy_mm.set_instance_transform(ivy_placed, Transform3D(basis, piece))
-				ivy_mm.set_instance_color(ivy_placed, Color(
-					rng.randf_range(0.86, 1.04),
-					rng.randf_range(0.92, 1.08),
-					rng.randf_range(0.84, 1.02)
-				))
 				ivy_placed += 1
 
 	# Dedicated round-tower pass: 2-3 clustered growths per drum, spread across
@@ -3263,23 +3241,12 @@ func _scatter_wall_ivy_and_shrubs(
 					tangent.y * lateral
 				)
 				ivy_mm.set_instance_transform(ivy_placed, Transform3D(basis, piece))
-				ivy_mm.set_instance_color(ivy_placed, Color(
-					rng.randf_range(0.86, 1.04),
-					rng.randf_range(0.92, 1.08),
-					rng.randf_range(0.84, 1.02)
-				))
 				ivy_placed += 1
 	ivy_mm.visible_instance_count = ivy_placed
 	_counts["ivy"] = ivy_placed
 
-	# 75 shrubs lands inside the 60..90 target band: most hug wall feet and
-	# tower corners, and any remainder settle on the steep rocky rims where
-	# turf meets crag, hiding the seam between stone and ground.
-	# Phase 25B: the coastal Headland packs a much denser 230-bush budget so its
-	# flared tower plinth bases, wall footings and foreground ditch root into
-	# lush coastal scrub instead of bare grass.
-	var coastal := site_id == "coastal_headland"
-	var shrub_target := 230 if coastal else 75
+	# Wider coastal belts tuck bronze bracken and heather around the wall feet
+	# and plinths. The remaining shrubs settle where turf meets crag.
 	var shrub_scale_min := 0.75 if coastal else 0.82
 	var shrub_scale_max := 1.65 if coastal else 1.20
 	var shrub_placed := 0
@@ -3289,7 +3256,7 @@ func _scatter_wall_ivy_and_shrubs(
 			if shrub_placed >= shrub_target:
 				break
 			var on_wall := not walls.is_empty() and (
-				towers.is_empty() or rng.randf() < (0.42 if coastal else 0.58)
+				towers.is_empty() or rng.randf() < (0.68 if coastal else 0.58)
 			)
 			var position := Vector3.ZERO
 			if on_wall:
@@ -3308,8 +3275,12 @@ func _scatter_wall_ivy_and_shrubs(
 						perp = -perp
 				var side := 1.0 if rng.randf() < 0.86 else -1.0
 				var outward := perp * side
+				if coastal:
+					var drift := _value_noise(along.x * 0.34, along.y * 0.34, 173)
+					if rng.randf() > lerpf(0.30, 0.98, smoothstep(0.22, 0.74, drift)):
+						continue
 				var thickness := float(wall.get("thickness", 1.0))
-				var offset := thickness * 0.5 + rng.randf_range(0.16, 0.74)
+				var offset := thickness * 0.5 + rng.randf_range(0.16, 1.65 if coastal else 0.74)
 				var base_y := lerpf(
 					float(wall.get("start_y", wall.get("base_y", 0.0))),
 					float(wall.get("end_y", wall.get("base_y", 0.0))),
@@ -3459,14 +3430,18 @@ func _scatter_bohus_heath(
 ) -> void:
 	if verts.is_empty() or normals.size() != verts.size():
 		return
-	var shrub_target := 170
-	var tuft_target := 340
+	var shrub_target := 245
+	var tuft_target := shrub_target * 2
 	var shrub_mm := _create_layer(
 		"BohusHeath", _shrub_mesh, null, shrub_target, false
 	).multimesh
 	var tuft_mm := _create_layer(
 		"BohusHeathTufts", _tuft_mesh, _make_tuft_material(), tuft_target, false
 	).multimesh
+	var cobble_mm := _create_layer(
+		"BohusCreviceRubble", _boulder_mesh, null, shrub_target, true
+	).multimesh
+	var cobble_placed := 0
 	var shrub_placed := 0
 	var tuft_placed := 0
 	var path_a := Vector2(13.0, 24.0)
@@ -3478,7 +3453,7 @@ func _scatter_bohus_heath(
 			continue
 		if v.y < water_level + 1.3 or v.y > water_level + 23.0:
 			continue
-		if normals[i].y < 0.53:
+		if normals[i].y < 0.37:
 			continue
 		candidates.append(i)
 
@@ -3492,7 +3467,8 @@ func _scatter_bohus_heath(
 		var ground := verts[index]
 		var planar := Vector2(ground.x, ground.z)
 		var drift := _value_noise(planar.x * 0.14, planar.y * 0.14, seed_value)
-		if drift < rng.randf_range(0.28, 0.72):
+		var crag := normals[index].y < 0.69
+		if drift < rng.randf_range(0.28, 0.72) - (0.16 if crag else 0.0):
 			continue
 		if _distance_squared_to_segment(planar, path_a, path_b) < 3.0 * 3.0:
 			continue
@@ -3506,12 +3482,17 @@ func _scatter_bohus_heath(
 		shrub_mm.set_instance_transform(
 			shrub_placed, Transform3D(basis, ground - Vector3(0.0, 0.05, 0.0))
 		)
-		var tint := Color(0.80, 1.04, 0.75) if drift < 0.56 else Color(1.08, 0.83, 1.03)
+		var tint := Color(1.19, 1.01, 0.70) if crag else Color(1.08, 0.88, 1.03)
 		shrub_mm.set_instance_color(shrub_placed, tint * rng.randf_range(0.84, 1.10))
 		shrub_placed += 1
+		var normal := normals[index]
+		if crag:
+			var downhill := Vector2(normal.x, normal.z).normalized() * rng.randf_range(0.38, 0.62)
+			var drop := -Vector2(normal.x, normal.z).dot(downhill) / normal.y
+			var rubble_spot := ground + Vector3(downhill.x, drop, downhill.y)
+			cobble_placed = _place_base_cobble(cobble_mm, cobble_placed, rubble_spot, rng)
 		for _companion in range(2):
 			var offset := Vector2.from_angle(rng.randf_range(0.0, TAU)) * rng.randf_range(0.45, 0.72)
-			var normal := normals[index]
 			var rise := -(normal.x * offset.x + normal.z * offset.y) / normal.y
 			var tuft_spot := ground + Vector3(offset.x, rise - 0.06, offset.y)
 			var tuft_scale := rng.randf_range(0.50, 1.02)
@@ -3520,6 +3501,7 @@ func _scatter_bohus_heath(
 			)
 			tuft_mm.set_instance_color(tuft_placed, _tuft_jittered_hue(_tuft_patch_hue(rng), rng))
 			tuft_placed += 1
+	cobble_mm.visible_instance_count = cobble_placed
 	shrub_mm.visible_instance_count = shrub_placed
 	tuft_mm.visible_instance_count = tuft_placed
 	_counts["bohus_heath_shrubs"] = shrub_placed
@@ -3552,19 +3534,19 @@ func _scatter_bohus_ice(verts: PackedVector3Array, water_level: float) -> void:
 
 	var material := StandardMaterial3D.new()
 	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	material.albedo_color = Color(0.76, 0.84, 0.90, 0.72)
+	material.albedo_color = Color(0.68, 0.76, 0.84, 0.54)
 	material.vertex_color_use_as_albedo = true
 	material.roughness = 0.28
 	material.metallic = 0.0
 	material.metallic_specular = 0.28
 	# The transparent water plane must blend before the plates above it.
 	material.render_priority = 1
-	var capacity := 144
+	var capacity := 115
 	_bohus_ice = _create_layer("BohusWinterIce", _build_ice_floe(rng), material, capacity, false, false)
 	var mm := _bohus_ice.multimesh
 	var used: Array[Vector3] = []
 	var pools := [shore, jetty, channel]
-	var cluster_counts := [12, 3, 13]
+	var cluster_counts := [12, 3, 15]
 	for group in range(pools.size()):
 		var pool: PackedVector3Array = pools[group]
 		if pool.is_empty():
@@ -3583,8 +3565,8 @@ func _scatter_bohus_ice(verts: PackedVector3Array, water_level: float) -> void:
 					break
 				var point := candidates[rng.randi_range(0, candidates.size() - 1)]
 				var planar := Vector2(point.x, point.z)
-				var scale_xz := rng.randf_range(0.65, 1.8)
-				var width := clampf(2.4 * scale_xz, 1.6, 4.2)
+				var scale_xz := rng.randf_range(0.9, 2.2)
+				var width := 2.4 * scale_xz
 				var clear := true
 				for occupied in used:
 					var spacing := (occupied.y + width) * 0.5 + 0.15
@@ -3595,7 +3577,7 @@ func _scatter_bohus_ice(verts: PackedVector3Array, water_level: float) -> void:
 					continue
 				var scale := Vector3(width / 2.4, rng.randf_range(0.84, 1.16), width / 2.4)
 				var basis := Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(scale)
-				point.y = water_level
+				point.y = water_level + 0.015
 				mm.set_instance_transform(used.size(), Transform3D(basis, point))
 				used.append(Vector3(planar.x, width, planar.y))
 				placed += 1
@@ -3662,9 +3644,8 @@ func _wall_length(wall: Dictionary) -> float:
 
 ## Place one wall shrub (upright, gently scaled and tinted) at `position`.
 ## Returns the incremented instance slot so the callers can chain placements.
-## Phase 25B: `scale_min`/`scale_max` widen the coastal bushes to 0.75..1.65,
-## and `coastal` swaps the muted tint for dark emerald and sunlit olive so the
-## Headland scrub reads as rich coastal vegetation.
+## Wall-foot scrub shares a mesh, with a warmer bracken and heather palette
+## on the headland.
 func _place_wall_shrub(
 	mm: MultiMesh,
 	slot: int,
@@ -3683,18 +3664,18 @@ func _place_wall_shrub(
 	))
 	mm.set_instance_transform(slot, Transform3D(basis, position))
 	if coastal:
-		# Dark emerald bushes alternate with sunlit olive-green ones.
+		# Shadowed heather alternates with sunlit bronze bracken.
 		if rng.randf() < 0.55:
 			mm.set_instance_color(slot, Color(
-				rng.randf_range(0.72, 0.92),
-				rng.randf_range(0.94, 1.12),
-				rng.randf_range(0.74, 0.92)
+				rng.randf_range(0.86, 1.04),
+				rng.randf_range(0.82, 0.99),
+				rng.randf_range(0.80, 1.02)
 			))
 		else:
 			mm.set_instance_color(slot, Color(
-				rng.randf_range(0.92, 1.10),
-				rng.randf_range(0.98, 1.14),
-				rng.randf_range(0.68, 0.86)
+				rng.randf_range(1.10, 1.29),
+				rng.randf_range(0.90, 1.04),
+				rng.randf_range(0.60, 0.81)
 			))
 	else:
 		mm.set_instance_color(slot, Color(
@@ -3711,7 +3692,7 @@ func _place_wall_shrub(
 ## exact sampled terrain heights exported by keep-gd, so the fringe is seated on
 ## the real turf and the hard 90-degree stone-to-meadow seam dissolves.
 func _scatter_wall_base_grounding(
-	elements: Array, _site_id: String, rng: RandomNumberGenerator
+	elements: Array, site_id: String, rng: RandomNumberGenerator
 ) -> void:
 	var walls: Array = []
 	var towers: Array = []
@@ -3760,6 +3741,8 @@ func _scatter_wall_base_grounding(
 	# Scale the fringe budget with the real perimeter so a sprawling plan and a
 	# compact keep both stay densely fringed without a fixed cap starving either.
 	var wall_spacing := clampf(wall_total / 1400.0, 0.30, 0.62)
+	var coastal := site_id == "coastal_headland"
+	var castle_origin: Vector2 = castle_centre if castle_centre is Vector2 else Vector2.ZERO
 
 	for wall in walls:
 		var a: Vector2 = wall.get("start", Vector2.ZERO)
@@ -3826,7 +3809,12 @@ func _scatter_wall_base_grounding(
 					)
 				)
 				grass_placed += 1
-			if rng.randf() < 0.40 and cobble_placed < cobble_mm.instance_count:
+			var rubble_chance := 0.40
+			if coastal:
+				var local := Vector2(point.x, point.z) - castle_origin
+				var drift := _value_noise(local.x * 0.46, local.y * 0.46, 173)
+				rubble_chance = lerpf(0.38, 0.94, smoothstep(0.20, 0.72, drift))
+			if rng.randf() < rubble_chance and cobble_placed < cobble_mm.instance_count:
 				cobble_placed = _place_base_cobble(cobble_mm, cobble_placed, point, rng)
 
 	for tower in towers:
@@ -4135,7 +4123,7 @@ func _castle_centre(elements: Array) -> Variant:
 ## rectangle lake in plan view.
 func _build_horizon_ring(
 	site_id: String, water_level: float, centre: Vector2 = Vector2.ZERO
-) -> void:
+) -> Array:
 	var seed_value := _site_seed(site_id) % 7919
 	var ocean_dir := Vector2(1.0, 0.0)
 	var coastal := site_id == "coastal_headland"
@@ -4263,6 +4251,7 @@ func _build_horizon_ring(
 	instance.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	add_child(instance)
 	_layer_nodes.append(instance)
+	return points
 
 
 ## Loop 15B: coastal_headland skips the horizon ring, so its sea horizon was an
@@ -4522,20 +4511,21 @@ func _coastal_isle_height(
 ## Hero and Keep Close-up views read as continuous forest along the banks and
 ## back ridge instead of scattered dots.
 func _scatter_horizon_trees(
-	site_id: String, water_level: float, centre: Vector2
+	site_id: String, water_level: float, centre: Vector2, horizon_points: Array
 ) -> void:
 	var seed_value := _site_seed(site_id) % 7919
 	var pine_rng := RandomNumberGenerator.new()
 	pine_rng.seed = _site_seed(site_id) + 71
 	var leaf_rng := RandomNumberGenerator.new()
 	leaf_rng.seed = _site_seed(site_id) + 73
+	var bohus := site_id == "bohus_bagaholmen"
 	var pine_target := 1560
 	var leaf_target := 1092
 	var pine_layer := _create_layer(
-		"HorizonPines", _pine_mesh, null, pine_target, true
+		"HorizonPines", _pine_mesh, null, pine_target + (300 if bohus else 0), true
 	)
 	var leaf_layer := _create_layer(
-		"HorizonBroadleaf", _broadleaf_mesh, null, leaf_target, true
+		"HorizonBroadleaf", _broadleaf_mesh, null, leaf_target + (180 if bohus else 0), true
 	)
 	# Phase 22B: one shared set of grove centres so pines and broadleaf crowns
 	# interlock into the same natural forested banks and woodland clumps.
@@ -4544,12 +4534,18 @@ func _scatter_horizon_trees(
 	)
 	_place_horizon_band(
 		pine_layer, pine_target, pine_rng, site_id, water_level, centre,
-		seed_value, grove_centres
+		seed_value, grove_centres, horizon_points
 	)
 	_place_horizon_band(
 		leaf_layer, leaf_target, leaf_rng, site_id, water_level, centre,
-		seed_value, grove_centres
+		seed_value, grove_centres, horizon_points
 	)
+	if bohus:
+		var ridge_rng := RandomNumberGenerator.new()
+		ridge_rng.seed = _site_seed(site_id) + 179
+		var ridges := _bohus_ridge_centres(horizon_points, centre, water_level, ridge_rng)
+		_place_bohus_ridge_trees(pine_layer, ridges, horizon_points, centre, water_level, ridge_rng)
+		_place_bohus_ridge_trees(leaf_layer, ridges, horizon_points, centre, water_level, ridge_rng)
 
 
 ## Phase 22B: deterministic grove centres around the horizon perimeter. The old
@@ -4599,10 +4595,12 @@ func _place_horizon_band(
 	water_level: float,
 	centre: Vector2,
 	seed_value: int,
-	grove_centres: Array[Vector3]
+	grove_centres: Array[Vector3],
+	horizon_points: Array
 ) -> void:
 	var mm := layer.multimesh
 	var base_inner := _horizon_inner_radius(site_id)
+	var bohus := site_id == "bohus_bagaholmen"
 	var placed := 0
 	for _i in range(target * 24):
 		if placed >= target:
@@ -4631,22 +4629,18 @@ func _place_horizon_band(
 		# scatter, and this keeps the ±120 m seam continuously covered.
 		if absf(x) < 106.0 and absf(z) < 106.0:
 			continue
-		# Ring radii are spaced by pow(t, 1.35); invert it so the sampled ground
-		# height matches the actual ring vertex height at this radius.
-		var radial_t := clampf(
-			(radius - base_inner) / (HORIZON_OUTER_RADIUS - base_inner),
-			0.0,
-			1.0
-		)
-		var t := pow(radial_t, 1.0 / 1.35)
-		var ridge := _horizon_fbm3(x, z, seed_value)
-		var height := _horizon_terrain_height(
-			x, z, ridge, t, site_id, water_level
-		)
+		var height: float
+		if bohus:
+			height = _sample_horizon_surface(Vector2(x, z), centre, horizon_points)
+		else:
+			var radial_t := inverse_lerp(base_inner, HORIZON_OUTER_RADIUS, radius)
+			var t := pow(clampf(radial_t, 0.0, 1.0), 1.0 / 1.35)
+			var ridge := _horizon_fbm3(x, z, seed_value)
+			height = _horizon_terrain_height(x, z, ridge, t, site_id, water_level)
 		# Keep every crown clear of the water and the carved river bed.
 		if height <= water_level + 2.2:
 			continue
-		var spot := Vector3(x, height, z)
+		var spot := Vector3(x, height - (0.35 if bohus else 0.0), z)
 		# Phase 22B: natural clustered groves. The old sine-noise threshold
 		# carved narrow sinuous ribbons of trees across the ring; accepting by
 		# smooth radial falloff from 14..18 deterministic grove centres instead
@@ -4666,7 +4660,7 @@ func _place_horizon_band(
 		# everything within ~130 m of the channel is thick woodland, thinning
 		# only on the far inland hills, so the valley reads as continuous
 		# forest either side of the water rather than an evenly dusted field.
-		if site_id == "bohus_bagaholmen":
+		if bohus:
 			var bank := absf(z - (-0.12 * x))
 			if bank < 16.0:
 				continue
@@ -4685,6 +4679,97 @@ func _place_horizon_band(
 			rng.randf_range(0.86, 1.10)
 		)
 		mm.set_instance_color(placed, tint)
+		placed += 1
+	mm.visible_instance_count = placed
+
+
+## Interpolate the same two triangles emitted by _build_horizon_ring. Within
+## an angular wedge, each ring edge separates inner and outer radii.
+func _sample_horizon_surface(point: Vector2, centre: Vector2, rows: Array) -> float:
+	var angle := fposmod((point - centre).angle(), TAU)
+	var seg := mini(int(angle / TAU * HORIZON_SEGMENTS), HORIZON_SEGMENTS - 1)
+	var next := (seg + 1) % HORIZON_SEGMENTS
+	var low := 0
+	var high := HORIZON_RINGS + 1
+	while low < high:
+		var mid := (low + high) >> 1
+		var first: Vector3 = rows[mid][seg]
+		var last: Vector3 = rows[mid][next]
+		var edge_start := Vector2(first.x, first.z)
+		var edge := Vector2(last.x, last.z) - edge_start
+		if edge.cross(point - edge_start) > 0.0:
+			high = mid
+		else:
+			low = mid + 1
+	if low == 0 or low > HORIZON_RINGS:
+		return -INF
+	var a: Vector3 = rows[low - 1][seg]
+	var b: Vector3 = rows[low - 1][next]
+	var c: Vector3 = rows[low][seg]
+	var d: Vector3 = rows[low][next]
+	var bp := Vector2(b.x, b.z)
+	var cp := Vector2(c.x, c.z)
+	if (cp - bp).cross(point - bp) > 0.0:
+		a = b
+		b = d
+	var ap := Vector2(a.x, a.z)
+	var ab := Vector2(b.x, b.z) - ap
+	var ac := cp - ap
+	var offset := point - ap
+	var area := ab.cross(ac)
+	return a.y + (b.y - a.y) * offset.cross(ac) / area + (c.y - a.y) * ab.cross(offset) / area
+
+
+## Select elevated stands around both banks, then stretch each into an
+## irregular belt along the hillside with a softer, deeper inland edge.
+func _bohus_ridge_centres(
+	rows: Array, centre: Vector2, water_level: float, rng: RandomNumberGenerator
+) -> PackedVector2Array:
+	var ridges := PackedVector2Array()
+	for sector in range(18):
+		var angle := TAU * (float(sector) + rng.randf_range(0.12, 0.88)) / 18.0
+		var outward := Vector2.from_angle(angle)
+		var best_height := water_level + 6.0
+		var best := Vector2.ZERO
+		for _sample in range(9):
+			var point := centre + outward * rng.randf_range(163.0, 327.0)
+			if absf(point.y + 0.12 * point.x) < 38.0:
+				continue
+			var height := _sample_horizon_surface(point, centre, rows)
+			if height > best_height:
+				best_height = height
+				best = point
+		if best != Vector2.ZERO:
+			ridges.append(best)
+	return ridges
+
+
+func _place_bohus_ridge_trees(
+	layer: MultiMeshInstance3D, ridges: PackedVector2Array, rows: Array,
+	centre: Vector2, water_level: float, rng: RandomNumberGenerator
+) -> void:
+	if ridges.is_empty():
+		return
+	var mm := layer.multimesh
+	var placed := mm.visible_instance_count
+	var target := mm.instance_count
+	for attempt in range((target - placed) * 12):
+		if placed >= target:
+			break
+		var ridge := ridges[attempt % ridges.size()]
+		var outward := (ridge - centre).normalized()
+		var offset := Vector2.from_angle(rng.randf_range(0.0, TAU)) * sqrt(rng.randf())
+		var point := ridge + outward * offset.x * 17.0 + outward.orthogonal() * offset.y * 45.0
+		var radius := point.distance_to(centre)
+		if radius < 130.0 or radius > 360.0:
+			continue
+		var height := _sample_horizon_surface(point, centre, rows)
+		if height < water_level + 5.0:
+			continue
+		var spot := Vector3(point.x, height - 0.35, point.y)
+		mm.set_instance_transform(placed, _transform_at(spot, rng.randf_range(0.76, 1.58), rng, 0.045))
+		var tint := rng.randf_range(0.84, 1.05)
+		mm.set_instance_color(placed, Color(tint * 0.94, tint, tint * 0.96))
 		placed += 1
 	mm.visible_instance_count = placed
 
@@ -5870,217 +5955,92 @@ func _build_flower_clump_mesh() -> ArrayMesh:
 	return st.commit()
 
 
-## Organic climbing wall ivy (Phase 32B). A ragged, off-centre basal mat roots
-## the plant into the soil, then two or three branching vertical vine shoots
-## climb skyward as a mat roughly 1.8x taller than wide that tapers into ragged
-## tips. Leaf cards vary wildly in size, roll and yaw and run from deep shadowed
-## forest ivy at the root to sunlit olive at the crown, so the silhouette is a
-## jagged climbing vine with no circular disc outline whatsoever. The mesh origin
-## is the bottom-centre of the patch at wall-base level.
+## Three branching shoots carry 23 folded leaf cards, with an opaque woody
+## framework tucked against the wall (local +Z points away from the masonry).
 func _build_ivy_patch_mesh() -> ArrayMesh:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var leaves := SurfaceTool.new()
+	leaves.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var stems := SurfaceTool.new()
+	stems.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 0x1A1B
-	# Ragged basal mat: overlapping cards of uneven width, height and roll
-	# clustered along the wall foot. Deliberately lumpy and off-centre so the
-	# patch never reads as a symmetric round green blob.
-	for slot in range(7):
-		var t := float(slot) / 6.0
-		var centre := Vector3(
-			lerpf(-1.38, 1.30, t) + rng.randf_range(-0.22, 0.22),
-			rng.randf_range(0.42, 1.12),
-			rng.randf_range(-0.02, 0.06)
-		)
-		_add_ivy_card(
-			st, centre,
-			rng.randf_range(1.05, 1.85),
-			rng.randf_range(1.15, 1.95),
-			rng.randf_range(-0.34, 0.34),
-			rng.randf_range(-0.26, 0.26),
-			rng.randf_range(0.90, 1.14), rng
-		)
-	# Jagged mid skirt: a narrower, uneven band hides the transition from the
-	# basal mat into the climbing shoots.
-	for _slot in range(5):
-		var centre := Vector3(
-			rng.randf_range(-1.02, 0.96),
-			rng.randf_range(1.55, 2.55),
-			rng.randf_range(0.0, 0.05)
-		)
-		_add_ivy_card(
-			st, centre,
-			rng.randf_range(0.72, 1.25),
-			rng.randf_range(0.85, 1.35),
-			rng.randf_range(-0.40, 0.40),
-			rng.randf_range(-0.30, 0.30),
-			rng.randf_range(0.92, 1.12), rng
-		)
-	# Phase 33B: thin dark-brown woody climbing stems run up every shoot
-	# centreline on their own opaque surface, so the vines look physically
-	# rooted and branching instead of leaf cards floating on the stone.
-	var stem_st := SurfaceTool.new()
-	stem_st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var stem_color := Color(0.18, 0.13, 0.09)
-	# Two or three branching shoots: each vine rises from its own root, fans
-	# gently outward as it climbs, thins toward the tip and sprouts ragged side
-	# sprigs so the outline breaks into individual leaves instead of a disc.
-	var shoot_roots: Array[float] = [-0.88, 0.10, 0.86]
-	var shoot_count := rng.randi_range(2, 3)
-	for s in range(shoot_count):
-		var root_x := shoot_roots[s] + rng.randf_range(-0.14, 0.14)
-		var top_y := rng.randf_range(5.20, 6.40)
-		# Phase 33B: pack the cards at a continuous ~0.35-0.45 m vertical pitch
-		# (they are 0.8-1.2 m tall, so they overlap heavily) instead of the old
-		# sparse 4-6 beads. The vine now reads as one organic foliage mass that
-		# tapers upward.
-		var climb := maxf(top_y - 2.10, 0.60)
-		var step_y := rng.randf_range(0.35, 0.45)
-		var steps := maxi(6, int(round(climb / step_y)))
-		var wander := 0.0
-		# Phase 34B: each shoot leans outward from the root as it rises, so the
-		# columns spread into a natural fan instead of parallel cypress strips.
-		var fan_dir := signf(root_x) * rng.randf_range(0.55, 1.15)
-		var previous_stem := Vector3(root_x, 2.10, -0.02)
-		for step in range(steps):
-			var t := (float(step) + 1.0) / float(steps)
-			wander += rng.randf_range(-0.30, 0.30) * (1.0 - t * 0.30)
-			var fan := fan_dir * pow(t, 1.35) * 0.55
-			# Phase 34B: hold a fuller canopy through the lower half, then taper
-			# the cards steadily toward the crown so the shoot ends in one
-			# delicate ragged tip instead of a flat chopped top.
-			var taper := smoothstep(0.45, 1.0, t)
-			var width := lerpf(
-				rng.randf_range(0.95, 1.25), rng.randf_range(0.07, 0.16), taper
+	var bark := Color(0.18, 0.13, 0.09)
+	for shoot in range(3):
+		var root_x := float(shoot - 1) * 0.68
+		var top := rng.randf_range(4.4, 6.0)
+		var previous := Vector3(root_x, 0.02, 0.0)
+		for step in range(6):
+			var t := float(step + 1) / 6.0
+			var node := Vector3(
+				root_x * (1.0 + 0.62 * t) + rng.randf_range(-0.24, 0.24),
+				top * t,
+				rng.randf_range(0.05, 0.16)
 			)
-			var card_height := lerpf(
-				rng.randf_range(0.95, 1.20), rng.randf_range(0.20, 0.32), taper
-			)
-			var centre := Vector3(
-				root_x + wander + fan + rng.randf_range(-0.08, 0.08),
-				lerpf(2.10, top_y, t),
-				rng.randf_range(0.0, 0.06) + fan * 0.10
-			)
-			var stem_point := centre - Vector3(0.0, 0.0, 0.04)
-			_add_ivy_stem(
-				stem_st, previous_stem, stem_point,
-				lerpf(0.055, 0.014, t), stem_color
-			)
-			previous_stem = stem_point
-			_add_ivy_card(
-				st, centre, width, card_height,
-				rng.randf_range(-0.42, 0.42), rng.randf_range(-0.34, 0.34),
-				rng.randf_range(0.88, 1.10), rng
-			)
-			# Overlapping secondary card fills the gaps between the pitch
-			# steps; it thins out with the taper so the tip stays ragged.
-			if rng.randf() < 0.62 * (1.0 - taper * 0.85):
-				_add_ivy_card(
-					st,
-					centre + Vector3(
-						rng.randf_range(-0.30, 0.30),
-						rng.randf_range(-0.10, 0.10),
-						rng.randf_range(0.01, 0.05)
-					),
-					width * rng.randf_range(0.55, 0.80),
-					card_height * rng.randf_range(0.62, 0.86),
-					rng.randf_range(-0.55, 0.55),
-					rng.randf_range(-0.40, 0.40),
-					rng.randf_range(0.88, 1.10), rng
-				)
-			if step > 0 and t < 0.86 and rng.randf() < 0.78:
-				var side := 1.0 if rng.randf() < 0.5 else -1.0
-				var sprig_scale := lerpf(1.0, 0.45, taper)
-				var sprig := centre + Vector3(
-					side * width * rng.randf_range(0.45, 0.70),
-					rng.randf_range(-0.22, 0.30),
-					0.0
-				)
-				_add_ivy_stem(
-					stem_st, stem_point, sprig - Vector3(0.0, 0.0, 0.045),
-					0.020, stem_color
-				)
-				_add_ivy_card(
-					st, sprig,
-					rng.randf_range(0.24, 0.46) * sprig_scale,
-					rng.randf_range(0.26, 0.48) * sprig_scale,
-					rng.randf_range(-0.60, 0.60),
-					rng.randf_range(-0.50, 0.50),
-					rng.randf_range(0.90, 1.08), rng
-				)
-		# Phase 34B: a final tiny card closes the shoot to a single delicate tip.
-		var tip := Vector3(
-			root_x + wander + fan_dir * 0.55 + rng.randf_range(-0.06, 0.06),
-			top_y + rng.randf_range(0.02, 0.12),
-			rng.randf_range(0.0, 0.04)
-		)
-		_add_ivy_stem(
-			stem_st, previous_stem, tip - Vector3(0.0, 0.0, 0.04),
-			0.011, stem_color
-		)
-		_add_ivy_card(
-			st, tip,
-			rng.randf_range(0.08, 0.14), rng.randf_range(0.14, 0.24),
-			rng.randf_range(-0.50, 0.50), rng.randf_range(-0.50, 0.50),
-			rng.randf_range(0.95, 1.06), rng
-		)
-	var mesh := st.commit()
-	mesh.surface_set_material(0, _make_ivy_material())
-	_ivy_season_material = mesh.surface_get_material(0)
-	stem_st.commit(mesh)
+			_add_ivy_stem(stems, previous, node, lerpf(0.045, 0.012, t), bark)
+			previous = node
+			var side := -1.0 if (step + shoot) % 2 == 0 else 1.0
+			var spread := lerpf(1.0, 0.52, t)
+			var centre := node + Vector3(side * 0.25 * spread, -0.10, rng.randf_range(0.16, 0.34))
+			_add_ivy_stem(stems, node, centre, 0.014, bark)
+			_add_ivy_card(leaves, centre, rng.randf_range(0.74, 1.17) * spread, side, rng)
+			if step == 0 or (step == 1 and shoot != 1):
+				# Cross the outer sprigs with lower leaves tucked close to the wall.
+				var inner := node + Vector3(-side * 0.23, -0.41, 0.12)
+				_add_ivy_stem(stems, node, inner, 0.014, bark)
+				_add_ivy_card(leaves, inner, rng.randf_range(0.75, 1.08), -side, rng)
+	var mesh := leaves.commit()
+	var material := _make_card_material(
+		BROADLEAF_CARD_TEXTURE, 0.38, 0.0 if _reduced_motion else IVY_CARD_WIND
+	)
+	if material is ShaderMaterial:
+		material.set_shader_parameter("base_tint", Vector3(0.46, 0.56, 0.36))
+	mesh.surface_set_material(0, material)
+	_ivy_season_material = material
+	stems.commit(mesh)
 	mesh.surface_set_material(1, _make_ivy_stem_material())
 	return mesh
 
 
-## One flat-ish ivy leaf card with a soft puff normal, UVs into the painterly
-## leaf-cluster texture and a grounded dark-olive root-to-crown vertex gradient
-## that warms faintly to a sunlit tip on weathered stone.
 func _add_ivy_card(
-	st: SurfaceTool,
-	centre: Vector3,
-	width: float,
-	height: float,
-	roll: float,
-	yaw: float,
-	vary: float,
-	rng: RandomNumberGenerator
+	st: SurfaceTool, centre: Vector3, size: float, side: float, rng: RandomNumberGenerator
 ) -> void:
-	var basis := Basis(Vector3.UP, yaw) * Basis(Vector3.BACK, roll)
-	var right := basis.x
-	var up := basis.y
-	var half_w := width * 0.5
-	var half_h := height * 0.5
-	var p00 := centre - right * half_w - up * half_h
-	var p10 := centre + right * half_w - up * half_h
-	var p11 := centre + right * half_w + up * half_h
-	var p01 := centre - right * half_w + up * half_h
-	var normal := (
-		basis.z
-		+ right * rng.randf_range(-0.16, 0.16)
-		+ up * rng.randf_range(-0.16, 0.16)
-	).normalized()
-	# Per-card tone: some cards fall into deep shadowed ivy, others catch the
-	# sun as a lighter olive, so a mat of cards never reads as flat paint.
-	var bottom := IVY_BOTTOM
-	var top := IVY_TOP
-	var tone := rng.randf()
-	if tone > 0.66:
-		top = top.lerp(Color(0.34, 0.42, 0.20), 0.55)
-	elif tone < 0.24:
-		bottom = bottom.darkened(0.14)
-	var card_vary := vary * rng.randf_range(0.92, 1.10)
-	var c00 := _leaf_card_color(p00.y, 0.0, 7.0, bottom, top, card_vary)
-	var c10 := _leaf_card_color(p10.y, 0.0, 7.0, bottom, top, card_vary)
-	var c11 := _leaf_card_color(p11.y, 0.0, 7.0, bottom, top, card_vary)
-	var c01 := _leaf_card_color(p01.y, 0.0, 7.0, bottom, top, card_vary)
-	_add_leaf_tri(
-		st, p00, p10, p11, normal, normal, normal, c00, c10, c11,
-		Vector2(0.0, 0.0), Vector2(1.0, 0.0), Vector2(1.0, 1.0)
-	)
-	_add_leaf_tri(
-		st, p00, p11, p01, normal, normal, normal, c00, c11, c01,
-		Vector2(0.0, 0.0), Vector2(1.0, 1.0), Vector2(0.0, 1.0)
-	)
+	var yaw := side * rng.randf_range(0.22, 0.86)
+	var pitch := rng.randf_range(-0.92, 0.46)
+	var roll := side * rng.randf_range(0.16, 0.85)
+	var basis := Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, pitch) * Basis(Vector3.BACK, roll)
+	var right := basis.x * size * 0.5
+	var up := basis.y * size * rng.randf_range(0.48, 0.63)
+	var fold := basis.z * size * 0.16
+	var jitter := rng.randf()
+	# Split the full texture down the midrib. Bend the edge normals away
+	# from the fold and toward open air so the two wings catch different light.
+	for wing in range(2):
+		var sign_x := float(wing * 2 - 1)
+		var edge := centre + right * sign_x - fold
+		var mid_bottom := centre - up
+		var mid_top := centre + up + fold * 0.35
+		var edge_bottom := edge - up
+		var edge_top := edge + up
+		var mid_normal := (basis.z + Vector3.BACK * 0.26 + Vector3.UP * 0.14).normalized()
+		var edge_normal := (mid_normal + basis.x * sign_x * 0.55).normalized()
+		var u := float(wing)
+		var c0 := _ivy_card_channels(mid_bottom, 0.08, jitter)
+		var c1 := _ivy_card_channels(edge_bottom, 0.20, jitter)
+		var c2 := _ivy_card_channels(edge_top, 0.64, jitter)
+		var c3 := _ivy_card_channels(mid_top, 0.88, jitter)
+		_add_leaf_tri(
+			st, mid_bottom, edge_bottom, edge_top, mid_normal, edge_normal, edge_normal,
+			c0, c1, c2, Vector2(0.5, 1.0), Vector2(u, 1.0), Vector2(u, 0.0)
+		)
+		_add_leaf_tri(
+			st, mid_bottom, edge_top, mid_top, mid_normal, edge_normal, mid_normal,
+			c0, c2, c3, Vector2(0.5, 1.0), Vector2(u, 0.0), Vector2(0.5, 0.0)
+		)
+
+
+func _ivy_card_channels(point: Vector3, sway: float, jitter: float) -> Color:
+	var ao := lerpf(0.22, 1.0, smoothstep(0.0, 0.56, point.z))
+	return Color(ao, sway, jitter)
 
 
 ## Phase 33B: one tapered woody stem ribbon between two points on a vine

@@ -32,6 +32,7 @@ uniform vec3 season_grass_tint = vec3(1.0, 1.0, 1.0);
 uniform float snow_cover : hint_range(0.0, 1.0) = 0.0;
 // Whole-frame Autumn warmth (Phase 8A). Summer-neutral default 0.0.
 uniform float autumn_warmth : hint_range(0.0, 1.0) = 0.0;
+uniform bool coastal_heath = false;
 
 varying float v_t;
 varying vec3 v_world_pos;
@@ -151,19 +152,10 @@ void fragment() {
 	float far_mix = smoothstep(70.0, 140.0, distance(v_world_pos, CAMERA_POSITION_WORLD));
 	vec2 wp = v_root_wp.xz;
 
-	// --- Phase 44A: de-limed wild coastal heath ---------------------------
-	// Three-octave habitat field on the blade root: broad drifts (0.04), mid
-	// patches (0.11) and fine breakup (0.26). The tight smoothstep(0.42, 0.62)
-	// contrast makes the communities read clearly from both close-up and wide
-	// views instead of averaging into one saturated green carpet.
+	// Broad drifts keep their shape at distance, while fine detail softens.
 	float comm_a = fbm2(wp * 0.04 + vec2(11.3, 5.7));
 	float comm_b = fbm2(wp * 0.11 + vec2(3.1, 19.4));
 	float comm_c = fbm2(wp * 0.26 + vec2(27.7, 8.2));
-	comm_a = mix(0.5, comm_a, 1.0 - far_mix);
-	comm_b = mix(0.5, comm_b, 1.0 - far_mix);
-	comm_c = mix(0.5, comm_c, 1.0 - far_mix);
-	float heath_field = comm_a * 0.50 + comm_b * 0.32 + comm_c * 0.18;
-
 	// Grounded meadow ramp (~30% less saturated than the old lime ramp): dark
 	// earthy moss-litter root -> muted olive-meadow mid-blade -> warm sunlit
 	// dry-olive tip. Root blends straight into soil and litter.
@@ -174,18 +166,38 @@ void fragment() {
 	);
 	albedo = mix(albedo, vec3(0.32, 0.35, 0.14), smoothstep(0.42, 1.0, t));
 
-	// 1) Dry golden-straw / bentgrass drifts: sun-baked seed-head patches.
-	float straw_drift = smoothstep(0.42, 0.62, heath_field);
-	// 3) Deep damp emerald-moss hollows: the cool complement of the drifts.
-	float damp_hollow = 1.0 - smoothstep(0.42, 0.62, heath_field);
-	// 2) Warm russet-purple heather & bracken pockets, driven by the mid and
-	// fine octaves so they cut through both the drifts and the hollows.
-	float russet_field = comm_b * 0.62 + comm_c * 0.38;
-	float russet_patch = smoothstep(0.42, 0.62, russet_field);
+	if (coastal_heath) {
+		// The warm tail of this broad FBM field carries dry sedge and bracken.
+		// A smaller low tail shelters shadowed heather and moss. Patch colour
+		// follows the blade ramp so stems still emerge from dark, earthy roots.
+		float drift = comm_a * 0.74 + comm_b * 0.20 + mix(comm_c, 0.47, far_mix) * 0.06;
+		float dry = smoothstep(0.502, 0.546, drift);
+		float hollow = 1.0 - smoothstep(0.284, 0.320, drift);
+		float bracken = smoothstep(0.40, 0.55, comm_b * 0.77 + comm_c * 0.23);
+		float tip = smoothstep(0.12, 0.92, t);
+		vec3 sedge = mix(vec3(0.14, 0.105, 0.048), vec3(0.51, 0.39, 0.16), tip);
+		vec3 bronze = mix(vec3(0.105, 0.093, 0.044), vec3(0.35, 0.285, 0.115), tip);
+		vec3 moss = mix(vec3(0.046, 0.057, 0.028), vec3(0.145, 0.173, 0.074), tip);
+		albedo = mix(albedo, mix(sedge, bronze, bracken), dry * 0.93);
+		albedo = mix(albedo, moss, hollow * 0.85);
+	} else {
+		comm_a = mix(0.5, comm_a, 1.0 - far_mix);
+		comm_b = mix(0.5, comm_b, 1.0 - far_mix);
+		comm_c = mix(0.5, comm_c, 1.0 - far_mix);
+		float heath_field = comm_a * 0.50 + comm_b * 0.32 + comm_c * 0.18;
+		// 1) Dry golden-straw / bentgrass drifts: sun-baked seed-head patches.
+		float straw_drift = smoothstep(0.42, 0.62, heath_field);
+		// 3) Deep damp emerald-moss hollows: the cool complement of the drifts.
+		float damp_hollow = 1.0 - smoothstep(0.42, 0.62, heath_field);
+		// 2) Warm russet-purple heather & bracken pockets, driven by the mid and
+		// fine octaves so they cut through both the drifts and the hollows.
+		float russet_field = comm_b * 0.62 + comm_c * 0.38;
+		float russet_patch = smoothstep(0.42, 0.62, russet_field);
 
-	albedo = mix(albedo, vec3(0.38, 0.30, 0.13), straw_drift * 0.82);
-	albedo = mix(albedo, vec3(0.24, 0.14, 0.09), russet_patch * 0.70);
-	albedo = mix(albedo, vec3(0.09, 0.17, 0.06), damp_hollow * 0.62);
+		albedo = mix(albedo, vec3(0.38, 0.30, 0.13), straw_drift * 0.82);
+		albedo = mix(albedo, vec3(0.24, 0.14, 0.09), russet_patch * 0.70);
+		albedo = mix(albedo, vec3(0.09, 0.17, 0.06), damp_hollow * 0.62);
+	}
 
 	// 4) Per-blade dry stem / seed-head variation: ~25% of individual blades
 	// shift toward warm straw-gold so close-up grass has rich blade-to-blade
@@ -195,7 +207,7 @@ void fragment() {
 	albedo = mix(
 		albedo,
 		mix(vec3(0.30, 0.25, 0.12), vec3(0.42, 0.34, 0.16), smoothstep(0.15, 0.90, t)),
-		straw_blade * 0.85
+		straw_blade * (coastal_heath ? 0.39 : 0.85)
 	);
 
 	// Authored COLOR nudges the biome shade without flattening it. Only the

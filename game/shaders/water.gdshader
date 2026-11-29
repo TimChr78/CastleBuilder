@@ -153,6 +153,13 @@ void fragment() {
 	vec2 flow = normalize(flow_dir + vec2(1e-5, 0.0));
 	vec2 advect = flow * TIME * flow_speed;
 	vec2 p_flow = p - advect;
+	vec2 cross_flow = vec2(-flow.y, flow.x);
+	// Stretch Bohus wave crests down-current while preserving the sea and lake fields.
+	mat2 wave_axes = mat2(vec2(flow.x * 0.65, cross_flow.x * 1.45),
+		vec2(flow.y * 0.65, cross_flow.y * 1.45));
+	if (!bohus_river) {
+		wave_axes = mat2(vec2(1.0, 0.0), vec2(0.0, 1.0));
+	}
 	float t = TIME * ripple_speed;
 
 	// Two domain-warped FBM octaves: broad swell at 0.22 m^-1 and fine chop at
@@ -160,7 +167,7 @@ void fragment() {
 	// non-repeating chop.
 	float step_m = 0.35;
 	vec2 swell_p = p_flow * 0.22 + flow * 0.35;
-	vec2 chop_p = p_flow * 0.65 - flow * 0.60;
+	vec2 chop_p = wave_axes * p_flow * 0.65 - flow * 0.60;
 	// Second swell octave rotated 37° at a different spatial scale, blended
 	// 50/50 with the primary field. Two incommensurate rotated lattices mean
 	// neither Plan nor Hero view can resolve the caustic/swell tiling into a
@@ -177,8 +184,8 @@ void fragment() {
 	float hx = mix(hxa, hxb, 0.5);
 	float hz = mix(hza, hzb, 0.5);
 	float s0 = ripple_field(chop_p, t * 1.7);
-	float sx = ripple_field(chop_p + vec2(0.09 * 0.65, 0.0), t * 1.7);
-	float sz = ripple_field(chop_p + vec2(0.0, 0.09 * 0.65), t * 1.7);
+	float sx = ripple_field(chop_p + wave_axes[0] * (0.09 * 0.65), t * 1.7);
+	float sz = ripple_field(chop_p + wave_axes[1] * (0.09 * 0.65), t * 1.7);
 	vec3 swell = vec3(h0 - hx, 0.0, h0 - hz) * ripple_strength;
 	vec3 chop = vec3(s0 - sx, 0.0, s0 - sz) * secondary_ripple_strength;
 
@@ -216,14 +223,14 @@ void fragment() {
 	// cliffs and towers stays crisp while the surface itself reads as living
 	// water.
 	vec2 med_swell_p = p_flow * 0.085 + flow * 0.20;
-	mat2 med_rot = mat2(vec2(0.94, 0.34), vec2(-0.34, 0.94));
+	mat2 med_rot = mat2(vec2(0.94, 0.34), vec2(-0.34, 0.94)) * wave_axes;
 	vec2 wind_swell_p = med_rot * p_flow * 0.22 + flow * 0.55;
 	float m0 = water_swell(med_swell_p, t * 0.62);
 	float mx = water_swell(med_swell_p + vec2(step_m * 0.085, 0.0), t * 0.62);
 	float mz = water_swell(med_swell_p + vec2(0.0, step_m * 0.085), t * 0.62);
 	float w0 = ripple_field(wind_swell_p, t * 1.05);
-	float wx = ripple_field(wind_swell_p + vec2(step_m * 0.22, 0.0), t * 1.05);
-	float wz = ripple_field(wind_swell_p + vec2(0.0, step_m * 0.22), t * 1.05);
+	float wx = ripple_field(wind_swell_p + med_rot[0] * (step_m * 0.22), t * 1.05);
+	float wz = ripple_field(wind_swell_p + med_rot[1] * (step_m * 0.22), t * 1.05);
 	// Combined facet field, normalised so neither octave can dominate as the
 	// camera pulls back and the sampling footprint grows.
 	// Phase 46B: the medium-swell slope is raised 35% so sun-glint specular
@@ -241,8 +248,11 @@ void fragment() {
 	// Plan/Headland range, so the medium swell never fades into a flat mirror.
 	float med_gain = 1.0 + smoothstep(24.0, 240.0, cam_dist) * 0.55;
 	float summer = summer_water ? 1.0 : 0.0;
-	n = normalize(n + swell * swell_fade + chop * chop_fade * (1.0 + 0.42 * summer)
-		+ ocean * ocean_fade + med_swell * med_fade * med_gain * (1.0 + 0.32 * summer));
+	// The river keeps the same wind texture through Summer and Autumn.
+	float chop_gain = bohus_river ? 1.55 : 1.0 + 0.42 * summer;
+	float wavelet_gain = bohus_river ? 1.45 : 1.0 + 0.32 * summer;
+	n = normalize(n + swell * swell_fade + chop * chop_fade * chop_gain
+		+ ocean * ocean_fade + med_swell * med_fade * med_gain * wavelet_gain);
 
 	// Opaque depth under this water fragment, in metres. Clamped to the band
 	// this look is authored for: the heightfield steps and the far sea floor
@@ -321,6 +331,7 @@ void fragment() {
 	// It is computed here because the screen-space reflection blend below must
 	// be suppressed over ice.
 	float ice_mask = 0.0;
+	float slush_share = 0.0;
 	vec3 ice_col = vec3(0.0);
 	if (winter_factor > 0.01) {
 		// Phase 38B: irregular, broken, feathered ice shelf. Low-frequency
@@ -366,6 +377,46 @@ void fragment() {
 		float floe_sel = clamp(floe_ice / max(max(shore_ice, floe_ice), 1e-4), 0.0, 1.0);
 		ice_col = mix(shelf_col, floe_col, floe_sel);
 		ice_mask = clamp(max(shore_ice * 0.93, floe_ice), 0.0, 1.0) * winter_factor;
+
+		if (bohus_river) {
+			// Drift the ice slower than the wave field. In current space, the
+			// cross-current frequency is much higher, leaving dark lanes
+			// between long ribbons that meander sideways through slow eddies.
+			vec2 drift = p - advect * 0.45;
+			vec2 ice_flow = vec2(dot(drift, flow), dot(drift, cross_flow));
+			float bend = (fbm2(ice_flow * vec2(0.07, 0.19)) - 0.5) * 3.8;
+			vec2 ribbon_pos = ice_flow + vec2(0.0, bend);
+			float ribbon = fbm2(ribbon_pos * vec2(0.065, 0.48));
+			float eddy = smoothstep(0.42, 0.72, fbm2(p * 0.09 + vec2(8.3, 6.1)));
+			float shallows = 1.0 - smoothstep(2.0, 10.0, d_noisy);
+			float density = max(shallows, eddy * 0.55);
+			float ribbons = smoothstep(0.53, 0.68, ribbon + density * 0.16);
+
+			// Irregular rounded pancakes with pale raised rims plus small
+			// brash fragments. Fade cell detail as its pixel footprint grows.
+			vec2 pancake_uv = ribbon_pos * vec2(0.90, 1.18);
+			vec2 cell = floor(pancake_uv);
+			float seed = hash12(cell);
+			vec2 center = vec2(seed, hash12(cell + vec2(9.3, 4.1)));
+			vec2 local = fract(pancake_uv) - mix(vec2(0.41), vec2(0.59), center);
+			float grit = value_noise2(ribbon_pos * vec2(4.1, 7.3));
+			float radius = mix(0.19, 0.36, seed);
+			float rim_distance = length(local) + (grit - 0.5) * 0.06 - radius;
+			float footprint = length(fwidth(pancake_uv));
+			float aa = clamp(footprint, 0.025, 0.12);
+			float pancake = 1.0 - smoothstep(-aa, 0.0, rim_distance);
+			float rim = smoothstep(-0.095, -0.025, rim_distance);
+			float brash = smoothstep(0.49, 0.83, grit) * 0.68;
+			float fragments = max(pancake, brash);
+			float detail = 1.0 - smoothstep(0.35, 1.15, footprint);
+			float slush_mask = ribbons * mix(0.36, fragments, detail)
+				* mix(0.62, 1.0, density) * winter_factor * (1.0 - ice_mask);
+			vec3 slush_col = mix(vec3(0.42, 0.50, 0.58), vec3(0.79, 0.84, 0.87),
+				mix(0.52, max(rim * pancake, brash) * 0.75 + grit * 0.25, detail));
+			ice_mask += slush_mask;
+			slush_share = slush_mask / max(ice_mask, 1e-4);
+			ice_col = mix(ice_col, slush_col, slush_share);
+		}
 	}
 
 	// --- Phase 42B: open-water wind streaks --------------------------------
@@ -430,8 +481,11 @@ void fragment() {
 	// reflection ray now uses a normal only 35% perturbed toward the animated
 	// ripple field, so the distant castle, domes and cliffs mirror cleanly while
 	// the surface still reads as moving water.
-	vec3 n_refl = normalize(mix(vec3(0.0, 1.0, 0.0), n, mix(0.35, 0.46, summer)));
-	vec3 refl = reflect(-view_dir, n_refl);
+	vec3 n_refl = normalize(mix(vec3(0.0, 1.0, 0.0), n, bohus_river ? 0.40 : mix(0.35, 0.46, summer)));
+	// Break up the broad reflected sky patches with the river wavelets while
+	// keeping the screen-space ray calmer for near-bank geometry.
+	vec3 sky_normal = bohus_river ? normalize(mix(normalize(v_world_normal), n, 0.70)) : n_refl;
+	vec3 refl = reflect(-view_dir, sky_normal);
 	vec3 sky_refl;
 	if (use_sky_panorama) {
 		vec3 ray = world_to_sky * refl;
@@ -470,7 +524,7 @@ void fragment() {
 		vec3 r_cloud_col = mix(r_shade_col, r_lit_col, r_lit);
 		// Phase 23A: stronger reflected-cloud contrast so the mirrored cream-gold
 		// cloudbanks read clearly on the rippled river instead of a faint smudge.
-		sky_refl = mix(sky_refl, r_cloud_col, cloud_mask * 0.88);
+		sky_refl = mix(sky_refl, r_cloud_col, cloud_mask * (bohus_river ? 0.56 : 0.88));
 
 	}
 
@@ -480,7 +534,9 @@ void fragment() {
 	// shadow melts away over the first ~5 m of water, leaving the open river
 	// bends reflecting the bright silver sky.
 	float bank_shadow = smoothstep(0.0, 5.2, d_noisy);
-	sky_refl *= mix(0.32, 1.0, bank_shadow);
+	if (!bohus_river) {
+		sky_refl *= mix(0.32, 1.0, bank_shadow);
+	}
 
 	if (!use_sky_panorama) {
 		float sun_path = pow(max(dot(refl, sun), 0.0), 36.0);
@@ -583,6 +639,10 @@ void fragment() {
 		}
 	}
 	sky_refl = mix(sky_refl, ssr_col * 0.92, ssr_hit * 0.88 * (1.0 - ice_mask));
+	if (bohus_river) {
+		float river_bank = smoothstep(0.0, 6.4, d_noisy);
+		sky_refl *= mix(0.26, 1.0, river_bank);
+	}
 	if (summer_river) {
 		float reflection_luma = dot(sky_refl, vec3(0.2126, 0.7152, 0.0722));
 		sky_refl = mix(sky_refl, reflection_luma * vec3(0.90, 1.00, 1.09), 0.30);
@@ -749,11 +809,14 @@ void fragment() {
 	ROUGHNESS = mix(ROUGHNESS, 0.20, top_down * 0.35);
 	// Phase 37A: matte snowy ice so frosted floes and shelves read crisply
 	// against the dark reflective Winter river instead of glinting like water.
-	ROUGHNESS = mix(ROUGHNESS, 0.78, ice_mask);
+	if (bohus_river) {
+		ROUGHNESS = mix(ROUGHNESS, 0.08, winter_factor);
+	}
+	ROUGHNESS = mix(ROUGHNESS, mix(0.78, 0.62, slush_share), ice_mask);
 	// Phase 42B: a slightly higher overhead specular floor (0.03 -> 0.10) lets
 	// the wind-ripple micro-glints survive the steep Plan Summer down-look.
 	SPECULAR = mix(0.32, 0.10, top_down);
-	SPECULAR = mix(SPECULAR, 0.14, ice_mask);
+	SPECULAR = mix(SPECULAR, mix(0.14, 0.25, slush_share), ice_mask);
 	METALLIC = 0.0;
 	// Opaque by 0.35 depth so the stepped underwater terrain mesh edge never
 	// shows through the surface as a hard shelf line.
@@ -766,6 +829,6 @@ void fragment() {
 	// ripple normal instead of the old 58% flattening, so the river surface
 	// carries crisp organic multi-scale wavelets and micro-glints across the
 	// whole frame rather than reading as a flat milky sheet.
-	vec3 final_n = normalize(mix(n, v_world_normal, top_down * 0.20));
+	vec3 final_n = normalize(mix(n, v_world_normal, max(top_down * 0.20, ice_mask * 0.75)));
 	NORMAL = normalize((VIEW_MATRIX * vec4(final_n, 0.0)).xyz);
 }

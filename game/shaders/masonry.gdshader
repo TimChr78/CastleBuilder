@@ -500,6 +500,22 @@ vec3 weathered_stone(vec3 albedo, vec3 wp, vec3 wn, float fresh_lift, out float 
 }
 
 
+// The authored roughness maps separate porous lime mortar from stone faces.
+float wall_pbr_joint(float roughness) {
+	return smoothstep(0.88, 0.955, roughness);
+}
+
+vec3 wall_relief_tint(float joint, float ledge) {
+	return vec3(1.0 - 0.10 * joint)
+		+ vec3(0.055, 0.032, 0.012) * ledge * (1.0 - joint);
+}
+
+// Preserve at least 44% of the pre-weathered colour after ambient occlusion.
+float wall_ao_floor(vec3 weathered, vec3 base) {
+	vec3 retention = (weathered + vec3(1e-4)) / (base + vec3(1e-4));
+	return 0.44 / max(0.44, min(retention.r, min(retention.g, retention.b)));
+}
+
 // Palette selection is shared by LOD0 and the LOD1/LOD2 shells so the Nordic
 // granite palette stays consistent at every distance.
 vec3 palette_light() {
@@ -1209,6 +1225,9 @@ void fragment() {
 		// same job implicitly, but shells have no per-block UVs to derive from.
 		vec3 bevel_view = (VIEW_MATRIX * vec4(bevel_world, 0.0)).xyz;
 		NORMAL = normalize(NORMAL + bevel_view * bevel * bevel_strength);
+		float joint_relief = mortar;
+		float ledge_relief = 0.0;
+		float wall_roughness = 0.5;
 		if (ashlar_surface) {
 			// Real mipmapped course/bevel relief on vertical walls; upward
 			// parapet tops read as clean dressed flagstone with zero crosshatch.
@@ -1219,6 +1238,7 @@ void fragment() {
 			float ashlar_n = abs(wn.y) > 0.7 ? -0.30 : brick_relief;
 			vec3 n_tex_w = triplanar_ashlar_normal(wp, wn, ashlar_uv_scale);
 			vec3 n_tex_t = n_tex_w - wn * dot(n_tex_w, wn);
+			ledge_relief = -n_tex_t.y;
 			NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(n_tex_t, 0.0)).xyz * ashlar_n * normal_dist_fade);
 		} else {
 			// Phase 41A: brick keeps a calmer relief footprint (0.5x) so the
@@ -1244,7 +1264,11 @@ void fragment() {
 				// relief but the normal strength is scaled back so the close-up
 				// wall stops reading as crusty, pitted grain.
 				float brick_normal_scale = material_palette == 1 ? 0.72 : 1.0;
-				NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(pt, 0.0)).xyz * 0.78 * brick_normal_scale * normal_dist_fade);
+				float relief_gain = mix(1.35, 1.0, smoothstep(0.55, 0.85, abs(wn.y)));
+				NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(pt, 0.0)).xyz * 0.78 * brick_normal_scale * relief_gain * normal_dist_fade);
+				ledge_relief = pt.y;
+				wall_roughness = pbr_wall_rough_tri(wp, wn);
+				joint_relief = wall_pbr_joint(wall_roughness);
 			}
 		}
 
@@ -1343,6 +1367,7 @@ void fragment() {
 			// Gentler mip bias above plus this tighter fade: distant curtain
 			// walls and towers carry zero stipple/moire while staying sharp up close.
 			float mortar_dist_fade = 1.0 - smoothstep(20.0, 52.0, cam_dist);
+			joint_relief = 1.0 - d.g;
 			// Phase 14B: soften the deepest Baltic brick crevice darkening
 			// (~28% at d.g = 0) so joints read as sandy lime bedding, not
 			// harsh black grooves.
@@ -1383,7 +1408,18 @@ void fragment() {
 		// Brick and dressed trim keep soft olive moss/soot weathering instead
 		// of chalky white lichen blotches.
 		float lichen_amt = material_palette == 1 ? 0.35 : 1.0;
+		bool wall_surface = !is_roof && walk_pave < 0.5;
+		float wall_facing = 1.0 - smoothstep(0.55, 0.85, abs(wn.y));
+		float wall_detail = wall_facing * normal_dist_fade;
+		if (wall_surface) {
+			float upper_ledge = smoothstep(0.06, 0.32, ledge_relief);
+			albedo *= wall_relief_tint(joint_relief * wall_detail, upper_ledge * wall_detail);
+		}
+		vec3 pre_weather_albedo = albedo;
 		albedo = weathered_stone(albedo, wp, wn, fresh_lift, contact_ao, lichen_amt);
+		if (wall_surface) {
+			albedo = max(albedo, pre_weather_albedo * 0.44);
+		}
 		float roof_dust = 0.0;
 		if (is_roof) {
 			// --- Phase 42A: course-hugging roof moss & soft soot ----------
@@ -1434,7 +1470,7 @@ void fragment() {
 			if (is_roof) {
 				ROUGHNESS = mix(ROUGHNESS, pbr_roof_rough_slope(wp, wn), 0.90);
 			} else if (walk_pave < 0.5) {
-				ROUGHNESS = mix(ROUGHNESS, pbr_wall_rough_tri(wp, wn), 0.85);
+				ROUGHNESS = mix(ROUGHNESS, wall_roughness, 0.85);
 			}
 		}
 		// Phase 41A: sooty and lichen-crusted slate is chalkier underfoot, so
@@ -1448,12 +1484,21 @@ void fragment() {
 		ROUGHNESS = clamp(ROUGHNESS + weather_rough_patch(wp), 0.0, 1.0);
 		float base_wet = damp_base_factor(wp) * (1.0 - smoothstep(0.55, 0.85, wn.y));
 		ROUGHNESS = mix(ROUGHNESS, 0.62, base_wet * 0.45);
+		if (wall_surface) {
+			float face_roughness = mix(0.76, 0.84, clamp((ROUGHNESS - 0.66) / 0.27, 0.0, 1.0));
+			float joint_roughness = mix(0.92, 0.85, base_wet);
+			float wall_rough = mix(face_roughness, joint_roughness, joint_relief * normal_dist_fade);
+			ROUGHNESS = mix(ROUGHNESS, wall_rough, wall_facing);
+		}
 		SPECULAR = 0.32;
 		METALLIC = 0.0;
 
 		float baked_ao = clamp(v_color.r, 0.0, 1.0);
 		AO = clamp(baked_ao * (1.0 - 0.62 * mortar) * contact_ao, 0.0, 1.0);
-		AO_LIGHT_AFFECT = 0.48;
+		if (wall_surface) {
+			AO = max(AO, wall_ao_floor(albedo, pre_weather_albedo));
+		}
+		AO_LIGHT_AFFECT = wall_surface ? 0.30 : 0.48;
 
 		float up = clamp(wn.y * 0.5 + 0.5, 0.0, 1.0);
 		float sky_vis = mix(0.35, 1.0, up);
@@ -1597,6 +1642,9 @@ void fragment() {
 	// broad world-space mottling so distant curtain walls read as weathered
 	// granite instead of repeating diagonal running-bond bands.
 	float far_organic = smoothstep(35.0, 80.0, cam_dist);
+	float joint_relief = mortar;
+	float ledge_relief = 0.0;
+	float wall_roughness = 0.5;
 	if (ashlar_surface) {
 		// Real mipmapped course/bevel relief. Upward-facing parapet tops get a
 		// much gentler 0.22 strength so coping stays crisp with zero
@@ -1607,6 +1655,7 @@ void fragment() {
 		float ashlar_n = abs(wn.y) > 0.7 ? -0.30 : brick_relief;
 		vec3 n_tex_w = triplanar_ashlar_normal(wp, wn, ashlar_uv_scale);
 		vec3 n_tex_t = n_tex_w - wn * dot(n_tex_w, wn);
+		ledge_relief = -n_tex_t.y;
 		NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(n_tex_t, 0.0)).xyz * ashlar_n * normal_dist_fade);
 	} else {
 		// Phase 41A: same calm brick relief on the per-block geometry path.
@@ -1627,7 +1676,11 @@ void fragment() {
 			// Phase 33A: same Baltic brick relief softening on the per-block
 			// geometry path.
 			float brick_normal_scale = material_palette == 1 ? 0.72 : 1.0;
-			NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(pt, 0.0)).xyz * 0.78 * brick_normal_scale * normal_dist_fade);
+			float relief_gain = mix(1.35, 1.0, smoothstep(0.55, 0.85, abs(wn.y)));
+			NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(pt, 0.0)).xyz * 0.78 * brick_normal_scale * relief_gain * normal_dist_fade);
+			ledge_relief = pt.y;
+			wall_roughness = pbr_wall_rough_tri(wp, wn);
+			joint_relief = wall_pbr_joint(wall_roughness);
 		}
 	}
 	float grain = fbm3(wp * grain_scale);
@@ -1744,6 +1797,7 @@ void fragment() {
 		// Gentler mip bias above plus this tighter fade: distant curtain
 		// walls and towers carry zero stipple/moire while staying sharp up close.
 		float mortar_dist_fade = 1.0 - smoothstep(20.0, 52.0, cam_dist);
+		joint_relief = 1.0 - d.g;
 		// Phase 14B: soften the deepest Baltic brick crevice darkening (~28%
 		// at d.g = 0) so joints read as sandy lime bedding, not harsh black
 		// grooves on the shaded M2 wall.
@@ -1811,7 +1865,18 @@ void fragment() {
 	// Brick and dressed trim take soft olive moss/soot weathering rather than
 	// chalky white lichen blotches.
 	float lichen_amt = material_palette == 1 ? 0.35 : 1.0;
+	bool wall_surface = slate < 0.5 && walk_pave < 0.5;
+	float wall_facing = 1.0 - smoothstep(0.55, 0.85, abs(wn.y));
+	float wall_detail = wall_facing * normal_dist_fade;
+	if (wall_surface) {
+		float upper_ledge = smoothstep(0.06, 0.32, ledge_relief);
+		albedo *= wall_relief_tint(joint_relief * wall_detail, upper_ledge * wall_detail);
+	}
+	vec3 pre_weather_albedo = albedo;
 	albedo = weathered_stone(albedo, wp, wn, fresh_lift, contact_ao, lichen_amt);
+	if (wall_surface) {
+		albedo = max(albedo, pre_weather_albedo * 0.44);
+	}
 	float roof_dust = 0.0;
 	if (slate > 0.5) {
 		// --- Phase 42A: course-hugging roof moss & soft soot ---------------
@@ -1856,7 +1921,7 @@ void fragment() {
 		if (slate > 0.5) {
 			ROUGHNESS = mix(ROUGHNESS, pbr_roof_rough_slope(wp, wn), 0.90);
 		} else if (walk_pave < 0.5) {
-			ROUGHNESS = mix(ROUGHNESS, pbr_wall_rough_tri(wp, wn), 0.85);
+			ROUGHNESS = mix(ROUGHNESS, wall_roughness, 0.85);
 		}
 	}
 	// Phase 41A: sooty, lichen-crusted slate patches are chalkier: +0.08
@@ -1868,6 +1933,12 @@ void fragment() {
 	ROUGHNESS = clamp(ROUGHNESS + weather_rough_patch(wp), 0.0, 1.0);
 	float base_wet = damp_base_factor(wp) * (1.0 - smoothstep(0.55, 0.85, wn.y));
 	ROUGHNESS = mix(ROUGHNESS, 0.62, base_wet * 0.45);
+	if (wall_surface) {
+		float face_roughness = mix(0.76, 0.84, clamp((ROUGHNESS - 0.66) / 0.27, 0.0, 1.0));
+		float joint_roughness = mix(0.92, 0.85, base_wet);
+		float wall_rough = mix(face_roughness, joint_roughness, joint_relief * normal_dist_fade);
+		ROUGHNESS = mix(ROUGHNESS, wall_rough, wall_facing);
+	}
 	SPECULAR = 0.32;
 	METALLIC = 0.0;
 
@@ -1875,7 +1946,10 @@ void fragment() {
 	// of ALBEDO and EMISSION avoids the triple-darkening that crushed shadowed
 	// vertical faces to black; AO_LIGHT_AFFECT keeps some sky-fill on them.
 	AO = clamp(baked_ao * (1.0 - 0.62 * mortar) * contact_ao, 0.0, 1.0);
-	AO_LIGHT_AFFECT = 0.48;
+	if (wall_surface) {
+		AO = max(AO, wall_ao_floor(albedo, pre_weather_albedo));
+	}
+	AO_LIGHT_AFFECT = wall_surface ? 0.30 : 0.48;
 
 	// --- Sky fill + warm directional bounce (no dynamic GI needed) ---
 	float up = clamp(wn.y * 0.5 + 0.5, 0.0, 1.0);
