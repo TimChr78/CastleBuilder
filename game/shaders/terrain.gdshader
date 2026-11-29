@@ -436,6 +436,14 @@ void fragment() {
 		grass * mix(vec3(0.92, 1.04, 0.86), vec3(1.10, 1.03, 0.80), turf_mid),
 		turf_near_dist * 0.30
 	);
+	// Phase 32A: albedo-only 3D triplanar turf mottling (zero normal perturbation)
+	// so streak-free Headland meadows carry natural dry-straw and clover-hollow
+	// colour richness at every distance.
+	float mottle_gate = smoothstep(0.20, 0.40, grass_mask);
+	float mottle_broad = tri_noise(wp, n, 0.11, 2.5);
+	float mottle_med = tri_noise(wp, n, 0.34, 2.5);
+	grass = mix(grass, grass * vec3(1.16, 1.09, 0.78), smoothstep(0.46, 0.78, mottle_broad) * 0.34 * mottle_gate);
+	grass = mix(grass, grass * vec3(0.76, 0.96, 0.76), smoothstep(0.46, 0.78, 1.0 - mottle_med) * 0.30 * mottle_gate);
 
 	// --- Scree and weathered grey-slate / mossy granite bedrock -----------
 	vec3 scree = scree_color.rgb * rock_tint.rgb;
@@ -582,16 +590,19 @@ void fragment() {
 		// Blend the broad drift with the finer soil field so the turf reads as
 		// irregular organic patches rather than a smooth gradient wash.
 		float crag_field = crag_weave * 0.68 + crag_soil * 0.32;
-		float crag_patch = smoothstep(0.28, 0.60, crag_field) * crag_band * bedrock_mask;
+		float crag_patch = smoothstep(0.22, 0.56, crag_field) * crag_band * bedrock_mask;
 		// Rich Nordic moss-green against warm earthy heather rather than the old
 		// near-charcoal moss tone, so the crag ground reads unmistakably green.
-		vec3 crag_moss = grass_lush.rgb * 0.92;
+		// Phase 32A: slightly brighter, broader moss cover so the band between
+		// Bohus's curtain wall and the shore reads as lush Nordic moss/heath
+		// weaving around granite outcrops rather than bare dark dirt.
+		vec3 crag_moss = grass_lush.rgb * 1.04;
 		vec3 crag_heather = mix(grass_dry.rgb * 0.78, heather_color.rgb, 0.5);
 		vec3 crag_turf = mix(crag_moss, crag_heather, smoothstep(0.30, 0.82, crag_soil));
 		crag_turf *= 0.88 + 0.24 * crag_weave;
 		// Autumn turns these pockets into warm olive-umber stubble.
 		crag_turf = mix(crag_turf, vec3(0.16, 0.13, 0.06), autumn_warmth * 0.60);
-		float crag_cover = smoothstep(0.24, 0.58, crag_patch) * 0.78;
+		float crag_cover = smoothstep(0.18, 0.54, crag_patch) * 0.86;
 		albedo = mix(albedo, crag_turf, clamp(crag_cover, 0.0, 1.0));
 	}
 

@@ -224,7 +224,13 @@ void fragment() {
 	water = clamp(mix(vec3(water_luma), water, 1.10), vec3(0.0), vec3(1.0));
 	// Phase 31A: give Summer/Autumn rivers luminous Nordic blue-teal presence
 	// (~#3f5a66) so they stand clearly apart from Winter's cold slate (#4a5a66).
-	water = mix(water, clamp(water * vec3(0.84, 1.18, 1.28), vec3(0.0), vec3(1.0)), (1.0 - winter_factor) * 0.52);
+	// Phase 32A: push even deep open Summer water to a luminous blue-teal rather
+	// than dark steel-navy, keeping the season unmistakable.
+	water = mix(
+		water,
+		clamp(water * vec3(0.80, 1.24, 1.38) + vec3(0.0, 0.014, 0.022), vec3(0.0), vec3(1.0)),
+		(1.0 - winter_factor) * 0.58
+	);
 
 	// --- Phase 21A: Schlick Fresnel + procedural sky/cloud reflection ----
 	// Real open water is nearly black looking straight down and turns into a
@@ -374,9 +380,11 @@ void fragment() {
 	// Phase 31A: broaden the coastal exposure variation so stretches of island
 	// shore stay dark, calm reflective rock while coves and headlands keep
 	// delicate lacy foam, breaking up the continuous pale cyan fringe.
-	float foam_var = smoothstep(0.32, 0.78, fbm2(p * 0.048 + vec2(4.3, 9.1)));
-	foam *= mix(0.08, 1.0, foam_var);
-	col = mix(col, foam_color.rgb * 0.90, foam * 0.40);
+	// Phase 32A: ~50% of the island south shore now carries ZERO pale foam rim,
+	// reading as calm dark reflective water meeting wet rock.
+	float foam_var = smoothstep(0.44, 0.82, fbm2(p * 0.055 + vec2(4.3, 9.1)));
+	foam *= foam_var;
+	col = mix(col, foam_color.rgb * 0.88, foam * 0.36);
 
 	// Melt into the horizon: distant water settles onto a rich, deep maritime
 	// blue-slate rather than the sky colour. Phase 27A replaced the old
