@@ -580,17 +580,24 @@ void fragment() {
 	// Phase 16B: this weave is applied AFTER the cliff_fracture darkening so the
 	// green moss pockets keep their colour instead of being crushed back into
 	// dark charcoal by the fracture occlusion.
-	float crag_band = smoothstep(0.16, 0.26, slope) * (1.0 - smoothstep(0.72, 0.78, slope));
+	// Phase 33A: the minimum slope was dropped from 0.16 so the broad, gently
+	// tilted rubble apron above the wooden jetty also grows living turf. Opus
+	// 5.5 and GPT 6.2 Sol both flagged that apron as a bare grey-brown scar.
+	float crag_band = smoothstep(0.06, 0.18, slope) * (1.0 - smoothstep(0.72, 0.78, slope));
 	// Keep the shoreline rock dark and bare: the living crag turf only starts
-	// a couple of metres above the site's water level.
-	crag_band *= smoothstep(shore_height + 2.0, shore_height + 3.2, wp.y);
+	// a couple of metres above the site's water level. Phase 33A widens the
+	// band down toward the shore so the whole south apron greened over.
+	crag_band *= smoothstep(shore_height + 1.2, shore_height + 2.4, wp.y);
 	if (crag_band > 0.001) {
 		float crag_weave = fbm2(wp.xz * 0.14 + vec2(4.1, 8.7));
 		float crag_soil = fbm2(wp.xz * 0.42 + vec2(9.7, 3.4));
 		// Blend the broad drift with the finer soil field so the turf reads as
 		// irregular organic patches rather than a smooth gradient wash.
 		float crag_field = crag_weave * 0.68 + crag_soil * 0.32;
-		float crag_patch = smoothstep(0.22, 0.56, crag_field) * crag_band * bedrock_mask;
+		// Phase 33A: lower patch threshold plus a gentler cover ramp lets the
+		// crag field itself read as a winding organic path of bare earth
+		// threading between broad mossy heath, instead of huge bald patches.
+		float crag_patch = smoothstep(0.16, 0.50, crag_field) * crag_band * bedrock_mask;
 		// Rich Nordic moss-green against warm earthy heather rather than the old
 		// near-charcoal moss tone, so the crag ground reads unmistakably green.
 		// Phase 32A: slightly brighter, broader moss cover so the band between
@@ -602,7 +609,7 @@ void fragment() {
 		crag_turf *= 0.88 + 0.24 * crag_weave;
 		// Autumn turns these pockets into warm olive-umber stubble.
 		crag_turf = mix(crag_turf, vec3(0.16, 0.13, 0.06), autumn_warmth * 0.60);
-		float crag_cover = smoothstep(0.18, 0.54, crag_patch) * 0.86;
+		float crag_cover = smoothstep(0.14, 0.48, crag_patch) * 0.90;
 		albedo = mix(albedo, crag_turf, clamp(crag_cover, 0.0, 1.0));
 	}
 

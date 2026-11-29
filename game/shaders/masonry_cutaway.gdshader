@@ -874,7 +874,11 @@ void fragment() {
 			} else if (walk_pave < 0.5) {
 				vec3 pn = pbr_wall_normal_tri(wp, wn);
 				vec3 pt = pn - wn * dot(pn, wn);
-				NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(pt, 0.0)).xyz * 0.78 * normal_dist_fade);
+				// Phase 33A: Baltic red brick keeps its crisp coursed mortar
+				// relief but the normal strength is scaled back so the close-up
+				// wall stops reading as crusty, pitted grain.
+				float brick_normal_scale = material_palette == 1 ? 0.72 : 1.0;
+				NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(pt, 0.0)).xyz * 0.78 * brick_normal_scale * normal_dist_fade);
 			}
 		}
 
@@ -1222,7 +1226,10 @@ void fragment() {
 		} else if (walk_pave < 0.5) {
 			vec3 pn = pbr_wall_normal_tri(wp, wn);
 			vec3 pt = pn - wn * dot(pn, wn);
-			NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(pt, 0.0)).xyz * 0.78 * normal_dist_fade);
+			// Phase 33A: same Baltic brick relief softening on the per-block
+			// geometry path.
+			float brick_normal_scale = material_palette == 1 ? 0.72 : 1.0;
+			NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(pt, 0.0)).xyz * 0.78 * brick_normal_scale * normal_dist_fade);
 		}
 	}
 	float grain = fbm3(wp * grain_scale);
@@ -1381,20 +1388,21 @@ void fragment() {
 			albedo = mix(albedo, pbr_wall_albedo_for_palette(wp, wn) * mix(vec3(1.0), pbr_palette_tint(pal_light), 0.20), 0.84);
 		}
 	}
-	// Phase 32A: subtle natural weathering on Edwardian Welsh sandstone so
+	// Phase 32A/33A: natural weathering on Edwardian Welsh sandstone so
 	// Headland's sandy ochre walls are not one flat uniform colour. A broad
-	// low-frequency tint drifts between cool weathered stone and warm sunlit
-	// buff, and the lowest ~3.4 m of wall darkens toward damp mossy stone.
+	// low-frequency tint now swings with strong contrast between cool weathered
+	// buff-grey and warm sunlit golden-ochre across individual broad stone
+	// zones, and the lowest ~3.8 m of wall sinks toward damp mossy stone.
 	if (use_pbr_albedo && material_palette == 0 && slate < 0.5) {
 		float sand_var = fbm2(wp.xz * 0.16 + vec2(wp.y * 0.14, 5.1));
 		vec3 sand_tint = mix(
-			vec3(0.88, 0.90, 0.92),
-			vec3(1.08, 1.03, 0.94),
+			vec3(0.80, 0.84, 0.88),
+			vec3(1.14, 1.06, 0.90),
 			smoothstep(0.30, 0.70, sand_var)
 		);
-		albedo = mix(albedo, albedo * sand_tint, 0.35);
-		float base_damp = 1.0 - smoothstep(wet_base_y - 0.5, wet_base_y + 3.4, wp.y);
-		albedo = mix(albedo, albedo * vec3(0.76, 0.79, 0.74), base_damp * 0.22);
+		albedo = mix(albedo, albedo * sand_tint, 0.55);
+		float base_damp = 1.0 - smoothstep(wet_base_y - 0.5, wet_base_y + 3.8, wp.y);
+		albedo = mix(albedo, albedo * vec3(0.70, 0.74, 0.70), base_damp * 0.36);
 	}
 	float contact_ao = 1.0;
 	// Brick and dressed trim take soft olive moss/soot weathering rather than
