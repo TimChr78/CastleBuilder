@@ -112,24 +112,29 @@ void fragment() {
 	float valley_luma = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
 	albedo = mix(albedo, vec3(valley_luma), 0.22);
 
-	// Seasonal grass tint (white in Summer, golden ochre in Autumn).
-	albedo *= season_grass_tint;
+	// Seasonal grass tint (white in Summer, golden ochre in Autumn). In Autumn
+	// the golden multiplier is neutralised so the earthy umber/olive/moss mix
+	// below controls the valley directly instead of bleaching it to sand.
+	albedo *= mix(season_grass_tint, vec3(1.0), autumn_warmth);
 
 	// --- Whole-frame Autumn warmth ---------------------------------------
-	// Shift the entire valley hillside turf into golden-straw and russet-heather
-	// so the distant countryside reads unmistakably as Tiny Glade autumn.
+	// Shift the entire valley hillside turf into deep, earthy Nordic autumn
+	// umber, peat-ochre and leftover mossy-green stubble.
 	if (autumn_warmth > 0.001) {
-		float autumn_field = fbm2(wp.xz * 0.030 + vec2(8.7, 15.4));
-		// Earthy Nordic stubble, not desert sand: desaturated olive-brown and
-		// muted golden straw, with leftover cool olive-green patches surviving.
+		float autumn_field = fbm2(wp.xz * 0.026 + vec2(9.1, 4.3));
+		// Deep umber-olive stubble against warm damp peat-ochre ground.
 		vec3 autumn_meadow = mix(
-			vec3(0.30, 0.25, 0.12),
-			vec3(0.24, 0.18, 0.10),
+			vec3(0.15, 0.13, 0.055),
+			vec3(0.21, 0.13, 0.048),
 			smoothstep(0.35, 0.75, autumn_field)
 		);
-		float autumn_olive = smoothstep(0.55, 0.82, autumn_field);
-		autumn_meadow = mix(autumn_meadow, vec3(0.18, 0.24, 0.11), autumn_olive * 0.45);
-		albedo = mix(albedo, autumn_meadow, autumn_warmth * 0.72);
+		// ~35% of the fields keep leftover cool mossy-green meadow patches.
+		float autumn_moss = smoothstep(0.36, 0.66, autumn_field);
+		// Low ground and riverbanks retain green far longer.
+		float autumn_low = 1.0 - smoothstep(1.0, 3.5, wp.y);
+		autumn_moss = clamp(autumn_moss + autumn_low * 0.55, 0.0, 1.0);
+		autumn_meadow = mix(autumn_meadow, vec3(0.10, 0.16, 0.065), autumn_moss * 0.70);
+		albedo = mix(albedo, autumn_meadow, autumn_warmth * 0.82);
 	}
 
 	// Winter snow: slope + elevation-driven, so distant hills read as coherent
@@ -143,6 +148,9 @@ void fragment() {
 			snow_up * snow_alt * (0.68 + 0.32 * snow_field) * snow_cover,
 			0.0, 1.0
 		);
+		// Desaturate the underlying valley albedo before laying snow so no
+		// faint green tint bleeds through the Winter distant hills.
+		albedo = mix(albedo, vec3(dot(albedo, vec3(0.2126, 0.7152, 0.0722))), snow_cover * 0.75);
 		albedo = mix(albedo, vec3(0.90, 0.93, 0.97), snow);
 
 		// Winter riverbanks: un-snowed low ground goes cold wet dark earth /

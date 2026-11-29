@@ -289,7 +289,11 @@ void fragment() {
 	grass *= grass_tint.rgb;
 	// Seasonal grass tint (white in Summer, golden ochre in Autumn, fresh mint
 	// in Spring). Multiplied before the painterly layers so every drift warms.
-	grass *= season_grass_tint;
+	// In Autumn this golden multiplier is neutralised: it was brightening and
+	// yellowing the meadow on top of the earthy autumn mix below, which made the
+	// whole island read as bright beige desert sand. With it neutralised the
+	// deep umber/olive/moss palette controls the Autumn ground directly.
+	grass *= mix(season_grass_tint, vec3(1.0), autumn_warmth);
 
 	// Lush painterly meadow: emerald hollows, sunlit warm-olive drifts and
 	// soft clover patches, all in warped XZ so no elevation contour bands
@@ -360,12 +364,16 @@ void fragment() {
 		vec3 meadow_b = texture(meadow_albedo_tex, meadow_rot * wp.xz * 0.037).rgb;
 		vec3 meadow = mix(meadow_a, meadow_b, 0.45);
 		float meadow_luma = dot(meadow, vec3(0.299, 0.587, 0.114));
-		// Boost painterly turf readability: +45% contrast around the sample mean
-		// so flat Bohus courtyards read as richly textured turf, not olive paint.
-		meadow = clamp((meadow - meadow_luma) * 1.45 + meadow_luma, 0.0, 1.0);
+		// Softened painterly contrast (+12% around the sample mean instead of
+		// +45%) so the Headland foreground lawn reads as smooth, painterly
+		// grass instead of harsh high-contrast streaks.
+		meadow = clamp((meadow - meadow_luma) * 1.12 + meadow_luma, 0.0, 1.0);
 		// Desaturate the sampled meadow ~15% toward natural Nordic/Welsh tones.
 		meadow = mix(meadow, vec3(meadow_luma), 0.15);
-		grass *= 0.62 + 0.78 * meadow;
+		// Final desaturation toward a smooth, painterly turf tone: 78% of the
+		// texture is kept so fine stretched streaks never survive up close.
+		meadow = mix(vec3(dot(meadow, vec3(0.3, 0.59, 0.11))), meadow, 0.78);
+		grass *= 0.72 + 0.56 * meadow;
 		// Stronger broad two-hue macro variation: warm dry yellow-green
 		// sunlit drifts vs cool emerald-moss hollows, so grass never reads as
 		// one saturated lime green.
@@ -472,24 +480,30 @@ void fragment() {
 		);
 	}
 
-	// --- Whole-frame Autumn warmth: golden-straw & russet-heather turf -----
-	// Only the living turf warms; bare granite bedrock and scree stay cool grey
-	// so the fortress stone contrasts richly against the autumn grass.
+	// --- Whole-frame Autumn warmth: deep Nordic umber/olive stubble ---------
+	// Only the living turf recolours; bare granite bedrock and scree stay cool
+	// grey so the fortress stone contrasts richly against the autumn turf.
 	if (autumn_warmth > 0.001) {
-		float autumn_field = fbm2(wp.xz * 0.035 + vec2(19.3, 7.1));
-		// Earthy Nordic stubble, not desert sand: desaturated olive-brown and
-		// muted golden straw, with leftover cool olive-green patches surviving.
+		// Broad world FBM (~40 m) so the fields read as one earthy Nordic
+		// autumn carpet rather than bright beige desert sand dunes.
+		float autumn_field = fbm2(wp.xz * 0.026 + vec2(9.1, 4.3));
+		// Deep umber-olive stubble against warm damp peat-ochre ground.
 		vec3 autumn_meadow = mix(
-			vec3(0.30, 0.25, 0.12),
-			vec3(0.24, 0.18, 0.10),
+			vec3(0.15, 0.13, 0.055),
+			vec3(0.21, 0.13, 0.048),
 			smoothstep(0.35, 0.75, autumn_field)
 		);
-		float autumn_olive = smoothstep(0.55, 0.82, autumn_field);
-		autumn_meadow = mix(autumn_meadow, vec3(0.18, 0.24, 0.11), autumn_olive * 0.45);
+		// ~35% of the fields keep leftover cool mossy-green meadow patches.
+		float autumn_moss = smoothstep(0.36, 0.66, autumn_field);
+		// Riverbanks and low ground hold green much longer, so the valley
+		// floor never dries into a uniform brown sheet.
+		float autumn_low = 1.0 - smoothstep(1.0, 3.5, wp.y);
+		autumn_moss = clamp(autumn_moss + autumn_low * 0.55, 0.0, 1.0);
+		autumn_meadow = mix(autumn_meadow, vec3(0.10, 0.16, 0.065), autumn_moss * 0.70);
 		// Never warm the waterline: a bright brown/orange bank traced the
 		// heightfield as a jagged shoreline triangle ring.
 		float autumn_shore = smoothstep(shore_height + 1.0, shore_height + 2.6, wp.y);
-		grass = mix(grass, autumn_meadow, autumn_warmth * 0.72 * autumn_shore);
+		grass = mix(grass, autumn_meadow, autumn_warmth * 0.82 * autumn_shore);
 	}
 
 	vec3 albedo = grass;

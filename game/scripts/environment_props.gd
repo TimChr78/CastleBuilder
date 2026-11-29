@@ -1431,10 +1431,38 @@ func _scatter_cliff_outcrops(
 		placed_per.append(0)
 	var total_placed := 0
 	var clusters := 0
+	# Bohus: bucket crag vertices into evenly spaced height tiers so successive
+	# terrace bands climb the entire visible crag instead of clumping wherever
+	# the random vertex draw happens to land.
+	var bohus_tiers: Array = []
+	if bohus:
+		var tier_count := 12
+		var tier_lo := water_level + 2.0
+		var tier_hi := water_level + 23.0
+		for ti in range(tier_count):
+			var y0 := lerpf(tier_lo, tier_hi, float(ti) / float(tier_count))
+			var y1 := lerpf(tier_lo, tier_hi, float(ti + 1) / float(tier_count))
+			var bucket: Array[int] = []
+			for vi in range(verts.size()):
+				var bucket_normal_y := normals[vi].y
+				if bucket_normal_y < 0.20 or bucket_normal_y > 0.88:
+					continue
+				var vy := verts[vi].y
+				if vy >= y0 and vy < y1:
+					bucket.append(vi)
+			if not bucket.is_empty():
+				bohus_tiers.append(bucket)
 	for _i in range(cluster_target * 260):
 		if total_placed >= slab_target or clusters >= cluster_target:
 			break
-		var index := rng.randi_range(0, verts.size() - 1)
+		var index := 0
+		if bohus and not bohus_tiers.is_empty():
+			var tier: Array = bohus_tiers[clusters % bohus_tiers.size()]
+			if tier.is_empty():
+				continue
+			index = int(tier[rng.randi_range(0, tier.size() - 1)])
+		else:
+			index = rng.randi_range(0, verts.size() - 1)
 		var ground := verts[index]
 		var normal := normals[index]
 		var normal_y := normal.y
@@ -1479,51 +1507,80 @@ func _scatter_cliff_outcrops(
 			down = Vector2(1.0, 0.0)
 		down = down.normalized()
 		var lateral := Vector2(-down.y, down.x)
-		var slabs := rng.randi_range(3, 5)
-		var cursor := spot
-		var step := rng.randf_range(0.55, 1.05)
-		for _slab in range(slabs):
+		# Build this cluster's slab positions. Bohus terraces stride laterally
+		# ALONG THE CONTOUR so each band becomes one wide, continuous horizontal
+		# granite shelf wrapping the crag, instead of a narrow stack of pillars
+		# marching downhill. Every other site keeps its downhill cascade.
+		var positions: Array[Vector3] = []
+		if bohus:
+			var slabs := rng.randi_range(3, 4)
+			var lateral_step := rng.randf_range(3.2, 5.5)
+			var terrace_y := spot.y
+			var start_offset := -lateral_step * float(slabs - 1) * 0.5
+			for s in range(slabs):
+				var contour_offset := start_offset + lateral_step * float(s)
+				positions.append(Vector3(
+					spot.x + lateral.x * contour_offset,
+					terrace_y + rng.randf_range(-0.45, 0.45),
+					spot.z + lateral.y * contour_offset
+				))
+		else:
+			var slabs := rng.randi_range(3, 5)
+			var cursor := spot
+			var step := rng.randf_range(0.55, 1.05)
+			for _slab in range(slabs):
+				var across := rng.randf_range(-0.9, 0.9)
+				positions.append(Vector3(
+					cursor.x + lateral.x * across,
+					cursor.y,
+					cursor.z + lateral.y * across
+				))
+				# Advance the next slab down the slope so the cluster cascades into
+				# continuous, overlapping stepped ledges.
+				cursor = Vector3(
+					cursor.x + down.x * step,
+					cursor.y - maxf(slope, 0.2) * step,
+					cursor.z + down.y * step
+				)
+				step = rng.randf_range(0.55, 1.05)
+
+		for _slab in range(positions.size()):
 			if total_placed >= slab_target:
 				break
-			var across := rng.randf_range(-0.9, 0.9)
-			var position := Vector3(
-				cursor.x + lateral.x * across,
-				cursor.y,
-				cursor.z + lateral.y * across
-			)
-			# Advance the next slab down the slope so the cluster cascades into
-			# continuous, overlapping stepped ledges.
-			cursor = Vector3(
-				cursor.x + down.x * step,
-				cursor.y - maxf(slope, 0.2) * step,
-				cursor.z + down.y * step
-			)
-			step = rng.randf_range(0.55, 1.05)
-
+			var position := positions[_slab]
 			var variant := rng.randi_range(0, _cliff_slab_meshes.size() - 1)
 			var profile := _cliff_slab_profile(variant)
 			var mesh_height: float = float((profile["heights"] as Array)[-1])
 			var mesh_width: float = float(profile["half_x"]) * 2.0
+			var mesh_depth: float = float(profile["half_z"]) * 2.0
 			# Target size in metres, independent of the silhouette's own scale.
-			# Bohus slabs are deliberately bold (3.2-6.2 m wide x 1.6-3.2 m
-			# tall) so stratified granite shelves read at 108 m Hero and 155 m
-			# Plan distance; the Headland shore gets 2.8-5.0 x 1.6-2.8 m blocks.
+			# Bohus terraces are deliberately wide and low-slung (6.5-11.5 m x
+			# 1.6-2.8 m) so the stratified granite bands read as continuous
+			# horizontal shelves; the Headland shore keeps its 2.8-5.0 x 1.6-2.8 m
+			# blocks.
 			var target_width := rng.randf_range(2.4, 5.0)
 			var target_height := rng.randf_range(1.3, 2.8)
+			var target_depth := 0.0
 			if bohus:
-				target_width = rng.randf_range(3.2, 6.2)
-				target_height = rng.randf_range(1.6, 3.2)
+				target_width = rng.randf_range(6.5, 11.5)
+				target_height = rng.randf_range(1.6, 2.8)
+				target_depth = rng.randf_range(3.2, 5.2)
 			elif coastal:
 				target_width = rng.randf_range(2.8, 5.0)
 				target_height = rng.randf_range(1.6, 2.8)
 			var sx := target_width / maxf(mesh_width, 0.1)
 			var sy := target_height / maxf(mesh_height, 0.1)
-			var slab_scale := Vector3(sx, sy, sx * rng.randf_range(0.85, 1.15))
+			var sz := sx * rng.randf_range(0.85, 1.15)
+			if bohus:
+				sz = target_depth / maxf(mesh_depth, 0.1)
+			var slab_scale := Vector3(sx, sy, sz)
 			# Keep the ledges horizontally terraced, like real Bohuslän granite
-			# strata: the flat top faces up, only a slight 14% tilt beds it into
-			# the slope, and the yaw is applied AFTER the tilt so the deliberately
-			# oriented slope never rotates away from the crag face.
-			var up := Vector3.UP.lerp(normal, 0.14).normalized()
+			# strata: the flat top faces up, only a slight 10% tilt on Bohus (14%
+			# elsewhere) beds it into the slope, and the yaw is applied AFTER the
+			# tilt so the deliberately oriented slope never rotates away from the
+			# crag face.
+			var up_tilt := 0.10 if bohus else 0.14
+			var up := Vector3.UP.lerp(normal, up_tilt).normalized()
 			var align := Basis.IDENTITY
 			var tilt_axis := Vector3.UP.cross(up)
 			if tilt_axis.length_squared() > 1e-8:
@@ -1537,7 +1594,7 @@ func _scatter_cliff_outcrops(
 			var sink := target_height * rng.randf_range(0.18, 0.28)
 			var outward_push := 0.0
 			if bohus:
-				outward_push = rng.randf_range(1.3, 2.1)
+				outward_push = rng.randf_range(1.5, 2.2)
 			elif coastal:
 				outward_push = rng.randf_range(0.8, 1.4)
 			var slab_position := position + Vector3(

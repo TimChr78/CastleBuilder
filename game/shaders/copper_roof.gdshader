@@ -207,15 +207,17 @@ void fragment() {
 	// wind-driven FBM so the cap edge is ragged rather than a painted rim.
 	// Steeper lower eaves keep their patinated copper / slate showing through.
 	if (snow_cover > 0.001) {
-		float snow_wind = smoothstep(
-			0.22, 0.68, fbm3(wp * 0.45 + vec3(3.0, 0.0, 7.0))
+		// Gentle wind breakup so the snow blanket edge is softly ragged instead
+		// of a hard painted rim.
+		float snow_wind = mix(
+			0.76, 1.0, fbm3(wp * 0.45 + vec3(3.0, 0.0, 7.0))
 		);
-		// Lower upward threshold + strong 0.94 blend: the copper domes wear bold
-		// crisp white caps with patinated copper only peeking around the steep
-		// lower eaves.
-		float snow = clamp(smoothstep(0.16, 0.58, wn.y) * snow_wind * snow_cover, 0.0, 1.0);
-		float snow_blend = clamp(snow * 0.94, 0.0, 0.94);
-		albedo = mix(albedo, vec3(0.90, 0.93, 0.97), snow_blend);
+		// Low upward threshold + 0.96 blend: the copper domes wear thick, cozy
+		// snow blankets across their upper two-thirds, with patinated teal-copper
+		// only peeking around the steeper lower eaves.
+		float snow = clamp(smoothstep(0.06, 0.42, wn.y) * snow_wind * snow_cover, 0.0, 1.0);
+		float snow_blend = clamp(snow * 0.96, 0.0, 0.96);
+		albedo = mix(albedo, vec3(0.92, 0.95, 0.98), snow_blend);
 		roughness = mix(roughness, 0.58, snow_blend);
 		metallic = mix(metallic, 0.0, snow_blend);
 		specular = mix(specular, 0.36, snow_blend);

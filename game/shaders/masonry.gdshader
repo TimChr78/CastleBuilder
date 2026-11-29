@@ -586,11 +586,12 @@ void fragment() {
 		vec3 stone = mix(pal_cool, pal_warm, smoothstep(0.12, 0.92, cell_tint));
 		stone = mix(pal_light, stone, 0.55);
 		stone *= cell_bright * course_var;
-		if (!ashlar_surface) {
-			if (!ashlar_surface) {
-		stone *= mix(1.0, 0.78 + 0.42 * grain_mix, grain_strength * grain_dist_fade);
-	}
-		}
+		// With mipmapped ashlar textures active the detail map already carries
+		// mineral grain; halve the procedural grain so the two never double up
+		// into a fine dotted/flickery pattern on close towers and window
+		// surrounds.
+		float grain_amp = use_ashlar_textures ? grain_strength * 0.5 : grain_strength;
+		stone *= mix(1.0, 0.78 + 0.42 * grain_mix, grain_amp * grain_dist_fade);
 		stone *= mix(vec3(1.0), vec3(0.86, 0.90, 0.80), age * 0.55);
 		if (material_palette == 2 && !ashlar_surface) {
 			// Slightly stronger granite mineral flecks: quartz highlights and
@@ -632,7 +633,7 @@ void fragment() {
 			float mortar_dist_fade = 1.0 - smoothstep(20.0, 52.0, cam_dist);
 			albedo = mix(albedo, palette_mortar() * (0.88 + 0.24 * d.b), (1.0 - d.g) * mortar_dist_fade * 0.58 * wall_mask);
 			albedo *= 1.0 + (d.b - 0.5) * 0.24 * mix(0.35, 1.0, wall_mask);
-			albedo *= mix(1.0, 0.94 + 0.12 * d.a, 0.40);
+			albedo *= 0.90 + 0.16 * d.a;
 		}
 		float contact_ao = 1.0;
 		albedo = weathered_stone(albedo, wp, wn, fresh_lift, contact_ao);
@@ -816,9 +817,11 @@ void fragment() {
 	stone = mix(pal_light, stone, 0.55);
 	stone *= 1.0 + (seed - 0.5) * bright_amp;
 	stone *= course_var;
-	if (!ashlar_surface) {
-		stone *= mix(1.0, 0.78 + 0.42 * grain_mix, grain_strength * grain_dist_fade);
-	}
+	// With mipmapped ashlar textures active the detail map already carries
+	// mineral grain; halve the procedural grain so the two never double up into
+	// a fine dotted/flickery pattern on close towers and window surrounds.
+	float grain_amp = use_ashlar_textures ? grain_strength * 0.5 : grain_strength;
+	stone *= mix(1.0, 0.78 + 0.42 * grain_mix, grain_amp * grain_dist_fade);
 	stone *= mix(vec3(1.0), vec3(0.86, 0.90, 0.80), age * 0.55);
 	if (material_palette == 2 && !ashlar_surface) {
 		// Slightly stronger granite mineral flecks: quartz highlights and
@@ -859,7 +862,7 @@ void fragment() {
 		float mortar_dist_fade = 1.0 - smoothstep(20.0, 52.0, cam_dist);
 		albedo = mix(albedo, palette_mortar() * (0.88 + 0.24 * d.b), (1.0 - d.g) * mortar_dist_fade * 0.58 * wall_mask);
 		albedo *= 1.0 + (d.b - 0.5) * 0.24 * mix(0.35, 1.0, wall_mask);
-		albedo *= mix(1.0, 0.94 + 0.12 * d.a, 0.40);
+		albedo *= 0.90 + 0.16 * d.a;
 	}
 	float contact_ao = 1.0;
 	albedo = weathered_stone(albedo, wp, wn, fresh_lift, contact_ao);

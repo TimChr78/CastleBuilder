@@ -2392,6 +2392,10 @@ fn elements_array(document: &CastleDocument, terrain: &SiteTerrain) -> Array<Var
                 summary.set("depth", keep.depth_mm as f32 / 1000.0);
                 summary.set("height", keep.height_mm as f32 / 1000.0);
                 summary.set("thickness", keep.wall_thickness_mm as f32 / 1000.0);
+                // Battered keeps taper their outer face inward with height by
+                // (batter * t) / 2; presentation needs this to seat windows and
+                // shutters flush against the sloping wall instead of in mid-air.
+                summary.set("batter", keep.batter_mm.max(0) as f32 / 1000.0);
                 summary.set("orientation_deg", keep.orientation_deg as f32);
                 summary.set("base_y", base_y);
                 summary.set("build_index_end", build_index_end);

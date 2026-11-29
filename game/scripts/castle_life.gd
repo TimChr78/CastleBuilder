@@ -1316,6 +1316,8 @@ func _collect_keeps(elements: Array) -> Array:
 			"width": maxf(float(element.get("width", 12.0)), 1.0),
 			"depth": maxf(float(element.get("depth", 10.0)), 1.0),
 			"thickness": float(element.get("thickness", 2.4)),
+			# Outer wall batter (m): the face tapers in by (batter * t) / 2.
+			"batter": maxf(float(element.get("batter", 0.0)), 0.0),
 			# Plan degrees clockwise from +X map to a Godot yaw of -degrees.
 			"yaw": -deg_to_rad(float(element.get("orientation_deg", 0.0))),
 			"top": base_y + height,
@@ -1754,6 +1756,14 @@ func _add_architectural_windows(towers: Array, keeps: Array, elements: Array) ->
 		var half_d := maxf(float(keep.get("depth", 10.0)), 1.0) * 0.5
 		var top_y := float(keep.get("base_y", 0.0)) + maxf(float(keep.get("height", 10.0)), 2.0)
 		var window_y := top_y - 2.2
+		# Match keep-core's battered outer face: the wall tapers inward by
+		# (batter * t) / 2 as it rises, so a window placed at the untappered
+		# face depth floats in front of the leaning masonry on tall keeps.
+		var keep_height := maxf(float(keep.get("height", 10.0)), 1.0)
+		var keep_t := clampf(
+			(window_y - float(keep.get("base_y", 0.0))) / keep_height, 0.0, 1.0
+		)
+		var keep_inset := maxf(float(keep.get("batter", 0.0)), 0.0) * keep_t * 0.5
 		var x_axis := Vector2(cos(yaw), -sin(yaw))
 		var z_axis := Vector2(sin(yaw), cos(yaw))
 		var faces := [
@@ -1770,7 +1780,7 @@ func _add_architectural_windows(towers: Array, keeps: Array, elements: Array) ->
 			var count := clampi(int(face_half_len * 2.0 / 2.7), 1, 3)
 			for i in range(count):
 				var t := (float(i) + 0.5) / float(count) - 0.5
-				var offset := normal * (face_depth - 0.04) + along * t * face_half_len * 1.25
+				var offset := normal * (face_depth - keep_inset - 0.03) + along * t * face_half_len * 1.25
 				var position := Vector3(centre.x + offset.x, window_y, centre.y + offset.y)
 				var lit := ((ki * 5 + fi * 3 + i) % 10) < 6
 				_add_window_assembly(
