@@ -31,20 +31,37 @@ const FLOWER_CLUMP_TARGET := 1400
 const GRASS_BLADES_PER_CLUMP := 9
 const GRASS_BLADES_PER_FLOWER := 5
 
-# Hexaquo-style continuous blade carpet. One curved 7-triangle blade is instanced
-# tens of thousands of times per site and grouped into 14 m chunks, so up close
-# the meadow is genuine geometry instead of a sparse scatter over green plastic.
-const GRASS_BLADE_HEIGHT := 0.42
-## Blade cross-section: root-to-tip rings (t, half-width in metres). The 7.2 cm
-## root makes ~55k-70k blades overlap into a solid, wind-swept carpet.
-const GRASS_BLADE_RING_T := [0.0, 0.30, 0.62, 0.86, 1.0]
-const GRASS_BLADE_RING_HALF_WIDTH := [0.036, 0.032, 0.023, 0.011, 0.0]
+# Hexaquo-style continuous blade carpet. Phase 41: one instance is now a
+# five-blade splayed micro-cluster (25 triangles) packed into a tight 0.26 m
+# patch instead of a single ribbon, so tens of thousands of instances interlock
+# into a genuinely plush, gap-free meadow instead of a sparse scatter.
+const GRASS_BLADES_PER_CARPET_CLUSTER := 5
+## Per-blade authored proportions inside one cluster: root height (m), root
+## half-width (m), yaw around the cluster (degrees), root offset from the patch
+## centre (m) and outward splay from vertical (degrees). One tall centre blade
+## plus four staggered neighbours whose varied heights, widths and yaws overlap
+## the next cluster, so the turf reads thick and velvety rather than tiled.
+const GRASS_CLUSTER_HEIGHTS := [0.48, 0.44, 0.36, 0.38, 0.42]
+const GRASS_CLUSTER_HALF_WIDTHS := [0.039, 0.036, 0.032, 0.034, 0.037]
+const GRASS_CLUSTER_YAWS := [0.0, 72.0, 148.0, 225.0, 305.0]
+const GRASS_CLUSTER_OFFSETS := [0.0, 0.09, 0.13, 0.12, 0.10]
+const GRASS_CLUSTER_SPLAYS := [0.0, 14.0, 22.0, 16.0, 24.0]
+## Blade cross-section: three root-to-tip rings (t, width as a fraction of the
+## blade's own root half-width) plus a sealed point. Two quads and one tip
+## triangle per blade keep the cluster at 25 triangles while the profile still
+## tapers smoothly from a 6.4-7.8 cm root to a soft point.
+const GRASS_BLADE_RING_T := [0.0, 0.40, 0.74]
+const GRASS_BLADE_RING_WIDTH_SCALE := [1.0, 0.66, 0.32]
 const GRASS_CHUNK_SIZE := 14.0
-const GRASS_CARPET_RADIUS := 64.0
-const GRASS_BLADE_DENSITY_COASTAL := 22.0
-const GRASS_BLADE_DENSITY_DEFAULT := 14.0
-const GRASS_BLADE_CAP_COASTAL := 72000
-const GRASS_BLADE_CAP_DEFAULT := 36000
+## 48 m covers the whole Headland plateau, its foreground slopes and the castle
+## surrounds; the old 64 m disc merely spent blade budget out at the horizon.
+const GRASS_CARPET_RADIUS := 60.0
+## 32 clusters/m² x 5 blades = up to 160 real curved blades per square metre on
+## the Headland; the hard cap then spreads 325,000 blades over the entire disc.
+const GRASS_BLADE_DENSITY_COASTAL := 32.0
+const GRASS_BLADE_DENSITY_DEFAULT := 20.0
+const GRASS_BLADE_CAP_COASTAL := 65000
+const GRASS_BLADE_CAP_DEFAULT := 32000
 ## Coarse 4 m bucket grid over the carpet disc. Bucketing the wall/tower
 ## exclusion shapes and tree trunks keeps the per-blade test to a couple of
 ## entries instead of every zone on the site.
@@ -54,7 +71,7 @@ const GRASS_CELL_RES := 32
 ## Baked 2 m bilinear drift field: the meadow's rise and fall in blade height
 ## becomes one lookup per blade instead of four trig calls.
 const GRASS_DRIFT_STEP := 2.0
-const GRASS_DRIFT_NODES := 65
+const GRASS_DRIFT_NODES := 61
 ## Headland footpath distance field: a 1 m grid over the path's own bounding box.
 const GRASS_PATH_FIELD_X := -4.0
 const GRASS_PATH_FIELD_Z := -7.0
@@ -139,7 +156,8 @@ const TUFT_OUTER_BLADES := 8
 
 var _counts: Dictionary = {
 	"pines": 0, "birches": 0, "broadleaf": 0, "boulders": 0, "tufts": 0,
-	"grass_blades": 0, "grass_chunks": 0, "cliff_slabs": 0, "ivy": 0, "shrubs": 0,
+	"grass_blades": 0, "grass_clusters": 0, "grass_chunks": 0, "cliff_slabs": 0,
+	"ivy": 0, "shrubs": 0,
 	"wall_base_grass": 0, "wall_base_cobbles": 0, "root_tufts": 0
 }
 var _layer_nodes: Array[Node3D] = []
@@ -228,7 +246,8 @@ func rebuild(
 	_clear()
 	_counts = {
 		"pines": 0, "birches": 0, "broadleaf": 0, "boulders": 0, "tufts": 0,
-		"grass_blades": 0, "grass_chunks": 0, "cliff_slabs": 0, "ivy": 0, "shrubs": 0,
+		"grass_blades": 0, "grass_clusters": 0, "grass_chunks": 0, "cliff_slabs": 0,
+		"ivy": 0, "shrubs": 0,
 		"wall_base_grass": 0, "wall_base_cobbles": 0, "root_tufts": 0,
 		"coastal_scrub": 0, "tuft_clusters": 0, "tuft_drift": 0
 	}
@@ -1224,12 +1243,13 @@ func _scatter_coastal_scrub(
 	_counts["coastal_scrub"] = placed
 
 
-## Hexaquo-style continuous grass carpet: a single curved 7-triangle blade is
-## instanced 36k-72k times per site over every walkable triangle of the terrain
-## mesh, grouped into 14 m x 14 m MultiMesh chunks. Blade samples are drawn with
-## uniform barycentric coordinates inside the real terrain triangles (sunk 3 cm
-## so no root floats), so the up-close Headland meadow is genuine wind-swept
-## geometry with zero bare turf between tufts. The density is scaled down across
+## Hexaquo-style continuous grass carpet: each instance is a five-blade splayed
+## micro-cluster (25 triangles) placed 32k-65k times per site over every walkable
+## triangle of the terrain mesh, grouped into 14 m x 14 m MultiMesh chunks. Cluster
+## samples are drawn with uniform barycentric coordinates inside the real terrain
+## triangles (sunk 3 cm so no root floats), so the up-close Headland meadow is
+## genuine wind-swept geometry with zero bare turf between tufts: 325,000 curved
+## blades on the Headland and 160,000 elsewhere. The density is scaled down across
 ## the whole carpet disc when a site's walkable area would blow the hard cap, so
 ## the entire meadow stays covered instead of the cap filling only the first
 ## triangles in mesh order.
@@ -1243,6 +1263,7 @@ func _scatter_grass_carpet(
 	indices: PackedInt32Array = PackedInt32Array()
 ) -> void:
 	_counts["grass_blades"] = 0
+	_counts["grass_clusters"] = 0
 	_counts["grass_chunks"] = 0
 	if _grass_blade_mesh == null or verts.size() < 3 or normals.size() != verts.size():
 		return
@@ -1398,7 +1419,7 @@ func _scatter_grass_carpet(
 	var placed := 0
 	var up := Vector3.UP
 	# 64 precomputed yaw steps replace two trig calls per blade; the granularity
-	# is 5.6 degrees, invisible across 70k blades.
+	# is 5.6 degrees, invisible across 65k clusters.
 	var yaw_cos := PackedFloat32Array()
 	var yaw_sin := PackedFloat32Array()
 	yaw_cos.resize(64)
@@ -1563,7 +1584,8 @@ func _scatter_grass_carpet(
 			placed += 1
 
 	# Pass 2: publish one MultiMeshInstance3D per non-empty 14 m chunk. Shadows
-	# stay off so 70k thin blades never pepper the meadow with striped acne.
+	# stay off so 65k thin-bladed clusters never pepper the meadow with striped
+	# acne.
 	for entry in chunk_mm:
 		if entry == null:
 			continue
@@ -1587,7 +1609,8 @@ func _scatter_grass_carpet(
 		_layer_nodes.append(mmi)
 		chunks_used += 1
 	_counts["tufts"] = placed
-	_counts["grass_blades"] = placed
+	_counts["grass_clusters"] = placed
+	_counts["grass_blades"] = placed * GRASS_BLADES_PER_CARPET_CLUSTER
 	_counts["grass_chunks"] = chunks_used
 
 
@@ -4866,74 +4889,92 @@ func _build_boulder_mesh() -> ArrayMesh:
 	return st.commit()
 
 
-## One clean, curved grass blade: 4 vertical segments (3 quads + a tip triangle,
-## 7 triangles total) rising to `GRASS_BLADE_HEIGHT` with a smooth forward arc.
+## One splayed five-blade grass micro-cluster: 25 triangles rooted inside a tight
+## 0.26 m patch (one tall centre blade plus four staggered, splayed neighbours).
+## Every blade is a curved, tapered ribbon with three root-to-tip rings (two
+## quads and a sealed tip triangle, 5 triangles each) rising to its own authored
+## height with a smooth forward arc, so no two blades in a cluster read alike.
 ## UV = (side, t) where side is -1 on the left edge, +1 on the right edge and 0
 ## at the tip, so `grass_blade.gdshader` can drive its quadratic bend, wind
-## waves, edge fattening and root-to-tip AO straight from the mesh. A single
-## forward-facing normal `(0, 0.25, 1)` keeps the ribbon catching sky light
-## instead of flashing as it turns; the shader blends it toward up. Vertex
-## colours carry the authored meadow ramp, because the carpet uses no per-instance
-## COLOR stream (the blade count is far too high to pay for 70k extra calls).
+## waves, edge fattening and root-to-tip AO straight from the mesh. Each blade
+## carries its own forward-facing normal, pre-rotated into the cluster frame, so
+## every ribbon catches sky light instead of flashing as it turns. Vertex colours
+## carry the authored meadow ramp, because the carpet uses no per-instance COLOR
+## stream (the instance count is far too high to pay for the extra calls).
 func _build_grass_blade_mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var normal := Vector3(0.0, 0.25, 1.0).normalized()
 	var root_col := Color(0.19, 0.31, 0.12)
 	var mid_col := Color(0.36, 0.53, 0.22)
 	var tip_col := Color(0.62, 0.75, 0.34)
 	var ring_t: Array = GRASS_BLADE_RING_T
-	var ring_half: Array = GRASS_BLADE_RING_HALF_WIDTH
+	var ring_scale: Array = GRASS_BLADE_RING_WIDTH_SCALE
 	var rings := ring_t.size()
-	# Precompute every ring edge so the quads and tip triangle share vertices'
-	# exact positions (no per-triangle recomputation, no cracks).
-	var lefts: Array[Vector3] = []
-	var rights: Array[Vector3] = []
-	var cols: Array[Color] = []
-	for i in range(rings):
-		var t := float(ring_t[i])
-		var half := float(ring_half[i])
-		var y := t * GRASS_BLADE_HEIGHT
-		# Gentle authored arc: the tip leans ~5 cm forward, the shader adds the
-		# quadratic wind bend on top of this resting curve.
-		var z := 0.05 * t * t
-		lefts.append(Vector3(-half, y, z))
-		rights.append(Vector3(half, y, z))
-		var tint := root_col.lerp(mid_col, smoothstep(0.0, 0.62, t))
-		if t > 0.62:
-			tint = tint.lerp(tip_col, smoothstep(0.62, 1.0, t))
-		cols.append(tint)
-	# Three quads (root to the 0.86 ring). The 1.0 ring has zero width, so the
-	# last span is a genuine tip triangle instead of a degenerate quad.
-	for i in range(rings - 2):
-		var t0 := float(ring_t[i])
-		var t1 := float(ring_t[i + 1])
-		var l0 := lefts[i]
-		var r0 := rights[i]
-		var l1 := lefts[i + 1]
-		var r1 := rights[i + 1]
-		var c0 := cols[i]
-		var c1 := cols[i + 1]
-		_add_blade_vertex(st, l0, normal, Vector2(-1.0, t0), c0)
-		_add_blade_vertex(st, r0, normal, Vector2(1.0, t0), c0)
-		_add_blade_vertex(st, r1, normal, Vector2(1.0, t1), c1)
-		_add_blade_vertex(st, l0, normal, Vector2(-1.0, t0), c0)
-		_add_blade_vertex(st, r1, normal, Vector2(1.0, t1), c1)
-		_add_blade_vertex(st, l1, normal, Vector2(-1.0, t1), c1)
-	# Sealed pointed tip from the 0.86 ring: UV side collapses to 0 so the
-	# shader's edge fattening tapers to a genuine single point, not a flat cut.
-	var tip_i := rings - 2
-	var tip_t := float(ring_t[tip_i])
-	var end_col := cols[tip_i]
-	_add_blade_vertex(st, lefts[tip_i], normal, Vector2(-1.0, tip_t), end_col)
-	_add_blade_vertex(st, rights[tip_i], normal, Vector2(1.0, tip_t), end_col)
-	_add_blade_vertex(
-		st,
-		Vector3(0.0, GRASS_BLADE_HEIGHT, 0.05),
-		normal,
-		Vector2(0.0, 1.0),
-		cols[rings - 1]
-	)
+	var heights: Array = GRASS_CLUSTER_HEIGHTS
+	var half_widths: Array = GRASS_CLUSTER_HALF_WIDTHS
+	var yaws: Array = GRASS_CLUSTER_YAWS
+	var offsets: Array = GRASS_CLUSTER_OFFSETS
+	var splays: Array = GRASS_CLUSTER_SPLAYS
+	for b in range(GRASS_BLADES_PER_CARPET_CLUSTER):
+		var height := float(heights[b])
+		var half_width := float(half_widths[b])
+		var yaw := deg_to_rad(float(yaws[b]))
+		# Splay leans the ribbon away from vertical along its own outward radial,
+		# so the four outer blades fan out around the centre instead of standing
+		# in a parallel bundle. The yaw then spins that fan into place.
+		var turn := Basis(Vector3.UP, yaw)
+		var frame := turn * Basis(Vector3.RIGHT, deg_to_rad(float(splays[b])))
+		var origin := turn * Vector3(0.0, 0.0, float(offsets[b]))
+		var normal := (frame * Vector3(0.0, 0.25, 1.0).normalized()).normalized()
+		# Gentle authored arc: the tip leans ~12% of the blade height forward; the
+		# shader adds its quadratic wind bend on top of this resting curve.
+		var arc := 0.12 * height
+		var shade := 0.95 + 0.05 * float(b % 3)
+		var lefts: Array[Vector3] = []
+		var rights: Array[Vector3] = []
+		var cols: Array[Color] = []
+		for i in range(rings):
+			var t := float(ring_t[i])
+			var hw := half_width * float(ring_scale[i])
+			var y := t * height
+			var z := arc * t * t
+			lefts.append(frame * Vector3(-hw, y, z) + origin)
+			rights.append(frame * Vector3(hw, y, z) + origin)
+			var tint := root_col.lerp(mid_col, smoothstep(0.0, 0.62, t))
+			if t > 0.62:
+				tint = tint.lerp(tip_col, smoothstep(0.62, 1.0, t))
+			cols.append(Color(tint.r * shade, tint.g * shade, tint.b * shade))
+		# Two quads from the root to the 0.74 ring, with shared ring edges so the
+		# blades have no cracks and each span shades continuously.
+		for i in range(rings - 1):
+			var t0 := float(ring_t[i])
+			var t1 := float(ring_t[i + 1])
+			var l0 := lefts[i]
+			var r0 := rights[i]
+			var l1 := lefts[i + 1]
+			var r1 := rights[i + 1]
+			var c0 := cols[i]
+			var c1 := cols[i + 1]
+			_add_blade_vertex(st, l0, normal, Vector2(-1.0, t0), c0)
+			_add_blade_vertex(st, r0, normal, Vector2(1.0, t0), c0)
+			_add_blade_vertex(st, r1, normal, Vector2(1.0, t1), c1)
+			_add_blade_vertex(st, l0, normal, Vector2(-1.0, t0), c0)
+			_add_blade_vertex(st, r1, normal, Vector2(1.0, t1), c1)
+			_add_blade_vertex(st, l1, normal, Vector2(-1.0, t1), c1)
+		# Sealed pointed tip from the last ring: UV side collapses to 0 so the
+		# shader's edge fattening tapers to a genuine point, not a flat cut.
+		var tip_i := rings - 1
+		var tip_t := float(ring_t[tip_i])
+		var end_col := cols[tip_i]
+		_add_blade_vertex(st, lefts[tip_i], normal, Vector2(-1.0, tip_t), end_col)
+		_add_blade_vertex(st, rights[tip_i], normal, Vector2(1.0, tip_t), end_col)
+		_add_blade_vertex(
+			st,
+			frame * Vector3(0.0, height, arc) + origin,
+			normal,
+			Vector2(0.0, 1.0),
+			Color(tip_col.r * shade, tip_col.g * shade, tip_col.b * shade)
+		)
 	return st.commit()
 
 

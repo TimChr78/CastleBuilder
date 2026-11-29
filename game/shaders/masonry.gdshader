@@ -321,14 +321,13 @@ vec3 weathered_stone(vec3 albedo, vec3 wp, vec3 wn, float fresh_lift, out float 
 	float grime_low = fbm3(wp * 0.20 + vec3(4.2, 1.7, 9.1));
 	float grime_mid = fbm3(wp * 0.52 + vec3(11.3, 6.4, 2.8));
 	float grime_field = clamp(grime_low * 0.62 + grime_mid * 0.38, 0.0, 1.0);
-	float grime_mask = smoothstep(0.30, 0.80, grime_field)
+	float grime_mask = smoothstep(0.48, 0.62, grime_field)
 		* (1.0 - smoothstep(0.55, 0.88, abs(wn.y)));
-	// 22-38% darkening inside the patches: unmistakable at Close-up, still an
-	// organic wash (never a flat painted band) at the 108 m Hero camera.
-	float grime_amt = grime_mask * mix(0.52, 0.78, smoothstep(0.32, 0.74, grime_mid));
-	albedo = mix(albedo, albedo * vec3(0.56, 0.53, 0.49), grime_amt);
-	// A whisper of ground-in charcoal soot in the deepest pockets.
-	albedo = mix(albedo, vec3(0.03, 0.026, 0.022), grime_mask * smoothstep(0.62, 0.92, grime_mid) * 0.14);
+	// Clean sun-washed stone and brick stay at 0.0 while grimy pockets reach
+	// 0.85..1.0, so the medieval soot reads at Close-up and the 108 m Hero view.
+	albedo = mix(albedo, albedo * vec3(0.44, 0.41, 0.37), grime_mask * 0.82 * weather);
+	// Deep charcoal-soot pockets ground the grime in centuries of hearth smoke.
+	albedo = mix(albedo, vec3(0.025, 0.022, 0.018), smoothstep(0.53, 0.64, grime_mid) * grime_mask * 0.45 * weather);
 
 	// Subtle warm mossy-grass bounce where the wall meets the meadow, so the
 	// base feels grounded into the turf instead of floating on it.
@@ -378,9 +377,9 @@ vec3 weathered_stone(vec3 albedo, vec3 wp, vec3 wn, float fresh_lift, out float 
 	// default weather, so the streaks are unmistakable from the Close-up
 	// camera while still reading as organic run-off.
 	float streak_n = fbm3(vec3(wp.x * 1.15, wp.y * 0.11, wp.z * 1.15) + vec3(2.7, 8.3, 4.9));
-	float streak = smoothstep(0.44, 0.80, streak_n)
+	float streak = smoothstep(0.49, 0.61, streak_n)
 		* (1.0 - smoothstep(0.55, 0.90, wn.y));
-	albedo *= mix(vec3(1.0), vec3(0.54, 0.51, 0.47), streak * 0.72 * weather);
+	albedo *= mix(vec3(1.0), vec3(0.36, 0.34, 0.31), streak * 0.82 * weather);
 
 	// Damp dirt band at the foot of the wall, strongest where the wall meets
 	// soil. This is the band that stops the base reading like a clean CAD solid.
@@ -420,13 +419,13 @@ vec3 weathered_stone(vec3 albedo, vec3 wp, vec3 wn, float fresh_lift, out float 
 	float splash_wobble = (fbm3(wp * 0.85 + vec3(6.3, 1.9, 8.7)) - 0.5) * 0.55;
 	float splash_above = max(above_base + splash_wobble, 0.0);
 	float base_grime = 1.0 - smoothstep(0.0, 2.6, splash_above);
-	albedo *= mix(1.0, 0.48, base_grime * 0.78 * weather);
-	float moss_patch = smoothstep(0.34, 0.72, fbm3(wp * 0.62 + vec3(2.9, 7.2, 4.1)));
+	albedo *= mix(1.0, 0.38, base_grime * 0.85 * weather);
+	float moss_patch = smoothstep(0.46, 0.60, fbm3(wp * 0.65 + vec3(7.2, 3.1, 14.5)));
 	float collar_moss = base_grime * moss_patch
 		* (1.0 - smoothstep(0.05, 0.30, winter_frost));
 	// True linear dark olive-moss, not a mid-grey fresnel band: it multiplies
 	// into the stone so the collar reads as living growth in the joints.
-	albedo = mix(albedo, vec3(0.035, 0.065, 0.020), collar_moss * 0.42 * weather);
+	albedo = mix(albedo, vec3(0.04, 0.09, 0.022), collar_moss * 0.68 * weather);
 	// --- Height-based weathering gradient ------------------------------
 	// Centuries-old masonry reads as a vertical gradient: a damp, mossy,
 	// near-black base (0.0..2.8 m above the wet base) easing smoothly into
@@ -1199,13 +1198,13 @@ void fragment() {
 			// 30% in broad patches, with olive-ochre lichen gathering stronger
 			// toward the damp lower eaves. Both are multiplicative/linear
 			// values, so pale slate and terracotta darken instead of bleaching.
-			float soot = smoothstep(0.30, 0.78, fbm3(wp * 0.24 + vec3(5.3, 2.1, 8.9)));
-			albedo *= mix(1.0, 0.52, soot * 0.62);
+			float soot = smoothstep(0.46, 0.60, fbm3(wp * 0.24 + vec3(5.3, 2.1, 8.9)));
+			albedo *= mix(1.0, 0.40, soot * 0.78);
 			float eave_damp = 1.0 - smoothstep(0.0, 6.0, max(wp.y - wet_base_y, 0.0));
-			float lichen_patch = smoothstep(0.38, 0.80, fbm3(wp * 0.55 + vec3(13.1, 4.7, 2.3)))
+			float lichen_patch = smoothstep(0.49, 0.61, fbm3(wp * 0.55 + vec3(13.1, 4.7, 2.3)))
 				* mix(0.45, 1.0, eave_damp);
 			lichen_patch *= 1.0 - smoothstep(0.05, 0.30, winter_frost);
-			albedo = mix(albedo, vec3(0.08, 0.11, 0.045), lichen_patch * 0.34);
+			albedo = mix(albedo, vec3(0.11, 0.14, 0.045), lichen_patch * 0.58);
 			roof_dust = clamp(soot * 0.7 + lichen_patch, 0.0, 1.0);
 		}
 
@@ -1623,13 +1622,13 @@ void fragment() {
 		// up to 30% in broad patches, while olive-ochre lichen gathers on the
 		// damp lower eaves. Both are linear values, so pale slate and the
 		// Bohus terracotta both darken toward aged stone instead of bleaching.
-		float soot = smoothstep(0.30, 0.78, fbm3(wp * 0.24 + vec3(5.3, 2.1, 8.9)));
-		albedo *= mix(1.0, 0.52, soot * 0.62);
+		float soot = smoothstep(0.46, 0.60, fbm3(wp * 0.24 + vec3(5.3, 2.1, 8.9)));
+		albedo *= mix(1.0, 0.40, soot * 0.78);
 		float eave_damp = 1.0 - smoothstep(0.0, 6.0, max(wp.y - wet_base_y, 0.0));
-		float lichen_patch = smoothstep(0.38, 0.80, fbm3(wp * 0.55 + vec3(13.1, 4.7, 2.3)))
+		float lichen_patch = smoothstep(0.49, 0.61, fbm3(wp * 0.55 + vec3(13.1, 4.7, 2.3)))
 			* mix(0.45, 1.0, eave_damp);
 		lichen_patch *= 1.0 - smoothstep(0.05, 0.30, winter_frost);
-		albedo = mix(albedo, vec3(0.08, 0.11, 0.045), lichen_patch * 0.34);
+		albedo = mix(albedo, vec3(0.11, 0.14, 0.045), lichen_patch * 0.58);
 		roof_dust = clamp(soot * 0.7 + lichen_patch, 0.0, 1.0);
 	}
 
@@ -1773,17 +1772,17 @@ void fragment() {
 	// --- Phase 41A: grime-stained, trodden coping & wall-walks ------------
 	// Every horizontal/upward coping, merlon cap, ledge and walkway edge
 	// gathers warm-charcoal dust and grime in organic dusty patches. Applied
-	// multiplicatively (0.68 floor, i.e. up to 32% darker) so pale limestone
+	// multiplicatively (0.55 floor, i.e. up to 45% darker) so pale limestone
 	// and granite caps read as aged and trodden, never freshly poured, and
 	// the dust raises roughness by up to +0.08.
 	float coping_patch = smoothstep(
-		0.40, 0.74,
+		0.46, 0.60,
 		fbm2(v_world_pos.xz * 0.58 + vec2(4.7, 9.3))
 	);
 	float coping_up = smoothstep(0.52, 0.82, up_n_w.y);
 	float coping_grime = coping_up * (0.35 + 0.65 * coping_patch);
 	float dust_patch = clamp(coping_grime * mix(0.55, 1.0, coping_dust), 0.0, 1.0);
-	ALBEDO *= mix(1.0, 0.68, dust_patch);
+	ALBEDO *= mix(1.0, 0.55, dust_patch);
 	ALBEDO = mix(ALBEDO, ALBEDO * vec3(1.03, 1.00, 0.92), dust_patch * 0.35);
 	ROUGHNESS = clamp(ROUGHNESS + dust_patch * 0.08, 0.0, 1.0);
 
