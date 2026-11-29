@@ -389,15 +389,14 @@ func _apply_site_look(site_id: String) -> void:
 			water_shallow = Color(0.05, 0.17, 0.26)
 			water_deep = Color(0.02, 0.08, 0.16)
 			water_foam = Color(0.78, 0.84, 0.84)
-			# Phase 19A: tighten the Headland panorama to a 115 m cascade so
-			# the 0.055 / 0.16 / 0.40 splits concentrate nearly all shadow
-			# resolution on the rolling hillside. Blur drops to 0.25 for
-			# genuinely crisp edges with zero smear on the slopes, and the
-			# 1.45 bias gives a clean self-shadow margin so sloped faces do
-			# not band against themselves.
-			_site_shadow_max_distance = 115.0
-			_site_shadow_blur = 0.25
-			_site_shadow_normal_bias = 1.45
+			# Phase 27B: the Phase 19A 0.25 blur was razor sharp, so every pine
+			# frond threw a streaky comb shadow across the grass slopes. A
+			# 1.65 blur filters those needles into soft dappled shade, the
+			# 0.95 bias stops the smeared edges from self-shadow banding, and
+			# a 125 m cascade keeps the wider penumbrae inside the budget.
+			_site_shadow_max_distance = 125.0
+			_site_shadow_blur = 1.65
+			_site_shadow_normal_bias = 0.95
 			_site_shadow_split_1 = 0.055
 			_site_shadow_split_2 = 0.16
 			_site_shadow_split_3 = 0.40
@@ -812,48 +811,60 @@ func _apply_sun_time(hour: float) -> void:
 	if _environment != null:
 		# Fog mirrors the sky horizon exactly at every hour so the distant
 		# hills dissolve seamlessly into the sky with no hard white band. The
-		# Loop 15B 320..920 m curve pushes the haze back so the far woodland
-		# and layered ridge stay crisp while the citadel is never fogged at
-		# all; sky affect stays zero because depth fog must never tint the sky.
+		# 320..920 m curve pushes the haze back so the far woodland and
+		# layered ridge stay crisp while the citadel is never fogged at all.
 		var fog_color := horizon
 		var fog_density := 0.01
-		# Phase 20A: the Headland's 3.6 km ocean used to end in a hard bright
-		# white fog bar at the horizon. Pulling the haze toward a soft maritime
-		# blue and halving the density lets the sea melt into the coastal sky.
+		var fog_depth_begin := 320.0
+		var fog_depth_end := 920.0
+		# Phase 27B: the Headland's 5 km sea sat behind a 320..920 m depth
+		# wall, so everything past 920 m was 100 % opaque fog and the ocean
+		# ended in a flat grey veil. Push the haze out to 950..4800 m and tint
+		# it a muted maritime blue-slate that is slightly darker than the sky
+		# horizon, so the far water darkens naturally instead of bleaching.
 		if _active_site_id == "coastal_headland":
-			fog_color = horizon.lerp(Color(0.46, 0.56, 0.68), 0.52)
-			# Phase 26B: ultra-light coastal air. Over the new 5 km sea horizon
-			# even 0.00055 accumulated into a pale white bar, so 0.00035 keeps
-			# the far sapphire ocean blue all the way to the sky.
+			fog_color = horizon.lerp(Color(0.28, 0.40, 0.56), 0.62)
+			fog_depth_begin = 950.0
+			fog_depth_end = 4800.0
+			# Ultra-light coastal air: even 0.00055 accumulated into a pale
+			# white bar over the 5 km sea, so 0.00035 keeps the far sapphire
+			# ocean blue all the way to the sky.
 			fog_density = 0.00035
 		_environment.fog_light_color = fog_color
 		_environment.fog_light_energy = 0.95
-		_environment.fog_depth_begin = 320.0
+		_environment.fog_depth_begin = fog_depth_begin
 		# Phase 15A: winter's snow-bleached horizon needs roughly 35% less
 		# aerial haze, otherwise the snow-blanketed Nordic hills melt into the
 		# pale winter sky. Depth fog owns the look (FOG_MODE_DEPTH), so the
 		# winter scale pushes the far edge out by the inverse factor AND
 		# lightens the density field to keep both knobs in agreement.
 		var winter_fog_scale := 0.68 if _visual_season == "winter" else 1.0
-		_environment.fog_depth_end = 920.0 / winter_fog_scale
+		_environment.fog_depth_end = fog_depth_end / winter_fog_scale
 		_environment.fog_density = fog_density * winter_fog_scale
 		_environment.fog_depth_curve = 1.10
-		# Phase 26B: a soft 0.25 sky affect melts the far sapphire sea into the
-		# coastal sky instead of ending on a hard horizontal white wall; all
-		# other sites keep 0.0 so their ridgelines stay crisp.
-		_environment.fog_sky_affect = (
-			0.25 if _active_site_id == "coastal_headland" else 0.0
-		)
+		# Phase 27B: depth fog must never paint a band on the sky, so sky
+		# affect is zero on every site (the Headland's old 0.25 smeared a pale
+		# veil across the upper sky above the sea).
+		_environment.fog_sky_affect = 0.0
 		# Sky-sourced ambient at low energy: SDFGI/SSIL supply the multi-bounce
 		# depth, so the fill only needs to keep shade readable while the raking
-		# golden key owns the sunlit faces.
+		# golden key owns the sunlit faces. Phase 27B lifts the Headland fill so
+		# foreground pine shadows read as rich sunlit-meadow shade instead of
+		# near-black holes.
 		_environment.ambient_light_color = Color(0.56, 0.61, 0.67)
-		_environment.ambient_light_energy = lerpf(0.26, 0.34, midday)
+		if _active_site_id == "coastal_headland":
+			_environment.ambient_light_energy = lerpf(0.38, 0.46, midday)
+		else:
+			_environment.ambient_light_energy = lerpf(0.26, 0.34, midday)
 		_environment.tonemap_exposure = lerpf(1.00, 1.06, midday)
 		# Phase 24B: cool crisp Nordic atmospheric mist so Summer and Winter
 		# read as clear northern air rather than sepia haze. Autumn keeps a
 		# soft neutral warmth, but the golden glow now lives in the sunlight.
-		_environment.volumetric_fog_density = 0.00068
+		# Phase 27B: the Headland's 5 km ocean needs far thinner mist, otherwise
+		# the volumetric field accumulated into a bright haze across the sea.
+		_environment.volumetric_fog_density = (
+			0.00022 if _active_site_id == "coastal_headland" else 0.00068
+		)
 		if _visual_season == "winter":
 			_environment.volumetric_fog_albedo = Color(0.84, 0.90, 0.96)
 		elif _visual_season == "autumn":

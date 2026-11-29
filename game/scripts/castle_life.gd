@@ -2922,6 +2922,13 @@ func _add_wall_buttresses(elements: Array) -> void:
 	for wall in walls:
 		centroid += wall["centre"]
 	centroid /= float(walls.size())
+	# Phase 27B: a curtain-wall pier placed at a gatehouse drum would push its
+	# wedge-shaped front batter out through the curved drum plinth. Collect the
+	# round drums so every pier can be kept clear of them.
+	var round_drums: Array = []
+	for drum in _round_drum_footprints(elements):
+		if str(drum.get("plan", "round")) == "round":
+			round_drums.append(drum)
 
 	var cap_mesh := BoxMesh.new()
 	cap_mesh.size = Vector3(1.05, 0.16, 0.62)
@@ -2953,6 +2960,17 @@ func _add_wall_buttresses(elements: Array) -> void:
 		for i in range(count):
 			var t := (float(i) + 0.5) / float(count)
 			var point: Vector2 = start.lerp(end, t) + outward * (thickness * 0.5 - 0.05)
+			# Phase 27B: never ground a pier inside or tight against a round
+			# drum, otherwise the buttress wedge bursts out of the drum plinth.
+			var blocked := false
+			for drum in round_drums:
+				var drum_centre: Vector2 = drum["centre"]
+				var drum_radius := maxf(float(drum.get("radius", 3.0)), 1.0)
+				if point.distance_to(drum_centre) < drum_radius + 1.6:
+					blocked = true
+					break
+			if blocked:
+				continue
 			var root := Node3D.new()
 			root.name = "Buttress_%d" % index
 			root.position = Vector3(point.x, base_y, point.y)
@@ -3152,12 +3170,21 @@ func _add_keep_plinths(
 	if style_id == "nordic_granite":
 		return
 	_ensure_plinth_material()
+	# Phase 27B: `_plinth_fallback_footprints()` synthesises a *rectangular*
+	# skirt from the largest tower/gatehouse elements, so on the keep-less
+	# Headland the two great gatehouse drums received a square plinth whose
+	# corners (radius * sqrt(2) at the batter) poked out through the curved
+	# drum flare as angular stone wedges. Resolve the round drums first and
+	# drop any rectangular skirt that would intrude on one.
+	var drums := _round_drum_footprints(elements)
 	var footprints: Array = keeps.duplicate()
 	if footprints.is_empty():
 		footprints = _plinth_fallback_footprints(elements)
 	for i in range(footprints.size()):
 		var keep: Dictionary = footprints[i]
 		var centre: Vector2 = keep["centre"]
+		if _rect_plinth_clashes_with_drum(centre, drums):
+			continue
 		var width := maxf(float(keep.get("width", 12.0)), 3.0)
 		var depth := maxf(float(keep.get("depth", 10.0)), 3.0)
 		var base_y := float(keep.get("base_y", 0.0))
@@ -3181,7 +3208,6 @@ func _add_keep_plinths(
 	# cylindrical plinth; square towers get a rectangular battered plinth rotated
 	# to their orientation; D-shaped towers are skipped because a circular skirt
 	# would overhang their flat rear gorge wall.
-	var drums := _round_drum_footprints(elements)
 	for i in range(drums.size()):
 		var drum: Dictionary = drums[i]
 		var plan := str(drum.get("plan", "round"))
@@ -3244,6 +3270,23 @@ func _round_drum_footprints(elements: Array) -> Array:
 	return drums
 
 
+## True when a rectangular plinth footprint centred on `centre` would intrude
+## into a round drum's curved skirt. Phase 27B guard: the keep-less Headland
+## synthesised square fallback skirts for its gatehouse drums, and the square
+## corners (half-diagonal wider than the drum radius) jabbed out through the
+## cylindrical batter as angular stone wedges. Any rectilinear skirt that
+## reaches a round drum is now dropped instead.
+func _rect_plinth_clashes_with_drum(centre: Vector2, drums: Array) -> bool:
+	for drum in drums:
+		if str(drum.get("plan", "round")) != "round":
+			continue
+		var drum_centre: Vector2 = drum["centre"]
+		var drum_radius := maxf(float(drum.get("radius", 3.0)), 1.0)
+		if centre.distance_to(drum_centre) < drum_radius + 2.0:
+			return true
+	return false
+
+
 ## 24-sided battered stone drum: `top_radius` hugs the tower foot, then the
 ## wall batters out to `bottom_radius` where it sinks `below_y` into the turf
 ## and rises `above_y` up the tower shaft. `flare` scales the extra batter.
@@ -3253,12 +3296,14 @@ func _build_round_plinth_mesh(
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var sides := 24
-	# Monumental Edwardian spur: the plinth rises 3.2 m up the tower shaft and
-	# sinks 2.4 m into the turf, battering from radius + 1.90 m at the ground to
-	# radius + 0.55 m at the coping, so every Headland drum visibly flares into
-	# a massive dressed-stone medieval footing.
-	var top_radius := radius + 0.55
-	var bottom_radius := radius + 1.90 * maxf(flare, 0.1)
+	# Phase 27B: the Phase 13A profile battered from radius + 1.90 m at the
+	# ground to radius + 0.55 m at the coping, which read as a giant
+	# overhanging saucer with a wide horizontal shelf where it met the tower
+	# shaft. The spur now tapers smoothly from radius + 1.05 * flare at the
+	# turf to a near-flush radius + 0.16 m at the coping, so it hugs the drum
+	# while still grounding it massively into the hillside.
+	var top_radius := radius + 0.16
+	var bottom_radius := radius + 1.05 * maxf(flare, 0.1)
 	var top_y := maxf(above_y, 0.4)
 	var bottom_y := -maxf(below_y, 0.2)
 	var batter_top_y := top_y - 0.36

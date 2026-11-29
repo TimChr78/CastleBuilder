@@ -295,6 +295,11 @@ void fragment() {
 	// there; grazing pixels become a bright sky/cloud mirror.
 	vec3 col = mix(water, sky_refl, fres);
 
+	// Phase 27A: under overcast winter skies, pull saturated cobalt water toward
+	// cold Nordic slate-blue so the river harmonises with the snowy landscape.
+	float winter_col_luma = dot(col, vec3(0.299, 0.587, 0.114));
+	col = mix(col, vec3(winter_col_luma) * vec3(0.76, 0.86, 0.98), winter_cool * 0.52);
+
 	// Crisp sun glint: a tight Blinn-style highlight broken up by the fine
 	// ripple field so it reads as scattered sparkles rather than a blob.
 	// Subsurface teal-turquoise scatter on sunlit wave crests keeps the near
@@ -356,16 +361,17 @@ void fragment() {
 	// shorelines, still capped below the sunlit stone so it never glows.
 	col = mix(col, foam_color.rgb * 0.92, foam * 0.54);
 
-	// Melt into the horizon: distant water converges on the exact sky horizon
-	// colour (main.gd keeps sky_color synced to it). The 420..960 m blend sits
-	// inside the depth fog, so the rich deep maritime sapphire-teal stays
-	// across the whole midground behind the castle instead of washing out, and
-	// only the far water dissolves into the distant isles and sky. The gentle
-	// pow(horizon, 0.90) curve keeps the near/mid sea deep while letting the
-	// far water lift smoothly.
-	float horizon = smoothstep(420.0, 960.0, cam_dist);
-	horizon = pow(horizon, 0.90);
-	col = mix(col, sky_color.rgb, horizon);
+	// Melt into the horizon: distant water settles onto a rich, deep maritime
+	// blue-slate rather than the sky colour. Phase 27A replaced the old
+	// 420..960 m lerp toward bright sky_color.rgb, which — combined with the
+	// 2.65-energy sun lit ALBEDO and the emissive body — turned the whole
+	// 1..5 km ocean plane into a blinding grey-white horizontal bar. The far
+	// sea now blends toward a deep blue-slate that lifts just enough to meet
+	// the coastal sky cleanly, and only from 550 m outward (2600 m fully).
+	float horizon = smoothstep(550.0, 2600.0, cam_dist);
+	horizon = pow(horizon, 0.85);
+	vec3 far_sea_col = mix(deep_color.rgb * 1.15, sky_color.rgb * 0.42, 0.40);
+	col = mix(col, far_sea_col, horizon * 0.82);
 
 	ALBEDO = col;
 	ROUGHNESS = mix(0.20, 0.36, depth_t);
@@ -378,7 +384,7 @@ void fragment() {
 	ALPHA = clamp(mix(0.74, 1.0, smoothstep(0.0, 0.35, max(depth_t, fres * 0.50))) + foam * 0.14, 0.0, 1.0);
 	// Ambient light is disabled below (SDFGI cascade boundaries were painting a
 	// circular dark disc around Bagaholmen), so carry the body colour emissively.
-	EMISSION = col * 0.28;
+	EMISSION = col * mix(0.28, 0.14, horizon);
 
 	vec3 final_n = normalize(mix(n, v_world_normal, top_down * 0.58));
 	NORMAL = normalize((VIEW_MATRIX * vec4(final_n, 0.0)).xyz);
