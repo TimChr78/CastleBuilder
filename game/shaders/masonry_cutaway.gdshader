@@ -755,6 +755,16 @@ vec3 pbr_wall_albedo_for_palette(vec3 wp, vec3 wn) {
 		float lum = dot(a, vec3(0.299, 0.587, 0.114));
 		a = mix(a, vec3(lum), 0.48);
 		a *= vec3(0.90, 0.88, 0.83);
+		// --- Phase 45B: richer per-stone hue variation -------------------
+		// Headland's dressed ashlar was still one flat sandstone tone head-on.
+		// A gentle stone-course swing between warm ochre, buff and cool
+		// weathered grey lets the Headland towers read as authentic multi-tone
+		// quarried stone. The field is stretched 2.2x vertically so it follows
+		// individual courses instead of broad wall bays.
+		float course_hue = fbm3(vec3(wp.x * 0.9, wp.y * 2.2, wp.z * 0.9));
+		vec3 sand_ochre = vec3(1.06, 1.01, 0.92);
+		vec3 sand_grey = vec3(0.92, 0.95, 0.99);
+		a *= mix(sand_grey, sand_ochre, smoothstep(0.34, 0.66, course_hue));
 	}
 	if (material_palette == 1) {
 		// Phase 41A: kill the high-contrast dark flecking on the Baltic keep.
@@ -768,6 +778,26 @@ vec3 pbr_wall_albedo_for_palette(vec3 wp, vec3 wn) {
 		a *= lifted / max(lum, 1e-4);
 		float lum2 = dot(a, vec3(0.299, 0.587, 0.114));
 		a = mix(vec3(lum2), a, 0.82);
+		// --- Phase 45B: calmer, earthier historic Baltic brick -----------
+		// Opus 5.5: the keep still read as saturated orange-red everywhere.
+		// Pull another 24% of the chroma back toward the brick's own luminance
+		// and nudge the hue toward a deeper, earthier medieval kiln-fired
+		// terracotta-red. The result is calmer and more historic up close
+		// without losing the Baltic red identity from the Hero camera.
+		float lum3 = dot(a, vec3(0.299, 0.587, 0.114));
+		a = mix(vec3(lum3), a, 0.76);
+		a *= vec3(0.92, 0.88, 0.84);
+		// Scattered burnt dark-clinker headers. The field is stretched 5x in Y
+		// so the clinker batches follow whole courses/headers instead of
+		// dotting individual bricks like noise.
+		float clinker = smoothstep(0.56, 0.68, fbm3(vec3(wp.x * 2.2, wp.y * 5.0, wp.z * 2.2)));
+		if (clinker > 0.001) {
+			// Charred umber hue, renormalised so a clinker header lands ~22%
+			// darker than its neighbours instead of collapsing to black.
+			vec3 charred = a * vec3(0.58, 0.50, 0.45);
+			charred *= 0.78 / max(dot(vec3(0.58, 0.50, 0.45), vec3(0.299, 0.587, 0.114)), 1e-3);
+			a = mix(a, charred, clinker);
+		}
 	}
 	return a;
 }
@@ -1865,6 +1895,29 @@ void fragment() {
 			0.58, 0.86, fbm3(wpave * 2.9 + vec3(3.1, 0.7, 8.3))
 		) * joint;
 		pave = mix(pave, vec3(0.11, 0.16, 0.07), moss_specks * 0.45);
+		// --- Phase 45B: irregular flagstone joints & crevice moss ---------
+		// The staggered grid above still left wall-walk tops reading a little
+		// flat from a standing eye height. A pair of fast sine fields (one per
+		// world axis) lays faint cross-joints across the deck; each is broken
+		// and widened by its own coarse noise, so the paving reads hand-cut and
+		// centuries old instead of a perfect grid. walk_pave is already gated to
+		// upward-facing stone (normal.y > 0.72) and off for roofs/slate.
+		float crack_noise = fbm3(wpave * 0.75 + vec3(2.3, 4.1, 7.9));
+		float crack_field = min(abs(sin(wpave.x * 3.14)), abs(sin(wpave.z * 3.14)));
+		float crack = 1.0 - smoothstep(
+			0.0, 0.05 + 0.05 * crack_noise + joint_px, crack_field
+		);
+		// Break the lines into uneven stubs rather than continuous seams.
+		crack *= smoothstep(0.34, 0.72, crack_noise);
+		// Band-limit with the existing pixel footprint: no hero-distance shimmer.
+		crack *= 1.0 - smoothstep(0.30, 0.75, joint_px);
+		pave *= 1.0 - crack * 0.30;
+		// Small damp moss pockets gather in the same cracks through summer and
+		// die back once frost returns, so cold decks never glow green.
+		float crack_moss = crack
+			* smoothstep(0.52, 0.78, fbm3(wpave * 2.3 + vec3(9.7, 1.3, 5.1)))
+			* (1.0 - smoothstep(0.05, 0.30, winter_frost));
+		pave = mix(pave, vec3(0.05, 0.09, 0.025), crack_moss * 0.55);
 		ALBEDO = mix(ALBEDO, pave, walk_pave);
 		ROUGHNESS = mix(ROUGHNESS, 0.88, walk_pave);
 		SPECULAR = mix(SPECULAR, 0.18, walk_pave);

@@ -124,6 +124,11 @@ var _iron_material: StandardMaterial3D
 var _lantern_glass_material: StandardMaterial3D
 var _window_lit_material: StandardMaterial3D
 var _window_dark_material: StandardMaterial3D
+## Phase 45A: matte near-black plaster/stone lining the 0.22 m deep window
+## reveal, so the recess reads as a genuine shadow pocket behind the glazing.
+var _window_recess_material: StandardMaterial3D
+## Phase 45A: dark weathered lead for the hall/keep roof ridge roll.
+var _ridge_lead_material: StandardMaterial3D
 ## Phase 13A: site-matched foundation stone and chimney flue materials. These
 ## depend on the active style, so they are rebuilt whenever the style changes.
 var _plinth_material: StandardMaterial3D
@@ -624,6 +629,7 @@ func rebuild(elements: Array, style_id: String, terrain_mesh: ArrayMesh = null) 
 	_add_wall_buttresses(elements)
 	_add_curtain_wall_coping(elements)
 	_add_edwardian_wall_merlons(elements)
+	_add_baltic_keep_dressing(keeps)
 	_add_keep_plinths(keeps, style_id, terrain_mesh, elements)
 	_add_courtyard_props(elements, towers, keeps, style_id, terrain_mesh)
 	# Phase 12C lived-in architecture: warm wrought-iron torches flanking the
@@ -1248,7 +1254,69 @@ func _add_keep_roof(keep: Dictionary, index: int, terrain_mesh: ArrayMesh = null
 	_add_mesh_instance(
 		root, soffit, _timber_dark_material, Vector3(0.0, -0.01, 0.0), "RoofSoffit", false
 	)
+	# Phase 45A: dark lead ridge roll plus weathered oak eaves fascia so the
+	# roof-to-wall junction reads as genuinely constructed, not a naked wedge.
+	_add_roof_ridge_and_fascia(root, outer_w, outer_d, roof_height)
 	return root.position.y + roof_height
+
+
+## Phase 45A: ridge roll and eaves fascia shared by hipped keep/great-hall
+## roofs. The octagonal lead roll caps the peak along the long ridge axis and
+## the four dark-oak fascia strips hold a 0.18 m eaves overhang line.
+func _add_roof_ridge_and_fascia(
+	root: Node3D, width: float, depth: float, roof_height: float
+) -> void:
+	var long_x := width >= depth
+	var roll_length := absf(width - depth) + 0.60
+	var roll := CylinderMesh.new()
+	roll.top_radius = 0.115
+	roll.bottom_radius = 0.115
+	roll.height = roll_length
+	roll.radial_segments = 8
+	roll.rings = 1
+	var roll_node := _add_mesh_instance(
+		root,
+		roll,
+		_ridge_lead_material,
+		Vector3(0.0, roof_height - 0.015, 0.0),
+		"RidgeRoll",
+		true
+	)
+	if not long_x:
+		roll_node.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+	# Ridge end stops close the roll against the hips.
+	for side in [-1.0, 1.0]:
+		var stop := BoxMesh.new()
+		stop.size = Vector3(0.30, 0.20, 0.30)
+		var stop_pos := Vector3(
+			side * (roll_length * 0.5 - 0.10), roof_height - 0.06, 0.0
+		)
+		if not long_x:
+			stop_pos = Vector3(0.0, roof_height - 0.06, side * (roll_length * 0.5 - 0.10))
+		_add_mesh_instance(root, stop, _ridge_lead_material, stop_pos, "RidgeStop", true)
+
+	# Weathered dark-oak bargeboard fascia along all four eaves, projecting a
+	# subtle 0.18 m past the roof edge.
+	var fascia_long := BoxMesh.new()
+	fascia_long.size = Vector3(width + 0.36, 0.22, 0.11)
+	_add_mesh_instance(
+		root, fascia_long, _timber_dark_material,
+		Vector3(0.0, -0.05, depth * 0.5 + 0.095), "Bargeboard", true
+	)
+	_add_mesh_instance(
+		root, fascia_long, _timber_dark_material,
+		Vector3(0.0, -0.05, -depth * 0.5 - 0.095), "Bargeboard", true
+	)
+	var fascia_short := BoxMesh.new()
+	fascia_short.size = Vector3(0.11, 0.22, depth + 0.36)
+	_add_mesh_instance(
+		root, fascia_short, _timber_dark_material,
+		Vector3(width * 0.5 + 0.095, -0.05, 0.0), "Bargeboard", true
+	)
+	_add_mesh_instance(
+		root, fascia_short, _timber_dark_material,
+		Vector3(-width * 0.5 - 0.095, -0.05, 0.0), "Bargeboard", true
+	)
 
 
 ## Highest terrain vertex under a keep footprint, in world Y. Falls back to the
@@ -3008,6 +3076,7 @@ func _make_window_kit() -> Dictionary:
 	shutter.size = Vector3(0.34, 1.05, 0.06)
 	return {
 		"frame": _build_window_frame_mesh(),
+		"recess": _build_window_recess_mesh(),
 		"pane": pane,
 		"cross": _build_mullion_cross_mesh(0.56, 1.05, 0.05),
 		"shutter": shutter,
@@ -3028,11 +3097,25 @@ func _add_window_assembly(
 	_detail_nodes.append(root)
 
 	var glass: Material = _window_lit_material if lit else _window_dark_material
-	_add_mesh_instance(root, kit["frame"], _stone_material, Vector3.ZERO, "Frame", true)
-	# Recessed pane sits behind the jamb faces so the glazing reads as inset.
-	_add_mesh_instance(root, kit["pane"], glass, Vector3(0.0, 0.0, 0.015), "Pane", false)
+	# Phase 45A: the dressed surround uses the weathered sandstone/limestone
+	# family (never the flat untextured pale `_stone_material`).
+	var surround: Material = _limestone_material
+	if surround == null:
+		surround = _coping_material
+	if surround == null:
+		surround = _stone_material
+	_add_mesh_instance(root, kit["frame"], surround, Vector3.ZERO, "Frame", true)
+	# Phase 45A: 0.22 m deep dark interior shadow box behind the glazing so the
+	# window is a real hole in the wall, not a pane stuck on the face.
 	_add_mesh_instance(
-		root, kit["cross"], _timber_dark_material, Vector3(0.0, 0.0, 0.07), "Mullions", false
+		root, kit["recess"], _window_recess_material, Vector3.ZERO, "ShadowBox", false
+	)
+	# Glass sits just proud of the solid wall face (+0.025 m) so flat square
+	# tower masonry never occludes it, while remaining recessed 11-14 cm behind
+	# the projecting stone jambs, sill and lintel hood for a deep reveal shadow.
+	_add_mesh_instance(root, kit["pane"], glass, Vector3(0.0, 0.0, 0.025), "Pane", false)
+	_add_mesh_instance(
+		root, kit["cross"], _timber_dark_material, Vector3(0.0, 0.0, 0.055), "Mullions", false
 	)
 	if shutters:
 		for side in [-1.0, 1.0]:
@@ -3050,16 +3133,25 @@ func _add_window_assembly(
 ## Dressed stone surround for one arched window: shared by every window.
 ## Rear embedment is capped at 0.24 m (-Z) so windows embed cleanly into curved
 ## and battered masonry without ever punching through 0.60 m domestic walls.
+## Phase 45A: a 0.16 m proud weathered sill, a 0.14 m proud lintel hood and a
+## 0.22 m deep lined reveal give every opening a real shadow pocket.
 func _build_window_frame_mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	# Projecting stone sill embedded cleanly into the wall (-0.24..+0.12).
-	_append_box(st, Vector3(0.0, -0.605, -0.06), Vector3(0.86, 0.16, 0.36))
-	# Left/right stone jambs (-0.24..+0.08).
-	_append_box(st, Vector3(-0.38, 0.0, -0.08), Vector3(0.14, 1.32, 0.32))
-	_append_box(st, Vector3(0.38, 0.0, -0.08), Vector3(0.14, 1.32, 0.32))
-	# Thin recessed reveal backing directly behind the glass pane (-0.10..-0.01).
-	_append_box(st, Vector3(0.0, 0.05, -0.055), Vector3(0.72, 1.30, 0.09))
+	# Projecting weathered sill, 0.16 m proud of the wall face (front +0.16,
+	# rear embedded -0.24).
+	_append_box(st, Vector3(0.0, -0.615, -0.04), Vector3(0.94, 0.18, 0.40))
+	# Small drip chamfer under the sill nosing softens the underside.
+	_append_box(st, Vector3(0.0, -0.705, -0.06), Vector3(0.86, 0.05, 0.34))
+	# Left/right dressed jambs (-0.24..+0.08).
+	_append_box(st, Vector3(-0.38, 0.0, -0.08), Vector3(0.14, 1.36, 0.32))
+	_append_box(st, Vector3(0.38, 0.0, -0.08), Vector3(0.14, 1.36, 0.32))
+	# Lined reveal returns running 0.22 m back from the jamb face so the
+	# opening has real top/bottom/cheek surfaces instead of a flat backing.
+	_append_box(st, Vector3(-0.315, 0.0, -0.09), Vector3(0.05, 1.20, 0.30))
+	_append_box(st, Vector3(0.315, 0.0, -0.09), Vector3(0.05, 1.20, 0.30))
+	_append_box(st, Vector3(0.0, 0.58, -0.09), Vector3(0.68, 0.05, 0.30))
+	_append_box(st, Vector3(0.0, -0.58, -0.09), Vector3(0.68, 0.05, 0.30))
 	# Semicircular arch of five dressed voussoirs over the pane head (-0.24..+0.08).
 	for i in range(5):
 		var a := PI * float(i) / 4.0
@@ -3069,6 +3161,20 @@ func _build_window_frame_mesh() -> ArrayMesh:
 			Vector3(0.22, 0.20, 0.32),
 			a - PI * 0.5
 		)
+	# Projecting lintel hood above the arch: 0.14 m proud, 0.38 m deep.
+	_append_box(st, Vector3(0.0, 1.04, -0.05), Vector3(1.00, 0.16, 0.38))
+	_append_box(st, Vector3(0.0, 1.135, -0.08), Vector3(0.90, 0.04, 0.30))
+	st.generate_tangents()
+	return st.commit()
+
+
+## Phase 45A: the dark back plate of the 0.22 m deep window recess, sitting just
+## in front of the frame's rear embedment limit so it never pokes through the
+## wall. The pane floats 0.09 m in front of it for a convincing shadow depth.
+func _build_window_recess_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_append_box(st, Vector3(0.0, 0.0, 0.012), Vector3(0.66, 1.26, 0.02))
 	st.generate_tangents()
 	return st.commit()
 
@@ -3499,6 +3605,133 @@ func _add_edwardian_wall_merlons(elements: Array) -> void:
 		segment_index += 1
 
 
+## Phase 45A: Baltic Keep dressed-stone dressings. Alternating quoins wrap all
+## four vertical corners (0.55 / 0.36 m blocks, 0.06 m proud), a projecting
+## string-course band sits under the parapet, and every core-built merlon gets
+## a chamfered weathered capstone so the skyline reads as dressed stonework.
+func _add_baltic_keep_dressing(keeps: Array) -> void:
+	if _style_id != "baltic_brick" or keeps.is_empty():
+		return
+	var stone: Material = _limestone_material
+	if stone == null:
+		stone = _coping_material
+	if stone == null:
+		return
+	for ki in range(keeps.size()):
+		var keep: Dictionary = keeps[ki]
+		var centre: Vector2 = keep["centre"]
+		var base_y := float(keep.get("base_y", 0.0))
+		var height := maxf(float(keep.get("height", 10.0)), 2.5)
+		var width := maxf(float(keep.get("width", 12.0)), 2.0)
+		var depth := maxf(float(keep.get("depth", 10.0)), 2.0)
+		var yaw := float(keep.get("yaw", 0.0))
+		var batter := maxf(float(keep.get("batter", 0.0)), 0.0)
+		var root := Node3D.new()
+		root.name = "BalticKeepDressing_%d" % ki
+		root.position = Vector3(centre.x, base_y, centre.y)
+		root.rotation.y = yaw
+		add_child(root)
+		_detail_nodes.append(root)
+
+		# --- Alternating dressed-stone corner quoins -------------------------
+		var quoin_st := SurfaceTool.new()
+		quoin_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var corners := [[1.0, 1.0], [-1.0, 1.0], [-1.0, -1.0], [1.0, -1.0]]
+		var half_w := width * 0.5
+		var half_d := depth * 0.5
+		for ci in range(corners.size()):
+			var sx := float(corners[ci][0])
+			var sz := float(corners[ci][1])
+			var y := 1.90
+			var block_index := 0
+			while y < height - 0.30:
+				var block_h := 0.55 if (block_index + ci) % 2 == 0 else 0.36
+				if y + block_h > height - 0.28:
+					block_h = height - 0.28 - y
+				if block_h < 0.14:
+					break
+				# Track the keep's inward batter so upper quoins stay seated.
+				var t := clampf((y + block_h * 0.5) / height, 0.0, 1.0)
+				var hw := maxf(half_w - batter * t * 0.5, 0.4)
+				var hd := maxf(half_d - batter * t * 0.5, 0.4)
+				_append_box(
+					quoin_st,
+					Vector3(sx * (hw - 0.25), y + block_h * 0.5, sz * (hd - 0.25)),
+					Vector3(0.62, block_h - 0.012, 0.62)
+				)
+				y += block_h
+				block_index += 1
+		_add_mesh_instance(
+			root, quoin_st.commit(), stone, Vector3.ZERO, "CornerQuoins", true
+		)
+
+		# --- Projecting string course right beneath the battlements ----------
+		var top_inset := batter * 0.5
+		var band_half_w := maxf(half_w - top_inset, 0.4)
+		var band_half_d := maxf(half_d - top_inset, 0.4)
+		_add_mesh_instance(
+			root,
+			_build_rect_belt_course_mesh(
+				band_half_w * 2.0, band_half_d * 2.0,
+				0.24, 0.12, 0.05, band_half_w + 0.02, band_half_d + 0.02
+			),
+			stone,
+			Vector3(0.0, height - 0.30, 0.0),
+			"ParapetStringCourse",
+			true
+		)
+
+		# --- Chamfered capstones over the core-built parapet merlons ---------
+		var thickness := clampf(float(keep.get("thickness", 0.6)), 0.30, 0.70)
+		var merlon_h := clampf(height / 18.0, 0.70, 1.40)
+		var merlon_w := 1.15
+		var merlon_d := thickness
+		var step := merlon_w + 0.80
+		var cap_st := SurfaceTool.new()
+		cap_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var cap_y := height + merlon_h
+		for side in range(4):
+			var span := band_half_w if side < 2 else band_half_d
+			var start := -span + merlon_w * 0.5 + 0.20
+			var end := span - merlon_w * 0.5 - 0.20
+			var centre_pos := start
+			while centre_pos <= end:
+				var up_pos := Vector3.ZERO
+				var cap_size := Vector3.ZERO
+				match side:
+					0:  # north (+Z)
+						up_pos = Vector3(
+							centre_pos, cap_y + 0.05, band_half_d - merlon_d * 0.5
+						)
+						cap_size = Vector3(merlon_w + 0.12, 0.10, merlon_d + 0.08)
+					1:  # south (-Z)
+						up_pos = Vector3(
+							centre_pos, cap_y + 0.05, -band_half_d + merlon_d * 0.5
+						)
+						cap_size = Vector3(merlon_w + 0.12, 0.10, merlon_d + 0.08)
+					2:  # east (+X)
+						up_pos = Vector3(
+							band_half_w - merlon_d * 0.5, cap_y + 0.05, centre_pos
+						)
+						cap_size = Vector3(merlon_d + 0.08, 0.10, merlon_w + 0.12)
+					_:  # west (-X)
+						up_pos = Vector3(
+							-band_half_w + merlon_d * 0.5, cap_y + 0.05, centre_pos
+						)
+						cap_size = Vector3(merlon_d + 0.08, 0.10, merlon_w + 0.12)
+				# Broad lower lip plus a smaller upper stone = chamfered cap.
+				_append_box(cap_st, up_pos, cap_size)
+				_append_box(
+					cap_st,
+					up_pos + Vector3(0.0, 0.075, 0.0),
+					Vector3(cap_size.x - 0.10, 0.05, cap_size.z - 0.10)
+				)
+				centre_pos += step
+		_add_mesh_instance(
+			root, cap_st.commit(), stone, Vector3.ZERO, "MerlonCaps", true
+		)
+
+
 ## Phase 13A: site-matched foundation stone. The old pale near-white collar read
 ## as a bright skirt pasted onto the Welsh sandstone keep; this warm weathered
 ## fieldstone sits into each site's masonry palette.
@@ -3570,6 +3803,20 @@ func _add_keep_plinths(
 			"Plinth",
 			true
 		)
+		# Phase 45A: dressed chamfered belt-course collar (0.20 m tall, 0.11 m
+		# proud) caps the flared skirt where it meets the vertical keep wall, so
+		# the horizontal plinth seam reads as deliberate Edwardian stonework.
+		_add_mesh_instance(
+			root,
+			_build_rect_belt_course_mesh(
+				width + 0.10, depth + 0.10, 0.20, 0.11, 0.045,
+				width * 0.5 + 0.02, depth * 0.5 + 0.02
+			),
+			_limestone_material,
+			Vector3(0.0, 1.795, 0.0),
+			"PlinthBeltCourse",
+			true
+		)
 
 	# Phase 8B / Phase 13A: round drums and gatehouse drums get a battered
 	# cylindrical plinth; square towers get a rectangular battered plinth rotated
@@ -3602,6 +3849,30 @@ func _add_keep_plinths(
 			"DrumPlinth",
 			true
 		)
+		# Phase 45A: the same dressed belt-course collar, 0.11 m proud of the
+		# plinth crown, hides the horizontal seam where the flared drum plinth
+		# meets the vertical tower shaft in Headland Close-up.
+		if plan == "square":
+			_add_mesh_instance(
+				root,
+				_build_rect_belt_course_mesh(
+					radius * 2.0 + 0.10, radius * 2.0 + 0.10, 0.20, 0.11, 0.045,
+					radius + 0.02, radius + 0.02
+				),
+				_limestone_material,
+				Vector3(0.0, 2.195, 0.0),
+				"PlinthBeltCourse",
+				true
+			)
+		else:
+			_add_mesh_instance(
+				root,
+				_build_round_belt_course_mesh(radius + 0.42, radius + 0.02, 0.20, 0.11, 0.05),
+				_limestone_material,
+				Vector3(0.0, 2.995, 0.0),
+				"PlinthBeltCourse",
+				true
+			)
 
 
 ## Tower and gatehouse drum footprints used for the battered plinths. Each entry
@@ -3749,6 +4020,159 @@ func _build_round_plinth_mesh(
 			st, bottom_centre, bottom[s], bottom[nxt], Vector3.DOWN,
 			Color(0.90, 0.90, 0.90), Color(0.90, 0.90, 0.90), Color(0.90, 0.90, 0.90)
 		)
+	st.generate_tangents()
+	return st.commit()
+
+
+## Phase 45A: a 24-sided chamfered stone belt-course collar. `base_radius` is
+## the plinth crown it sits on, `inner_radius` the tower shaft it abuts; the
+## band projects `proud` beyond the crown and chamfers back at top and bottom.
+func _build_round_belt_course_mesh(
+	base_radius: float, inner_radius: float, height: float, proud: float, chamfer: float
+) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var sides := 24
+	var r_base := maxf(base_radius, 0.3)
+	var r_inner := clampf(inner_radius, 0.1, r_base - 0.03)
+	var r_mid := r_base + maxf(proud, 0.01)
+	var r_low := r_base + maxf(proud, 0.01) * 0.55
+	var h := maxf(height, 0.08)
+	var c := clampf(chamfer, 0.005, h * 0.45)
+	var rings: Array = [
+		Vector2(r_low, 0.0),
+		Vector2(r_mid, c),
+		Vector2(r_mid, h - c),
+		Vector2(r_low, h),
+	]
+	for ri in range(rings.size() - 1):
+		var low: Vector2 = rings[ri]
+		var high: Vector2 = rings[ri + 1]
+		var dy := maxf(high.y - low.y, 1e-4)
+		var slope := (low.x - high.x) / dy
+		for s in range(sides):
+			var nxt := (s + 1) % sides
+			var a0 := TAU * float(s) / float(sides)
+			var a1 := TAU * float(nxt) / float(sides)
+			var mid_angle := TAU * (float(s) + 0.5) / float(sides)
+			var dir := Vector3(cos(mid_angle), 0.0, sin(mid_angle))
+			var normal := Vector3(dir.x, slope, dir.z).normalized()
+			var shade := 0.97 if s % 2 == 0 else 1.0
+			var colour := Color(shade, shade, shade)
+			var l0 := Vector3(cos(a0) * low.x, low.y, sin(a0) * low.x)
+			var l1 := Vector3(cos(a1) * low.x, low.y, sin(a1) * low.x)
+			var u0 := Vector3(cos(a0) * high.x, high.y, sin(a0) * high.x)
+			var u1 := Vector3(cos(a1) * high.x, high.y, sin(a1) * high.x)
+			_add_outward_tri(st, l0, u0, l1, normal, colour, colour, colour)
+			_add_outward_tri(st, l1, u0, u1, normal, colour, colour, colour)
+	# Dress the visible top ring back to the tower shaft.
+	var top_radius: float = rings[rings.size() - 1].x
+	var top_y: float = rings[rings.size() - 1].y
+	for s in range(sides):
+		var nxt := (s + 1) % sides
+		var a0 := TAU * float(s) / float(sides)
+		var a1 := TAU * float(nxt) / float(sides)
+		var o0 := Vector3(cos(a0) * top_radius, top_y, sin(a0) * top_radius)
+		var o1 := Vector3(cos(a1) * top_radius, top_y, sin(a1) * top_radius)
+		var i0 := Vector3(cos(a0) * r_inner, top_y, sin(a0) * r_inner)
+		var i1 := Vector3(cos(a1) * r_inner, top_y, sin(a1) * r_inner)
+		_add_outward_tri(
+			st, o0, o1, i0, Vector3.UP,
+			Color(1.02, 1.02, 1.02), Color(1.02, 1.02, 1.02), Color(1.02, 1.02, 1.02)
+		)
+		_add_outward_tri(
+			st, o1, i1, i0, Vector3.UP,
+			Color(1.02, 1.02, 1.02), Color(1.02, 1.02, 1.02), Color(1.02, 1.02, 1.02)
+		)
+	st.generate_tangents()
+	return st.commit()
+
+
+## Phase 45A: rectangular chamfered belt-course band for keeps and square
+## towers. `inner_half_*` is the masonry face the band abuts; the top annulus is
+## dressed back to it so no hollow shell edge is ever visible.
+func _build_rect_belt_course_mesh(
+	base_width: float,
+	base_depth: float,
+	height: float,
+	proud: float,
+	chamfer: float,
+	inner_half_w: float,
+	inner_half_d: float
+) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var bw := maxf(base_width, 0.6) * 0.5
+	var bd := maxf(base_depth, 0.6) * 0.5
+	var p := maxf(proud, 0.01)
+	var h := maxf(height, 0.08)
+	var c := clampf(chamfer, 0.005, h * 0.45)
+	var iw := clampf(inner_half_w, 0.1, bw - 0.03)
+	var id := clampf(inner_half_d, 0.1, bd - 0.03)
+	# (half_w, half_d, y) for the chamfered outer profile.
+	var rings: Array = [
+		Vector3(bw + p * 0.55, bd + p * 0.55, 0.0),
+		Vector3(bw + p, bd + p, c),
+		Vector3(bw + p, bd + p, h - c),
+		Vector3(bw + p * 0.55, bd + p * 0.55, h),
+	]
+	for ri in range(rings.size() - 1):
+		var low: Vector3 = rings[ri]
+		var high: Vector3 = rings[ri + 1]
+		var dy := maxf(high.z - low.z, 1e-4)
+		var sx := (low.x - high.x) / dy
+		var sz := (low.y - high.y) / dy
+		var shade := 0.97 if ri % 2 == 0 else 1.0
+		var colour := Color(shade, shade, shade)
+		# +X / -X faces.
+		_add_flat_quad(
+			st,
+			Vector3(low.x, low.z, -low.y), Vector3(low.x, low.z, low.y),
+			Vector3(high.x, high.z, high.y), Vector3(high.x, high.z, -high.y),
+			Vector3(1.0, sx, 0.0).normalized()
+		)
+		_add_flat_quad(
+			st,
+			Vector3(-low.x, low.z, low.y), Vector3(-low.x, low.z, -low.y),
+			Vector3(-high.x, high.z, -high.y), Vector3(-high.x, high.z, high.y),
+			Vector3(-1.0, sx, 0.0).normalized()
+		)
+		# +Z / -Z faces.
+		_add_flat_quad(
+			st,
+			Vector3(low.x, low.z, low.y), Vector3(-low.x, low.z, low.y),
+			Vector3(-high.x, high.z, high.y), Vector3(high.x, high.z, high.y),
+			Vector3(0.0, sz, 1.0).normalized()
+		)
+		_add_flat_quad(
+			st,
+			Vector3(-low.x, low.z, -low.y), Vector3(low.x, low.z, -low.y),
+			Vector3(high.x, high.z, -high.y), Vector3(-high.x, high.z, -high.y),
+			Vector3(0.0, sz, -1.0).normalized()
+		)
+	# Top annulus dressed back to the wall footprint.
+	var top: Vector3 = rings[rings.size() - 1]
+	var up := Vector3.UP
+	_add_flat_quad(
+		st,
+		Vector3(-top.x, top.z, top.y), Vector3(top.x, top.z, top.y),
+		Vector3(iw, top.z, id), Vector3(-iw, top.z, id), up
+	)
+	_add_flat_quad(
+		st,
+		Vector3(top.x, top.z, -top.y), Vector3(-top.x, top.z, -top.y),
+		Vector3(-iw, top.z, -id), Vector3(iw, top.z, -id), up
+	)
+	_add_flat_quad(
+		st,
+		Vector3(top.x, top.z, top.y), Vector3(top.x, top.z, -top.y),
+		Vector3(iw, top.z, -id), Vector3(iw, top.z, id), up
+	)
+	_add_flat_quad(
+		st,
+		Vector3(-top.x, top.z, -top.y), Vector3(-top.x, top.z, top.y),
+		Vector3(-iw, top.z, id), Vector3(-iw, top.z, -id), up
+	)
 	st.generate_tangents()
 	return st.commit()
 
@@ -4407,21 +4831,33 @@ func _ensure_materials() -> void:
 		# Phase 35B: real medieval windows in daylight are dark leaded glass, not
 		# glowing yellow bulbs. Deep near-black glass with a faint warm candle
 		# depth inside, plus a subtle metallic sky glint on the panes.
+		# Phase 45A: metalness/specular pulled right down so a low sun can no
+		# longer turn the panes into blown-out white mirrors.
 		_window_lit_material = StandardMaterial3D.new()
-		_window_lit_material.albedo_color = Color(0.14, 0.13, 0.12)
-		_window_lit_material.roughness = 0.18
-		_window_lit_material.metallic = 0.15
+		_window_lit_material.albedo_color = Color(0.10, 0.09, 0.075)
+		_window_lit_material.roughness = 0.42
+		_window_lit_material.metallic = 0.04
+		_window_lit_material.metallic_specular = 0.22
 		_window_lit_material.emission_enabled = true
 		_window_lit_material.emission = Color(0.85, 0.62, 0.34)
 		_window_lit_material.emission_energy_multiplier = 0.12
 	if _window_dark_material == null:
-		# Unlit leaded glass in deep shadow: dark, slightly metallic and glossy
-		# so it reads as recessed glazing instead of a painted black rectangle.
+		# Phase 45A: unlit leaded glass is deep matte-ish black-blue, never a
+		# glossy mirror. The old 0.70 metallic specular blew the panes out into
+		# bright white rectangles under raking light.
 		_window_dark_material = StandardMaterial3D.new()
-		_window_dark_material.albedo_color = Color(0.08, 0.11, 0.14)
-		_window_dark_material.roughness = 0.18
-		_window_dark_material.metallic = 0.15
-		_window_dark_material.metallic_specular = 0.70
+		_window_dark_material.albedo_color = Color(0.035, 0.045, 0.06)
+		_window_dark_material.roughness = 0.34
+		_window_dark_material.metallic = 0.05
+		_window_dark_material.metallic_specular = 0.25
+	if _window_recess_material == null:
+		# Phase 45A: the reveal lining sits in its own shadow, so keep it almost
+		# unlit and fully matte; it must never pick up a specular highlight.
+		_window_recess_material = _make_material(Color(0.035, 0.034, 0.032), 0.98, 0.0)
+	if _ridge_lead_material == null:
+		# Phase 45A: weathered dark lead/slate ridge roll capping the roof peak.
+		_ridge_lead_material = _make_material(Color(0.15, 0.17, 0.19), 0.68, 0.18)
+		_ridge_lead_material.metallic_specular = 0.38
 	# Phase 14A: re-apply the shared ashlar relief after a fresh material build.
 	_apply_stone_textures()
 
