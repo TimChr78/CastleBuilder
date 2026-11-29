@@ -635,10 +635,40 @@ void fragment() {
 			* smoothstep(0.0, 0.12, path_u)
 			* (1.0 - smoothstep(0.88, 1.0, path_u))
 			* smoothstep(0.3, 0.7, grass_mask);
-		// Compacted warm sandy-ochre earth and gravel, mottled with grit.
-		vec3 path_earth = vec3(0.26, 0.20, 0.12)
-			* (0.85 + 0.30 * tri_noise(wp, n, 1.8, 2.5));
+		// Phase 42C: authentic warm sandy-ochre packed earth with fine
+		// trampled grit/pebble grain instead of a smooth untextured strip.
+		float path_grit = tri_noise(wp, n, 3.8, 3.0);
+		float path_pebble = fbm2(wp.xz * 1.6 + vec2(6.3, 2.7));
+		vec3 path_earth = vec3(0.32, 0.26, 0.17);
+		path_earth *= 0.80 + 0.34 * path_grit;
+		// Cool grey pebble scuff scattered through the warm earth.
+		path_earth = mix(
+			path_earth,
+			vec3(0.24, 0.22, 0.19),
+			smoothstep(0.52, 0.86, path_pebble) * 0.30
+		);
+		// Slightly darker, damper wheel/foot ruts worn down the centre tread,
+		// broken up along the track so they never read as painted lines.
+		float rut_line = abs(abs(pd) - 0.40);
+		float rut_field = fbm2(wp.xz * 0.85 + vec2(31.0, 7.0));
+		float rut = (1.0 - smoothstep(0.06, 0.28, rut_line))
+			* smoothstep(0.30, 0.62, rut_field + 0.18);
+		path_earth *= 1.0 - rut * 0.20;
+		// Ragged feathered verge: near the edge the mask breaks up per grain so
+		// stray turf survives into the track instead of a smooth cut line.
+		float path_edge = smoothstep(1.0, 1.8, pd) * (1.0 - smoothstep(2.2, 2.8, pd));
+		path_mask *= 1.0 - path_edge
+			* smoothstep(0.52, 0.84, tri_noise(wp, n, 4.6, 2.0)) * 0.55;
 		grass = mix(grass, path_earth, path_mask * 0.78);
+
+		// Phase 42C: weathered coastal soil and scree grit right on the cliff
+		// shoulders, where the meadow (slope ~0.22) rolls over toward the steep
+		// cliff (~0.42). Breaks up the clean green bevel at the headland edge.
+		float lip_band = smoothstep(0.22, 0.42, slope) * (1.0 - smoothstep(0.50, 0.70, slope));
+		float lip_grit = smoothstep(0.34, 0.72, tri_noise(wp, n, 2.6, 3.0));
+		vec3 lip_earth = vec3(0.24, 0.21, 0.16)
+			* (0.82 + 0.36 * tri_noise(wp, n, 4.2, 3.0));
+		grass = mix(grass, lip_earth, lip_band * lip_grit * 0.55);
 	}
 
 	vec3 albedo = grass;
@@ -778,8 +808,13 @@ void fragment() {
 		// south-east apron down to the south dock is therefore snow-covered, and
 		// only truly steep vertical crags (n.y < ~0.36) stay dark exposed granite.
 		// The snow line is noise-modulated so it stays ragged, never a contour.
-		float snow_edge = 0.30 + (snow_field - 0.5) * 0.12;
-		float snow_up = smoothstep(snow_edge - 0.10, snow_edge + 0.22, n.y);
+		// Phase 42C: the lower snow line and wider ramp carry the Winter blanket
+		// further down moderate-to-steep slopes, so Bohus's south-east gravel
+		// approach drifts naturally from the plateau rim down toward the dock
+		// instead of stopping sharply at the rim, while dark jagged granite
+		// crags still poke through.
+		float snow_edge = 0.22 + (snow_field - 0.5) * 0.14;
+		float snow_up = smoothstep(snow_edge - 0.12, snow_edge + 0.20, n.y);
 		float snow_alt = smoothstep(shore_height + 0.3, shore_height + 1.8, wp.y);
 		float drift = 0.88 + 0.12 * snow_field;
 		snow_mask = clamp(snow_up * snow_alt * drift * snow_cover, 0.0, 1.0);
@@ -801,10 +836,12 @@ void fragment() {
 			bank_low * 0.30 * snow_cover * smoothstep(0.45, 0.75, bank_field)
 		);
 
-		// Wind-blown snow dusting on the steep crag flank so the island crag is
-		// not a bare grey cone beneath the white plateau.
-		float dust = 0.34 * snow_cover * smoothstep(0.18, 0.58, n.y)
-			* smoothstep(shore_height + 1.5, shore_height + 5.0, wp.y);
+		// Wind-blown snow dusting on the steep crag flank and the south-east
+		// approach slope so the island crag is not a bare grey cone beneath the
+		// white plateau; the snow_field modulation keeps the drift ragged.
+		float dust = 0.52 * snow_cover * smoothstep(0.14, 0.52, n.y)
+			* smoothstep(shore_height + 1.5, shore_height + 5.0, wp.y)
+			* (0.55 + 0.45 * snow_field);
 		albedo = mix(albedo, vec3(0.86, 0.90, 0.95), dust);
 	}
 

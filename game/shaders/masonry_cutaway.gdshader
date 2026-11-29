@@ -370,18 +370,21 @@ vec3 weathered_stone(vec3 albedo, vec3 wp, vec3 wn, float fresh_lift, out float 
 	float runoff = smoothstep(0.54, 0.78, runoff_field) * (1.0 - clamp(wn.y, 0.0, 1.0));
 	albedo *= 1.0 - runoff * 0.11 * weather;
 
-	// --- Phase 41A: strong, legible rainwater & soot runoff ---------------
-	// Rain sheds off merlons, parapets, copings and window sills in soft
-	// vertical runs. The field is fast in XZ (1.15 cycles/m) and very slow in
-	// Y (0.11), then sharpened, so each run reads as a definite column of
-	// dark rainwater rather than a smeared band. Vertical gating keeps
-	// walkway tops clean. Peaks darken 33% with a cool soot-umber cast at the
-	// default weather, so the streaks are unmistakable from the Close-up
-	// camera while still reading as organic run-off.
-	float streak_n = fbm3(vec3(wp.x * 1.15, wp.y * 0.11, wp.z * 1.15) + vec3(2.7, 8.3, 4.9));
+	// --- Phase 42A: architectural runoff, not parallel bars ---------------
+	// Phase 41A ran one fast-XZ / slow-Y field across whole wall faces, so the
+	// columns came out slightly parallel and read as painted stripes across
+	// blank masonry. A second low-frequency break mask now gates the columns
+	// in horizontal AND vertical patches, so runs vary organically in width
+	// and length like real water shed from copings and sills. Column frequency
+	// is slightly softer (0.95 cycles/m) and peak contrast is dialled back to
+	// ~28% with a warm-neutral soot-umber so the streaks stay unmistakable at
+	// Close-up without ever striping a long uninterrupted wall face.
+	float streak_break = smoothstep(0.42, 0.64, fbm3(wp * 0.28 + vec3(17.3, 4.1, 9.8)));
+	float streak_n = fbm3(vec3(wp.x * 0.95, wp.y * 0.15, wp.z * 0.95) + vec3(2.7, 8.3, 4.9));
 	float streak = smoothstep(0.49, 0.61, streak_n)
+		* streak_break
 		* (1.0 - smoothstep(0.55, 0.90, wn.y));
-	albedo *= mix(vec3(1.0), vec3(0.36, 0.34, 0.31), streak * 0.82 * weather);
+	albedo *= mix(vec3(1.0), vec3(0.46, 0.43, 0.40), streak * 0.72 * weather);
 
 	// Damp dirt band at the foot of the wall, strongest where the wall meets
 	// soil. This is the band that stops the base reading like a clean CAD solid.
@@ -1209,16 +1212,22 @@ void fragment() {
 		albedo = weathered_stone(albedo, wp, wn, fresh_lift, contact_ao, lichen_amt);
 		float roof_dust = 0.0;
 		if (is_roof) {
-			// --- Phase 41A: authentically aged Great Hall slate -----------
-			// Organic charcoal soot washes darken the hand-split slate up to
-			// 30% in broad patches, with olive-ochre lichen gathering stronger
-			// toward the damp lower eaves. Both are multiplicative/linear
-			// values, so pale slate and terracotta darken instead of bleaching.
+			// --- Phase 42A: course-hugging roof moss & soft soot ----------
+			// Phase 41A sampled fbm3(wp * 0.55): ~1.8 m blotches that read as
+			// camouflage patches competing with the slate courses. Fine
+			// multi-scale moss now clings in small pockets along the laps and
+			// lower eaves, so every slate tile stays crisp and legible in the
+			// Keep Close-up. Soot stays a soft broad wash, never a hard mask.
 			float soot = smoothstep(0.46, 0.60, fbm3(wp * 0.24 + vec3(5.3, 2.1, 8.9)));
-			albedo *= mix(1.0, 0.40, soot * 0.78);
+			albedo *= mix(1.0, 0.58, soot * 0.65);
 			float eave_damp = 1.0 - smoothstep(0.0, 6.0, max(wp.y - wet_base_y, 0.0));
-			float lichen_patch = smoothstep(0.49, 0.61, fbm3(wp * 0.55 + vec3(13.1, 4.7, 2.3)))
-				* mix(0.45, 1.0, eave_damp);
+			float moss_fine = fbm3(wp * 1.95 + vec3(13.1, 4.7, 2.3)) * 0.65
+				+ fbm3(wp * 4.4 + vec3(5.2, 9.1, 1.7)) * 0.35;
+			// Eave/lower-slope wetness gates the growth and a subtle shade bias
+			// favours the shaded laps, so moss never blankets the sunlit field.
+			float lichen_patch = smoothstep(0.50, 0.62, moss_fine)
+				* mix(0.45, 1.0, eave_damp)
+				* (1.0 - smoothstep(0.55, 0.95, wn.y) * 0.35);
 			lichen_patch *= 1.0 - smoothstep(0.05, 0.30, winter_frost);
 			albedo = mix(albedo, vec3(0.11, 0.14, 0.045), lichen_patch * 0.58);
 			roof_dust = clamp(soot * 0.7 + lichen_patch, 0.0, 1.0);
@@ -1630,18 +1639,24 @@ void fragment() {
 	albedo = weathered_stone(albedo, wp, wn, fresh_lift, contact_ao, lichen_amt);
 	float roof_dust = 0.0;
 	if (slate > 0.5) {
-		// --- Phase 41A: authentically aged Great Hall slate ---------------
+		// --- Phase 42A: course-hugging roof moss & soft soot ---------------
 		// The Great Hall roofs are drawn by THIS shader (the negative encoded
-		// height roof flag), not copper_roof.gdshader, so the medieval aging
-		// must live here: organic charcoal soot washes darken hand-split slate
-		// up to 30% in broad patches, while olive-ochre lichen gathers on the
-		// damp lower eaves. Both are linear values, so pale slate and the
-		// Bohus terracotta both darken toward aged stone instead of bleaching.
+		// height roof flag), not copper_roof.gdshader, so the roof aging lives
+		// here. Phase 41A sampled fbm3(wp * 0.55): ~1.8 m blotches that read as
+		// camouflage patches competing with the slate courses. Fine multi-scale
+		// moss now clings in small pockets along the laps and lower eaves, so
+		// individual hand-split tiles stay crisp and legible in the Keep
+		// Close-up. Soot remains a soft broad wash rather than a hard mask.
 		float soot = smoothstep(0.46, 0.60, fbm3(wp * 0.24 + vec3(5.3, 2.1, 8.9)));
-		albedo *= mix(1.0, 0.40, soot * 0.78);
+		albedo *= mix(1.0, 0.58, soot * 0.65);
 		float eave_damp = 1.0 - smoothstep(0.0, 6.0, max(wp.y - wet_base_y, 0.0));
-		float lichen_patch = smoothstep(0.49, 0.61, fbm3(wp * 0.55 + vec3(13.1, 4.7, 2.3)))
-			* mix(0.45, 1.0, eave_damp);
+		float moss_fine = fbm3(wp * 1.95 + vec3(13.1, 4.7, 2.3)) * 0.65
+			+ fbm3(wp * 4.4 + vec3(5.2, 9.1, 1.7)) * 0.35;
+		// Eave/lower-slope wetness gates the growth and a subtle shade bias
+		// favours the shaded laps, so moss never blankets the sunlit field.
+		float lichen_patch = smoothstep(0.50, 0.62, moss_fine)
+			* mix(0.45, 1.0, eave_damp)
+			* (1.0 - smoothstep(0.55, 0.95, wn.y) * 0.35);
 		lichen_patch *= 1.0 - smoothstep(0.05, 0.30, winter_frost);
 		albedo = mix(albedo, vec3(0.11, 0.14, 0.045), lichen_patch * 0.58);
 		roof_dust = clamp(soot * 0.7 + lichen_patch, 0.0, 1.0);

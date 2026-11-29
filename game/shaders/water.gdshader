@@ -181,7 +181,11 @@ void fragment() {
 	// real rolling maritime relief all the way to the distant Welsh isles
 	// behind the Headland castle, instead of flattening to flat pale grey.
 	float cam_dist = length(CAMERA_POSITION_WORLD - v_world_pos);
-	float chop_fade = 1.0 - smoothstep(32.0, 110.0, cam_dist);
+	// Phase 42B: the fine wind chop now survives out to ~160 m, so the
+	// overhead Plan Summer river and the near Headland sea keep crisp wavelets
+	// and micro-glints instead of flattening into a milky sheet. Still faded
+	// before it can alias into moire.
+	float chop_fade = 1.0 - smoothstep(48.0, 160.0, cam_dist);
 	float swell_fade = 1.0 - smoothstep(220.0, 700.0, cam_dist);
 	// Broad open-ocean swell: a very low-frequency octave that gives the
 	// Headland sea rolling swells, dark blue troughs and sunlit glints far into
@@ -292,6 +296,22 @@ void fragment() {
 		ice_col = mix(shelf_col, floe_col, floe_sel);
 		ice_mask = clamp(max(shore_ice * 0.88, floe_ice), 0.0, 1.0) * winter_factor;
 	}
+
+	// --- Phase 42B: open-water wind streaks --------------------------------
+	// A broad wind-ruffled streak field plus a finer gust octave modulate the
+	// body colour and roughness of OPEN water only (deep, ice-free pixels).
+	// Plan Summer's river and Headland's open sea therefore vary between calm,
+	// dark slate-teal slicks and slightly brighter wind-ruffled swell instead
+	// of reading as one flat milky sheet. Roughness swings 0.06..0.19 with the
+	// same field below.
+	float wind_streak = fbm2(p * 0.045 + vec2(3.2, 8.7));
+	float wind_fine = fbm2(p * 0.16);
+	float wind_mod = clamp((wind_streak - 0.5) * 1.15 + (wind_fine - 0.5) * 0.55 + 0.5, 0.0, 1.0);
+	float open_water = smoothstep(0.50, 0.92, depth_t) * (1.0 - ice_mask);
+	// +-12% deep slate-teal swell variation: calm slicks read slightly darker
+	// and greener, wind-ruffled patches lift a touch brighter and bluer.
+	vec3 wind_tint = mix(vec3(0.88, 0.95, 1.00), vec3(1.12, 1.07, 1.02), wind_mod);
+	water *= mix(vec3(1.0), wind_tint, open_water);
 
 	// --- Phase 21A: Schlick Fresnel + procedural sky/cloud reflection ----
 	// Real open water is nearly black looking straight down and turns into a
@@ -458,7 +478,15 @@ void fragment() {
 						smoothstep(0.005, 0.08, huv.x) * smoothstep(0.005, 0.08, 1.0 - huv.x)
 						* smoothstep(0.005, 0.08, huv.y) * smoothstep(0.005, 0.08, 1.0 - huv.y);
 					ssr_col = textureLod(screen_tex, huv, 0.65).rgb;
-					ssr_hit = edge_fade;
+					// Phase 42B: hit-confidence fade. A hit landed by the last
+					// steps of the exponential march is the least trustworthy
+					// (coarsest spacing, most smearing), so its reflection
+					// softens by up to 35% toward the procedural sky fallback.
+					// The ice term feathers the blend out near Winter shore-ice
+					// before the hard ice composite below, so shelf edges never
+					// show a broken reflection seam.
+					float step_conf = 1.0 - smoothstep(14.0, 28.0, float(i)) * 0.35;
+					ssr_hit = edge_fade * step_conf * (1.0 - smoothstep(0.0, 0.35, ice_mask));
 				}
 				break;
 			}
@@ -518,10 +546,11 @@ void fragment() {
 	// richer golden sparkle on the open coastal sea, still short of the old
 	// blow-out that turned the east river arm into a white band.
 	glint = clamp(glint, 0.0, 0.30);
-	// Calm overhead plan-view specular so the river never flashes chrome/ice
-	// when viewed nearly straight down, while keeping hero/headland waves crisp.
+	// Phase 42B: overhead views keep ~28% of the glint instead of nearly zero,
+	// so Plan Summer's river shows scattered bright micro-glints on the
+	// wind-rippled surface. The 0.30 clamp still prevents any chrome streak.
 	float top_down = smoothstep(0.28, 0.68, abs(view_dir.y));
-	glint *= (1.0 - top_down * 0.90);
+	glint *= (1.0 - top_down * 0.72);
 	col += sun_color.rgb * glint;
 
 	// Thin, broken shoreline foam. The band is narrow and heavily masked by the
@@ -600,13 +629,20 @@ void fragment() {
 	// into a pale diffuse periwinkle sheet under direct sun.
 	ROUGHNESS = mix(0.05, 0.11, depth_t);
 	ROUGHNESS = mix(ROUGHNESS, 0.05, clamp(glint, 0.0, 0.70));
+	// Phase 42B: open-water wind-ruffle roughness. Calm slicks stay glassy at
+	// 0.06 while wind-ruffled patches rise to 0.19, so the sun catches
+	// different amounts of scatter across one continuous river/sea body.
+	ROUGHNESS = mix(ROUGHNESS, mix(0.06, 0.19, wind_mod), open_water * 0.90);
 	// A faint matte bias remains for steep overhead views, but far short of the
-	// old 0.85 push, so the dark slate body never washes out in Plan view.
-	ROUGHNESS = mix(ROUGHNESS, 0.26, top_down * 0.85);
+	// old 0.85 push, so the wind-rippled dark slate body keeps its crisp
+	// wavelets and micro-glints in Plan view instead of washing out.
+	ROUGHNESS = mix(ROUGHNESS, 0.20, top_down * 0.35);
 	// Phase 37A: matte snowy ice so frosted floes and shelves read crisply
 	// against the dark reflective Winter river instead of glinting like water.
 	ROUGHNESS = mix(ROUGHNESS, 0.78, ice_mask);
-	SPECULAR = mix(0.32, 0.03, top_down);
+	// Phase 42B: a slightly higher overhead specular floor (0.03 -> 0.10) lets
+	// the wind-ripple micro-glints survive the steep Plan Summer down-look.
+	SPECULAR = mix(0.32, 0.10, top_down);
 	SPECULAR = mix(SPECULAR, 0.14, ice_mask);
 	METALLIC = 0.0;
 	// Opaque by 0.35 depth so the stepped underwater terrain mesh edge never
@@ -616,6 +652,10 @@ void fragment() {
 	// circular dark disc around Bagaholmen), so carry the body colour emissively.
 	EMISSION = mix(col * mix(0.28, 0.18, horizon), sky_color.rgb * 0.94, horizon_mist * 0.92);
 
-	vec3 final_n = normalize(mix(n, v_world_normal, top_down * 0.58));
+	// Phase 42B: steep overhead Plan Summer views keep 80% of the animated
+	// ripple normal instead of the old 58% flattening, so the river surface
+	// carries crisp organic multi-scale wavelets and micro-glints across the
+	// whole frame rather than reading as a flat milky sheet.
+	vec3 final_n = normalize(mix(n, v_world_normal, top_down * 0.20));
 	NORMAL = normalize((VIEW_MATRIX * vec4(final_n, 0.0)).xyz);
 }

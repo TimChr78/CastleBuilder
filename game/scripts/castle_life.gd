@@ -38,9 +38,20 @@ const EDWARDIAN_CRIMSON := Color(0.76, 0.11, 0.13)  # vivid crimson
 const EDWARDIAN_GOLD := Color(0.96, 0.78, 0.20)  # royal gold
 const EDWARDIAN_TRIM := Color(0.18, 0.08, 0.07)
 const BALTIC_CREAM := Color(0.875, 0.855, 0.804)  # #DFDACD
-## Subtle soot/age multiplier for dressed coping and merlon limestone so ledges
+## Soot/age multiplier for dressed coping and merlon limestone so ledges
 ## and caps read as weathered medieval stone instead of freshly cut cream.
-const WEATHERED_STONE_TINT := Color(0.88, 0.87, 0.84)
+## Phase 42D: deepened from (0.88, 0.87, 0.84) to a real soot-stone grey so
+## merlon caps and coping trims stop reading as clean flat beige next to the
+## newly grimy weathered walls.
+const WEATHERED_STONE_TINT := Color(0.76, 0.75, 0.72)
+## Phase 42D: the raw 2K sandstone map is a warm orange-tan, while the masonry shader
+## desaturates it 48% toward luminance and lays a warm grey-buff cast over it.
+## This tint reproduces that transformation on the flat-material plinth/merlon
+## map (and a further ~10% linear ground-contact darkening) so the drum plinth
+## transitions into the pale Welsh sandstone tower above without a warm
+## orange-brown seam. Values are the sRGB encoding Godot applies to
+## `albedo_color`, so the result is a warm grey-buff stone, not a blue tint.
+const WELSH_SANDSTONE_RATIO_TINT := Color(0.87, 0.91, 0.99)
 const BALTIC_CRIMSON := Color(0.541, 0.137, 0.137)  # #8A2323
 const BALTIC_FIMBRIATION := Color(0.78, 0.62, 0.28)
 const STONE := Color(0.55, 0.54, 0.50)
@@ -240,12 +251,15 @@ func _apply_pbr_textures() -> void:
 		_limestone_material.normal_texture = limestone_normal
 		_limestone_material.roughness_texture = limestone_rough
 		_limestone_material.roughness = 1.0
-		_limestone_material.normal_scale = 0.72
+		# Phase 42D: stronger relief and slightly finer world-space courses so
+		# every 0.6 m merlon body shows crisp chiselled stone grain instead of
+		# a smooth flat beige block at Keep Close-up distance.
+		_limestone_material.normal_scale = 1.05
 		_limestone_material.normal_enabled = true
 		# The authored normal map already carries the surface relief, so the
 		# coursed-ashlar AO map is switched off to avoid a "+" mortar cross.
 		_limestone_material.ao_enabled = false
-		_limestone_material.uv1_scale = Vector3(0.45, 0.45, 0.45)
+		_limestone_material.uv1_scale = Vector3(0.85, 0.85, 0.85)
 		_limestone_material.uv1_triplanar = true
 		_limestone_material.uv1_world_triplanar = true
 		_limestone_material.uv1_triplanar_sharpness = 12.0
@@ -263,14 +277,17 @@ func _apply_pbr_textures() -> void:
 		# horizontal caps separate from the vertical merlon faces under one sun.
 		# Phase 23B: tighter map scale and stronger relief so every cap shows
 		# unmistakable chiselled grain instead of a flat tan slab.
+		# Phase 42D: relief raised 1.15 -> 1.35 and courses tightened to 0.85
+		# so individual merlon caps and coping stones read crisply next to the
+		# weathered walls under one sun.
 		_coping_material.albedo_texture = limestone_albedo
 		_coping_material.normal_texture = limestone_normal
 		_coping_material.roughness_texture = limestone_rough
 		_coping_material.roughness = 1.0
-		_coping_material.normal_scale = 1.15
+		_coping_material.normal_scale = 1.35
 		_coping_material.normal_enabled = true
 		_coping_material.ao_enabled = false
-		_coping_material.uv1_scale = Vector3(0.75, 0.75, 0.75)
+		_coping_material.uv1_scale = Vector3(0.85, 0.85, 0.85)
 		_coping_material.uv1_triplanar = true
 		_coping_material.uv1_world_triplanar = true
 		_coping_material.uv1_triplanar_sharpness = 12.0
@@ -314,8 +331,15 @@ func _apply_pbr_textures() -> void:
 				# the flared plinth reads as the same stone as the wall above.
 				# Phase 26B: the towers' final tone is the cooler 0.58 grey-buff
 				# at 0.52 course scale, so the plinth matches it seamlessly.
+				# Phase 42D: the flat plinth uses the raw sandstone map, which
+				# is still warm orange-tan — the old (0.58, 0.60, 0.60) tint
+				# only dimmed it, leaving a hard orange-brown horizontal seam
+				# under the pale Welsh tower. The ratio tint reproduces the
+				# masonry shader's 48% desaturation + grey-buff cast, then
+				# darkens ~10% for ground contact. Course scale stays identical
+				# to the wall above so the ashlar courses run straight through.
 				_plinth_material.uv1_scale = Vector3(0.52, 0.52, 0.52)
-				_plinth_material.albedo_color = Color(0.58, 0.60, 0.60)
+				_plinth_material.albedo_color = WELSH_SANDSTONE_RATIO_TINT
 			else:
 				_plinth_material.uv1_scale = Vector3(0.30, 0.30, 0.30)
 				_plinth_material.albedo_color = Color(0.86, 0.86, 0.86)
@@ -3415,8 +3439,10 @@ func _ensure_plinth_material() -> void:
 		return
 	match _style_id:
 		"edwardian_welsh":
-			# Warm weathered Welsh sandstone.
-			_plinth_material = _make_material(Color(0.56, 0.51, 0.42), 0.92, 0.0)
+			# Phase 42D: no-texture fallback stays the pale grey-buff Welsh
+			# sandstone wall tone (8-10% darker for ground contact), never the
+			# old warm orange-brown fieldstone that seamed against the tower.
+			_plinth_material = _make_material(Color(0.53, 0.55, 0.55), 0.92, 0.0)
 			_plinth_material.metallic_specular = 0.28
 		"baltic_brick":
 			# Weathered warm-grey foundation fieldstone.

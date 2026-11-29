@@ -1447,6 +1447,15 @@ func _scatter_grass_carpet(
 		# One slope-aligned orthonormal frame per triangle: the blades then just
 		# rotate around the terrain normal instead of reprojecting a vector.
 		var tri_normal := tri_normals[t]
+		# Phase 42C: ragged, organic cliff lip. Where the meadow shoulders over
+		# toward the headland cliff (normal.y 0.70..0.86) the carpet is
+		# probabilistically thinned and shortened, so it dissolves into coastal
+		# turf and exposed rock instead of ending on a clean tabletop bevel.
+		var lip_keep := 1.0
+		var lip_h := 1.0
+		if coastal and tri_normal.y > 0.70 and tri_normal.y < 0.86:
+			lip_keep = smoothstep(0.70, 0.85, tri_normal.y)
+			lip_h = lerpf(0.55, 1.0, lip_keep)
 		if tri_normal.y < 0.2:
 			tri_normal = up
 		var ref := Vector3(0.0, 0.0, 1.0)
@@ -1496,9 +1505,12 @@ func _scatter_grass_carpet(
 			if circ_list != null:
 				if _excluded_by_circle_cell(px, pz, circ_list, circ_data):
 					continue
-			# Worn sandy footpath on the headland: a clean 1.55 m corridor with
-			# trampled, shortening grass feathering out to 2.8 m, read from the
-			# baked distance field so it costs one bilinear lookup per blade.
+			if lip_keep < 1.0 and rng.randf() > lip_keep:
+				continue
+			# Worn sandy footpath on the headland: only the 0.95 m centre tread
+			# is bare, with a feathered, thinned and shortened verge out to
+			# 2.85 m, read from the baked distance field so it costs one
+			# bilinear lookup per blade.
 			var edge_scale := 1.0
 			if coastal:
 				var fx := px - GRASS_PATH_FIELD_X
@@ -1517,13 +1529,20 @@ func _scatter_grass_carpet(
 						var path_d := lerpf(
 							lerpf(d00, d10, tx), lerpf(d01, d11, tx), tz
 						)
-						if path_d < 1.55:
+						# Phase 42C: only the worn centre tread is a hard cut;
+						# the verge is probabilistically thinned and the
+						# survivors shortened, so stray blades and short tufts
+						# feather naturally into the trampled path.
+						if path_d < 0.95:
 							continue
-						if path_d < 2.8:
-							edge_scale = remap(path_d, 1.55, 2.8, 0.35, 1.0)
+						if path_d < 2.85:
+							var keep_p := smoothstep(0.95, 2.75, path_d)
+							if rng.randf() > keep_p:
+								continue
+							edge_scale = remap(path_d, 0.95, 2.85, 0.28, 1.0)
 			# Knee-high banks against ankle-high glades, so the even carpet still
 			# breathes like real pasture.
-			var h_scale := tri_drift * edge_scale
+			var h_scale := tri_drift * edge_scale * lip_h
 			if tree_cells[cell] > 0:
 				h_scale *= 0.72
 			h_scale *= 0.88 + 0.24 * rng.randf()
