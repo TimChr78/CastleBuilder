@@ -34,10 +34,12 @@ void vertex() {
 	VERTEX.z += bend * 0.45;
 
 	// Fade the whole blade toward its root with distance instead of letting it
-	// pop out of the scatter radius.
+	// pop out of the scatter radius. Phase 13B: blades are also scaled to 0.76
+	// of their authored size so close-up Headland turf reads as delicate meadow
+	// tufts instead of oversized spikes blocking the camera.
 	float cam_dist = length(CAMERA_POSITION_WORLD - world_origin);
 	float dist_scale = 1.0 - smoothstep(fade_near, fade_far, cam_dist);
-	VERTEX *= max(dist_scale, 0.0);
+	VERTEX *= 0.76 * max(dist_scale, 0.0);
 
 	// Upward-biased soft normal: cards blend into the meadow light without
 	// hard dark facets from their intersecting planes.
@@ -53,11 +55,11 @@ void fragment() {
 	vec3 base = pow(max(COLOR.rgb, vec3(0.0)), vec3(2.2));
 #endif
 
-	// Grounded root, sunlit tip: a soft vertical AO/warmth gradient. The root
-	// stays lifted so individual clumps never read as dark flecks against the
-	// sunlit lawn.
+	// Grounded root, sunlit tip: a soft vertical AO/warmth gradient. Phase 13B
+	// lifts the root from 0.80 to 0.64..1.0 so shaded blade bases never crush
+	// to near-black flecks against the sunlit meadow.
 	float tip = clamp(UV.y, 0.0, 1.0);
-	float gradient = mix(0.80, 1.10, tip);
+	float gradient = mix(0.64, 1.0, tip);
 	vec3 albedo = base * gradient;
 	albedo *= mix(vec3(1.0), vec3(1.06, 1.02, 0.92), smoothstep(0.45, 1.0, tip) * 0.5);
 	albedo *= season_tint;
@@ -82,6 +84,18 @@ void fragment() {
 
 	// Luminous sunlit grass glow.
 	BACKLIGHT = ALBEDO * 0.28;
+
+	// Phase 13B: sky-hemisphere fill on shaded grass undersides. Forward+ takes
+	// the full cool green fill so blade backs lit only by the sky never crush to
+	// near-black; Compatibility already receives ambient light, so its emissive
+	// share is scaled down. Both dim in Winter snow so frosted turf does not
+	// glow neon green.
+	float fill_scale = 1.0 - snow_cover * 0.70;
+#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
+	EMISSION = albedo * vec3(0.24, 0.30, 0.18) * 0.55 * fill_scale;
+#else
+	EMISSION = albedo * vec3(0.24, 0.30, 0.18) * fill_scale;
+#endif
 
 	ROUGHNESS = 0.84;
 	SPECULAR = 0.16;

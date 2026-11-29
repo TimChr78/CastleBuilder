@@ -132,14 +132,17 @@ void fragment() {
 			vec3(0.14, 0.15, 0.07),
 			clearing
 		);
-		// Deep, cool pine woodland.
-		autumn_valley = mix(autumn_valley, vec3(0.06, 0.11, 0.05), woodland * 0.85);
+		// Deep, cool pine woodland: the dark conifer belt now holds nearly the
+		// full woodland mask so it reads as grounded Nordic forest rather than
+		// a thin tint over sepia ground.
+		autumn_valley = mix(autumn_valley, vec3(0.06, 0.11, 0.05), woodland * 0.95);
 		// Leftover cool mossy-green hollows along the riverbanks.
 		float river_hollow = 1.0 - smoothstep(0.5, 3.5, wp.y);
 		autumn_valley = mix(autumn_valley, vec3(0.10, 0.16, 0.065), river_hollow * 0.70);
-		// ~45% cool mossy-green retention across the lower hills so the valley
-		// keeps its damp Nordic character all the way to the ridge line.
-		float moss_keep = (1.0 - smoothstep(4.0, 22.0, wp.y)) * 0.45;
+		// Phase 13B: ~58% cool mossy-olive retention held across the whole
+		// valley floor and foothills so Autumn's warm trees punch against
+		// grounded olive-green/umber Nordic hills instead of a sepia wash.
+		float moss_keep = (1.0 - smoothstep(4.0, 34.0, wp.y)) * 0.58;
 		autumn_valley = mix(autumn_valley, vec3(0.11, 0.15, 0.075), moss_keep);
 		// Broad organic tonal drift so the valley never reads as a flat sheet.
 		autumn_valley *= 0.88 + 0.26 * autumn_field;

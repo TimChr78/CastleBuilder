@@ -82,6 +82,11 @@ var _iron_material: StandardMaterial3D
 var _lantern_glass_material: StandardMaterial3D
 var _window_lit_material: StandardMaterial3D
 var _window_dark_material: StandardMaterial3D
+## Phase 13A: site-matched foundation stone and chimney flue materials. These
+## depend on the active style, so they are rebuilt whenever the style changes.
+var _plinth_material: StandardMaterial3D
+var _chimney_material: StandardMaterial3D
+var _style_id := ""
 
 
 func _ready() -> void:
@@ -103,6 +108,12 @@ func _process(delta: float) -> void:
 func rebuild(elements: Array, style_id: String, terrain_mesh: ArrayMesh = null) -> void:
 	_clear()
 	_ensure_materials()
+	# Phase 13A: plinth and chimney materials are tinted per site, so rebuild
+	# them whenever the active style changes.
+	if style_id != _style_id:
+		_style_id = style_id
+		_plinth_material = null
+		_chimney_material = null
 	# A rebuild must preserve the active season: freshly ensured roof materials
 	# start bare, so re-apply the snow/frost state before any caps are built.
 	_apply_roof_season()
@@ -360,6 +371,14 @@ func _tallest_tower_index(towers: Array) -> int:
 ## it an Edwardian/Baltic drum is an empty bottomless tube when seen from above;
 ## the disc drops 1.1 m below the parapet so it reads as a real mural gallery.
 func _add_tower_floor(tower: Dictionary, index: int) -> void:
+	var plan := str(tower.get("plan", "round"))
+	# Phase 13A: keep-core already builds native battlements and a flat wall
+	# head for D-shaped and square towers. Adding a circular WallWalk disc and
+	# a circular ring of merlons made them overhang the flat rear gorge wall
+	# (the D-shaped tower) and cut across square corners. Only round drums get
+	# the circular mural gallery + crenellation ring.
+	if plan == "d_shaped" or plan == "square":
+		return
 	var centre: Vector2 = tower["centre"]
 	var radius := maxf(float(tower["radius"]), 1.2)
 	var top_y := float(tower["base_y"]) + maxf(float(tower["height"]), 2.0)
@@ -1212,10 +1231,31 @@ func _add_chimney(element: Dictionary) -> void:
 	_add_chimney_stack(chimney_position, yaw, "Range")
 
 
+## Phase 13A: warm site-matched flue stone. The old shared pale `_stone_material`
+## made the Baltic chimney read as a grey slab against the red-brick keep.
+func _ensure_chimney_material() -> void:
+	if _chimney_material != null:
+		return
+	match _style_id:
+		"baltic_brick":
+			# Weathered warm red-brown brick flue.
+			_chimney_material = _make_material(Color(0.50, 0.26, 0.19), 0.88, 0.0)
+		"edwardian_welsh":
+			# Warm weathered Welsh sandstone, matching the keep plinths.
+			_chimney_material = _make_material(Color(0.56, 0.51, 0.42), 0.92, 0.0)
+			_chimney_material.metallic_specular = 0.28
+		"nordic_granite":
+			# Cool Bohus granite flue.
+			_chimney_material = _make_material(Color(0.42, 0.44, 0.46), 0.92, 0.0)
+		_:
+			_chimney_material = _make_material(STONE, 0.95, 0.0)
+
+
 ## One dressed-stone flue: a tapering square shaft, a stepped corbelled crown
 ## and a terracotta chimney pot. Phase 12C breaks the flat domestic roofline
 ## with a real medieval silhouette instead of a bare box stack.
 func _add_chimney_stack(position: Vector3, yaw: float, tag: String) -> void:
+	_ensure_chimney_material()
 	var root := Node3D.new()
 	root.name = "Chimney_%s_%d" % [tag, _chimney_nodes.size()]
 	root.position = position
@@ -1227,10 +1267,10 @@ func _add_chimney_stack(position: Vector3, yaw: float, tag: String) -> void:
 	# crown, so the stack reads as drawn masonry rather than a straight pipe.
 	var lower := BoxMesh.new()
 	lower.size = Vector3(0.68, 1.55, 0.68)
-	_add_mesh_instance(root, lower, _stone_material, Vector3(0.0, 0.775, 0.0), "ShaftBase", true)
+	_add_mesh_instance(root, lower, _chimney_material, Vector3(0.0, 0.775, 0.0), "ShaftBase", true)
 	var upper := BoxMesh.new()
 	upper.size = Vector3(0.54, 0.98, 0.54)
-	_add_mesh_instance(root, upper, _stone_material, Vector3(0.0, 2.02, 0.0), "ShaftUpper", true)
+	_add_mesh_instance(root, upper, _chimney_material, Vector3(0.0, 2.02, 0.0), "ShaftUpper", true)
 	# Stepped corbelled crown: one projecting course, then the coping slab.
 	var corbel := BoxMesh.new()
 	corbel.size = Vector3(0.74, 0.14, 0.74)
@@ -2523,6 +2563,24 @@ func _add_wall_buttresses(elements: Array) -> void:
 			index += 1
 
 
+## Phase 13A: site-matched foundation stone. The old pale near-white collar read
+## as a bright skirt pasted onto the Welsh sandstone keep; this warm weathered
+## fieldstone sits into each site's masonry palette.
+func _ensure_plinth_material() -> void:
+	if _plinth_material != null:
+		return
+	match _style_id:
+		"edwardian_welsh":
+			# Warm weathered Welsh sandstone.
+			_plinth_material = _make_material(Color(0.56, 0.51, 0.42), 0.92, 0.0)
+			_plinth_material.metallic_specular = 0.28
+		"baltic_brick":
+			# Weathered warm-grey foundation fieldstone.
+			_plinth_material = _make_material(Color(0.46, 0.44, 0.41), 0.92, 0.0)
+		_:
+			_plinth_material = _make_material(STONE, 0.95, 0.0)
+
+
 ## Battered dressed-stone foundation plinth skirt beneath every non-Nordic keep
 ## (Edwardian Welsh Headland, Baltic etc.). Opus noted the Headland keep looked
 ## pasted onto the grass: a plinth +0.55 m wider than the footprint at its foot,
@@ -2539,6 +2597,7 @@ func _add_keep_plinths(
 ) -> void:
 	if style_id == "nordic_granite":
 		return
+	_ensure_plinth_material()
 	var footprints: Array = keeps.duplicate()
 	if footprints.is_empty():
 		footprints = _plinth_fallback_footprints(elements)
@@ -2558,38 +2617,49 @@ func _add_keep_plinths(
 		_add_mesh_instance(
 			root,
 			_build_plinth_mesh(width, depth, 2.0, 1.6, 0.55),
-			_stone_material,
+			_plinth_material,
 			Vector3.ZERO,
 			"Plinth",
 			true
 		)
 
-	# Phase 8B: every round tower and gatehouse drum gets a visible Edwardian
-	# battered cylindrical plinth flaring into a massive dressed-stone spur, so
-	# Headland drums no longer sink into the turf as bare tubes.
+	# Phase 8B / Phase 13A: round drums and gatehouse drums get a battered
+	# cylindrical plinth; square towers get a rectangular battered plinth rotated
+	# to their orientation; D-shaped towers are skipped because a circular skirt
+	# would overhang their flat rear gorge wall.
 	var drums := _round_drum_footprints(elements)
 	for i in range(drums.size()):
 		var drum: Dictionary = drums[i]
+		var plan := str(drum.get("plan", "round"))
+		if plan == "d_shaped":
+			continue
 		var centre: Vector2 = drum["centre"]
 		var radius := maxf(float(drum.get("radius", 3.0)), 1.0)
 		var base_y := float(drum.get("base_y", 0.0))
 		var root := Node3D.new()
 		root.name = "DrumPlinth_%d" % i
 		root.position = Vector3(centre.x, base_y, centre.y)
+		var plinth_mesh: ArrayMesh
+		if plan == "square":
+			root.rotation.y = deg_to_rad(float(drum.get("orientation_deg", 0.0)))
+			plinth_mesh = _build_plinth_mesh(radius * 2.0, radius * 2.0, 2.4, 2.0, 0.85)
+		else:
+			plinth_mesh = _build_round_plinth_mesh(radius, 3.2, 2.4, 1.0)
 		add_child(root)
 		_detail_nodes.append(root)
 		_add_mesh_instance(
 			root,
-			_build_round_plinth_mesh(radius, 3.2, 2.4, 1.0),
-			_stone_material,
+			plinth_mesh,
+			_plinth_material,
 			Vector3.ZERO,
 			"DrumPlinth",
 			true
 		)
 
 
-## Round tower and gatehouse drum footprints used for the battered cylindrical
-## plinths. Keeps stay rectangular; only genuinely cylindrical masses flare.
+## Tower and gatehouse drum footprints used for the battered plinths. Each entry
+## carries its plan and orientation so round drums flare cylindrically while
+## square towers get a rectangular skirt; D-shaped entries are filtered later.
 func _round_drum_footprints(elements: Array) -> Array:
 	var drums: Array = []
 	for entry in elements:
@@ -2612,6 +2682,10 @@ func _round_drum_footprints(elements: Array) -> Array:
 			"centre": centre,
 			"radius": maxf(radius, 1.2),
 			"base_y": float(element.get("base_y", element.get("y", 0.0))),
+			"plan": str(element.get("plan", "round")),
+			"orientation_deg": float(
+				element.get("orientation_deg", element.get("yaw_deg", 0.0))
+			),
 		})
 	return drums
 

@@ -217,6 +217,12 @@ void fragment() {
 	float fresnel = pow(1.0 - clamp(dot(n, view_dir), 0.0, 1.0), fresnel_power);
 	fresnel = mix(0.04, 1.0, fresnel);
 	vec3 sky = sky_color.rgb;
+	// Phase 13B: pull the sky reflection 45% toward a cool slate-blue before the
+	// Fresnel blend. Autumn's warm golden sky (and any sepia horizon tint) can
+	// no longer turn the river murky brown-grey; the water keeps its deep
+	// blue-green Nordic body. The far-horizon melt below still uses the true
+	// sky colour so the waterline meets the sky exactly.
+	sky = mix(sky, vec3(0.36, 0.48, 0.62), 0.45);
 	vec3 col = mix(water, sky, fresnel * 0.28);
 
 	// Crisp sun glint: a tight Blinn-style highlight broken up by the fine

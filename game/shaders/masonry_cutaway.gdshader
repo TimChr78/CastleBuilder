@@ -392,41 +392,51 @@ vec2 ashlar_course_shift(vec2 uv, float amount) {
 }
 
 // Explicit-gradient taps preserve the old 0.55 (detail) and 0.65 (normal)
-// mip bias by scaling the footprint gradients (2^bias).
-vec4 sample_ashlar_detail(vec2 uv, float amount) {
+// mip bias by scaling the footprint gradients (2^bias). grad_scale is passed
+// per projection: vertical walls keep the old 1.46/1.57 taps, while clean
+// upward-facing walkway tops use a gentler 1.35 bias so flat coping has zero
+// moiré and zero stretching.
+vec4 sample_ashlar_detail(vec2 uv, float amount, float grad_scale) {
 	vec2 shadow = ashlar_course_shift(uv, amount);
-	vec2 ddx = dFdx(uv) * 1.46;
-	vec2 ddy = dFdy(uv) * 1.46;
+	vec2 ddx = dFdx(uv) * grad_scale;
+	vec2 ddy = dFdy(uv) * grad_scale;
 	return textureGrad(ashlar_detail_tex, shadow, ddx, ddy);
 }
 
-vec3 sample_ashlar_normal(vec2 uv, float amount) {
+vec3 sample_ashlar_normal(vec2 uv, float amount, float grad_scale) {
 	vec2 shadow = ashlar_course_shift(uv, amount);
-	vec2 ddx = dFdx(uv) * 1.57;
-	vec2 ddy = dFdy(uv) * 1.57;
+	vec2 ddx = dFdx(uv) * grad_scale;
+	vec2 ddy = dFdy(uv) * grad_scale;
 	return textureGrad(ashlar_normal_tex, shadow, ddx, ddy).xyz * 2.0 - 1.0;
 }
 
-vec4 triplanar_ashlar_detail(vec3 wp, vec3 wn) {
+// uv_scale is the Phase 13B Baltic brick correction: red brick masonry tiles
+// the ashlar map 2.35x finer (real 280 mm brick courses), while Bohus granite
+// and Welsh sandstone keep their monumental 1.0x dressed blocks. Because the
+// scale is baked into the coordinate before dFdx/dFdy is taken, the mip
+// gradients are scaled identically: exact mip selection, zero aliasing.
+vec4 triplanar_ashlar_detail(vec3 wp, vec3 wn, float uv_scale) {
 	vec3 w = ashlar_triplanar_weights(wn);
 	// Near-horizontal parapet tops keep the plain tiled flagstone: a phase
 	// shift there would read as 1.17 m stripes across the walkway.
 	float jitter = 1.0 - smoothstep(0.65, 0.85, abs(wn.y));
-	vec4 dx = sample_ashlar_detail(wp.zy * ASHLAR_TEX_SCALE, jitter);
-	vec4 dy = sample_ashlar_detail(wp.xz * ASHLAR_TEX_SCALE, jitter);
-	vec4 dz = sample_ashlar_detail(wp.xy * ASHLAR_TEX_SCALE, jitter);
+	vec4 dx = sample_ashlar_detail(wp.zy * ASHLAR_TEX_SCALE * uv_scale, jitter, 1.46);
+	// Upward-facing walkway tops stay cleanly isotropic at 1.0x with a gentle
+	// mip bias: no brick rescale, no crosshatch, no stretched flagstones.
+	vec4 dy = sample_ashlar_detail(wp.xz * ASHLAR_TEX_SCALE, jitter, 1.35);
+	vec4 dz = sample_ashlar_detail(wp.xy * ASHLAR_TEX_SCALE * uv_scale, jitter, 1.46);
 	return dx * w.x + dy * w.y + dz * w.z;
 }
 
 // Whiteout/UDN triplanar tangent projection. Each projection rebuilds its
 // world-space normal from the decoded tangent-space map plus the geometric
 // normal, so every stone course and beveled block edge carries real relief.
-vec3 triplanar_ashlar_normal(vec3 wp, vec3 wn) {
+vec3 triplanar_ashlar_normal(vec3 wp, vec3 wn, float uv_scale) {
 	vec3 w = ashlar_triplanar_weights(wn);
 	float jitter = 1.0 - smoothstep(0.65, 0.85, abs(wn.y));
-	vec3 nx = sample_ashlar_normal(wp.zy * ASHLAR_TEX_SCALE, jitter);
-	vec3 ny = sample_ashlar_normal(wp.xz * ASHLAR_TEX_SCALE, jitter);
-	vec3 nz = sample_ashlar_normal(wp.xy * ASHLAR_TEX_SCALE, jitter);
+	vec3 nx = sample_ashlar_normal(wp.zy * ASHLAR_TEX_SCALE * uv_scale, jitter, 1.46);
+	vec3 ny = sample_ashlar_normal(wp.xz * ASHLAR_TEX_SCALE, jitter, 1.35);
+	vec3 nz = sample_ashlar_normal(wp.xy * ASHLAR_TEX_SCALE * uv_scale, jitter, 1.46);
 	nx = vec3(nx.xy + wn.zy, abs(nx.z) * wn.x);
 	ny = vec3(ny.xy + wn.xz, abs(ny.z) * wn.y);
 	nz = vec3(nz.xy + wn.xy, abs(nz.z) * wn.z);
@@ -549,6 +559,10 @@ void fragment() {
 		// LOD shells keep the roof-tile flag in CUSTOM0.a.
 		bool is_roof = v_custom.a < 0.0;
 		bool ashlar_surface = use_ashlar_textures && !is_roof;
+		// Phase 13B: LOD shells cannot resolve per-block dressed trim, so the
+		// whole Baltic brick palette gets the finer 2.35x ashlar tiling. Granite
+		// and sandstone shells stay at their monumental 1.0x block scale.
+		float ashlar_uv_scale = material_palette == 1 ? 2.35 : 1.0;
 
 		float grain = fbm3(wp * grain_scale);
 		float patches = fbm3(wp * (grain_scale * 0.17) + vec3(7.1, 3.7, 11.3));
@@ -634,7 +648,7 @@ void fragment() {
 			// Real mipmapped course/bevel relief on vertical walls; upward
 			// parapet tops read as clean dressed flagstone with zero crosshatch.
 			float ashlar_n = abs(wn.y) > 0.7 ? -0.30 : -0.66;
-			vec3 n_tex_w = triplanar_ashlar_normal(wp, wn);
+			vec3 n_tex_w = triplanar_ashlar_normal(wp, wn, ashlar_uv_scale);
 			vec3 n_tex_t = n_tex_w - wn * dot(n_tex_w, wn);
 			NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(n_tex_t, 0.0)).xyz * ashlar_n * normal_dist_fade);
 		} else {
@@ -730,7 +744,7 @@ void fragment() {
 			// Mipmapped stone detail: G = mortar/crevice (vertical walls only so
 			// parapet tops stay clean flagstone), B = per-block variation (+/-12%),
 			// A = subtle mineral grain (damped so blocks never read like fabric).
-			vec4 d = triplanar_ashlar_detail(wp, wn);
+			vec4 d = triplanar_ashlar_detail(wp, wn, ashlar_uv_scale);
 			float wall_mask = 1.0 - smoothstep(0.65, 0.85, abs(wn.y));
 			// Fade mortar contrast with camera distance so hero-distance curtain
 			// walls read as smooth, cohesive weathered stone with zero moiré.
@@ -816,6 +830,10 @@ void fragment() {
 	// brick palette, which is what made the merlons read as flat pale cubes.
 	bool brickwork = material_palette == 1;
 	bool dressed_trim = brickwork && block_height_m > 0.60;
+	// Phase 13B: Baltic red brick masonry is tiled 2.35x finer so one course
+	// reads as real ~280 mm brickwork instead of window-wide slabs. Dressed
+	// trim, Bohus granite and Welsh sandstone keep the monumental 1.0x scale.
+	float ashlar_uv_scale = (brickwork && !dressed_trim) ? 2.35 : 1.0;
 	float dims_valid = step(0.001, custom.b) * step(0.001, block_height_m);
 	vec2 block_size_m = mix(vec2(0.40, 0.25), vec2(custom.b, block_height_m), dims_valid);
 	vec2 edge_uv = min(uv, vec2(1.0) - uv);
@@ -906,7 +924,7 @@ void fragment() {
 		// Real mipmapped course/bevel relief. Upward-facing parapet tops get a
 		// gentle 0.22 strength so coping stays crisp with zero speckle.
 		float ashlar_n = abs(wn.y) > 0.7 ? -0.30 : -0.66;
-		vec3 n_tex_w = triplanar_ashlar_normal(wp, wn);
+		vec3 n_tex_w = triplanar_ashlar_normal(wp, wn, ashlar_uv_scale);
 		vec3 n_tex_t = n_tex_w - wn * dot(n_tex_w, wn);
 		NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(n_tex_t, 0.0)).xyz * ashlar_n * normal_dist_fade);
 	} else {
@@ -953,13 +971,14 @@ void fragment() {
 	vec3 pal_cool = palette_cool();
 	vec3 pal_mortar = palette_mortar();
 	if (dressed_trim) {
-		// Warm-cream weathered limestone trim. Pushing the brick palette aside
-		// is what stops M2 Baltic merlons and copings reading as flat pale
-		// cubes: they get real ashlar texture and a warm stone tone instead.
-		pal_light = mix(stone_light.rgb, vec3(0.74, 0.69, 0.56), 0.45);
-		pal_warm = mix(stone_warm.rgb, vec3(0.66, 0.58, 0.43), 0.45);
-		pal_cool = mix(stone_cool.rgb, vec3(0.55, 0.56, 0.50), 0.45);
-		pal_mortar = vec3(0.44, 0.40, 0.32);
+		// Phase 13B: grounded weathered warm-grey limestone trim. The old
+		// bright-cream palette made M2 Baltic merlons pop as phosphorescent
+		// cubes against the red brick; these muted stone tones sit down into
+		// the wall and read as centuries-old dressed limestone.
+		pal_light = mix(stone_light.rgb, vec3(0.48, 0.45, 0.40), 0.58);
+		pal_warm = mix(stone_warm.rgb, vec3(0.44, 0.41, 0.36), 0.58);
+		pal_cool = mix(stone_cool.rgb, vec3(0.39, 0.39, 0.36), 0.58);
+		pal_mortar = vec3(0.30, 0.28, 0.25);
 	}
 
 	vec3 stone = mix(pal_cool, pal_warm, smoothstep(0.12, 0.92, tint));
@@ -1019,7 +1038,7 @@ void fragment() {
 		// Mipmapped stone detail: G = mortar/crevice (vertical walls only so
 		// parapet tops stay clean flagstone), B = per-block variation (+/-12%),
 		// A = subtle mineral grain (damped so blocks never read like fabric).
-		vec4 d = triplanar_ashlar_detail(wp, wn);
+		vec4 d = triplanar_ashlar_detail(wp, wn, ashlar_uv_scale);
 		float wall_mask = 1.0 - smoothstep(0.65, 0.85, abs(wn.y));
 		// Fade mortar contrast with camera distance so hero-distance curtain
 		// walls read as smooth, cohesive weathered stone with zero moiré.
@@ -1031,16 +1050,16 @@ void fragment() {
 		albedo *= 0.90 + 0.16 * d.a;
 		albedo *= mix(0.84, 1.04, patches_mix);
 		if (dressed_trim) {
-			// Warm-cream weathered limestone mottle (0.84..1.04) plus damp
-			// crevice darkening low on the wall. Dressed merlons, copings and
-			// plinths now read as centuries-old stone, never flat grey cubes.
+			// Weathered limestone mottle (0.84..1.04) plus damp and crevice
+			// darkening low on the wall. Dressed merlons, copings and plinths
+			// now read as centuries-old stone, never flat grey cubes.
 			float trim_mottle = fbm3(wp * 0.42 + vec3(9.3, 2.6, 5.1));
 			albedo *= mix(0.84, 1.04, trim_mottle);
-			albedo = mix(albedo, albedo * vec3(1.05, 1.03, 0.94), 0.35);
+			albedo = mix(albedo, albedo * vec3(1.01, 1.00, 0.97), 0.30);
 			float trim_above = max(wp.y - wet_base_y, 0.0);
 			float trim_damp = 1.0 - smoothstep(0.0, 1.8, trim_above);
 			float trim_crevice = 1.0 - smoothstep(0.0, 0.055, abs(d.g - 0.55));
-			albedo *= 1.0 - trim_damp * 0.22 - trim_crevice * 0.18;
+			albedo *= 1.0 - trim_damp * 0.26 - trim_crevice * 0.32;
 		}
 	}
 	float contact_ao = 1.0;

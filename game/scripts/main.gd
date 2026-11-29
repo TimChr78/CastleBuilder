@@ -155,8 +155,8 @@ var _commission_was_visible := false
 # stay on the tight 120 m rig. _enforce_shadow_rig() re-applies these values
 # after every camera update so the orbit camera can never flatten them.
 var _site_shadow_max_distance := 105.0
-var _site_shadow_blur := 0.35
-var _site_shadow_normal_bias := 0.55
+var _site_shadow_blur := 0.55
+var _site_shadow_normal_bias := 2.05
 var _site_shadow_split_1 := 0.06
 var _site_shadow_split_2 := 0.18
 var _site_shadow_split_3 := 0.42
@@ -322,18 +322,17 @@ func _apply_site_look(site_id: String) -> void:
 	var grass_slope_limit := 0.30
 	var scree_slope := 0.45
 	var bedrock_slope := 0.68
-	# Loop 14B shadow rig: casters keep crisp 4096 shadow-map silhouettes while
-	# the terrain itself casts none (see _spawn_terrain), so gentle 1 m grass
-	# slopes can never self-shadow into diagonal acne stripes. The tight 0.03
-	# bias and per-site normal offset stop the silhouette drifting off its
-	# caster, so wall/roof shadows stay attached and razor-edged at every site.
-	var shadow_bias := 0.03
-	# Loop 17B: every site starts on the tight 120 m citadel rig with the steep
-	# 0.06 / 0.18 / 0.42 splits, razor 0.30 blur and 0.50 normal offset; the
-	# wide Headland view overrides this below.
+	# Phase 13A shadow acne fix: fine parallel hatching/ribbing showed on all
+	# five unrelated materials because the old 0.03 bias with a 0.45-0.50 normal
+	# offset was far below Godot 4 Forward+'s 2.0 default. A 0.07 depth bias and
+	# a full 2.05 normal offset kill the striping on walls, crags, merlons,
+	# terrain and plinths, while the terrain itself still casts no shadow.
+	var shadow_bias := 0.07
+	# Every site starts on the tight 185 m citadel rig with the steep splits and
+	# a softened 0.55 blur; the wide Headland view overrides the span below.
 	_site_shadow_max_distance = 185.0
-	_site_shadow_blur = 0.24
-	_site_shadow_normal_bias = 0.50
+	_site_shadow_blur = 0.55
+	_site_shadow_normal_bias = 2.05
 	_site_shadow_split_1 = 0.08
 	_site_shadow_split_2 = 0.22
 	_site_shadow_split_3 = 0.50
@@ -388,12 +387,12 @@ func _apply_site_look(site_id: String) -> void:
 			water_foam = Color(0.78, 0.84, 0.84)
 			# Loop 17B / Phase 11B: the Headland's wide panorama keeps a 135 m
 			# cascade so the near 0.045 / 0.14 / 0.36 splits concentrate shadow
-			# resolution right where the foreground trees are; the razor 0.22
-			# blur and 0.45 normal offset keep every tree shadow crisp and
-			# matched to its silhouette instead of smearing into a soft blob.
+			# resolution right where the foreground trees are. Phase 13A lifts
+			# the normal offset to 2.05 and softens the blur to 0.55 so shadow
+			# texel stair-stepping on the terrain never reads as hatching.
 			_site_shadow_max_distance = 135.0
-			_site_shadow_blur = 0.22
-			_site_shadow_normal_bias = 0.45
+			_site_shadow_blur = 0.55
+			_site_shadow_normal_bias = 2.05
 			_site_shadow_split_1 = 0.045
 			_site_shadow_split_2 = 0.14
 			_site_shadow_split_3 = 0.36
@@ -446,10 +445,10 @@ func _apply_site_look(site_id: String) -> void:
 	_water_level = water_level
 	_set_masonry_parameter("wet_base_y", wet_base_y)
 	if _sun != null:
-		# Loop 17B per-site rig: the Headland rides a wider 165 m cascade with
-		# razor 0.22 blur so distant tree silhouettes stay crisp, while the
-		# citadel sites keep the tight 120 m rig. Values live on the _site_*
-		# members so _enforce_shadow_rig() can restore them every frame.
+		# Loop 17B per-site rig: the Headland rides a wider 135 m cascade so
+		# distant tree silhouettes stay crisp, while the citadel sites keep the
+		# tight 185 m rig. Values live on the _site_* members so
+		# _enforce_shadow_rig() can restore them every frame.
 		_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 		_sun.directional_shadow_split_1 = _site_shadow_split_1
 		_sun.directional_shadow_split_2 = _site_shadow_split_2
@@ -462,6 +461,9 @@ func _apply_site_look(site_id: String) -> void:
 		_sun.shadow_bias = shadow_bias
 		_sun.shadow_normal_bias = _site_shadow_normal_bias
 		_sun.shadow_blur = _site_shadow_blur
+		# Phase 13A: a 25 m pancake keeps tall Bohus/Baltic keeps inside the
+		# shadow ortho volume without widening the cascade and losing precision.
+		_sun.directional_shadow_pancake_size = 25.0
 
 
 func _ensure_water() -> void:
@@ -668,15 +670,19 @@ func _setup_sun() -> void:
 	_sun.directional_shadow_split_3 = 0.42
 	_sun.directional_shadow_blend_splits = true
 	# Loop 17B per-site cascade: 120 m for the citadel sites (Headland widens to
-	# 165 m in _apply_site_look). At 4096 texels each nearest-cascade texel
-	# covers only centimetres, so tower/roof/flag shadows stay razor crisp. The
-	# 0.50 normal offset holds the silhouette attached to its caster, and the
-	# 0.80 fade start dissolves the outermost fifth so no hard cutoff ring shows.
+	# 135 m in _apply_site_look). Phase 13A: the Forward+ shadow acne striping
+	# across walls, crags, merlons, terrain and plinths came from the old 0.03
+	# depth bias and a 0.50 normal offset far below Godot 4's 2.0 default. The
+	# 0.07 bias + 2.05 normal offset + softened 0.55 blur remove the hatching
+	# while keeping silhouettes attached to their casters.
 	_sun.directional_shadow_max_distance = 120.0
 	_sun.directional_shadow_fade_start = 0.80
-	_sun.shadow_bias = 0.03
-	_sun.shadow_normal_bias = 0.50
-	_sun.shadow_blur = 0.30
+	_sun.shadow_bias = 0.07
+	_sun.shadow_normal_bias = 2.05
+	_sun.shadow_blur = 0.55
+	# A 25 m pancake keeps tall keeps inside the shadow ortho volume without
+	# widening the cascade and losing depth precision.
+	_sun.directional_shadow_pancake_size = 25.0
 	_sun.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_AND_SKY
 	add_child(_sun)
 
@@ -890,10 +896,9 @@ func _season_energy_scale() -> float:
 ## Hold the per-site Forward+ shadow rig. The orbit camera used to retune the
 ## cascade span, splits, normal offset and blur while zooming; the span now
 ## comes from the _site_* rig that _apply_site_look() stored, and the steep
-## 0.06/0.18/0.42-0.45 splits, razor blur, tight normal offset and 0.80 fade
-## start are restored after every camera update. That keeps shadow texels sharp,
-## stops the sun bias creeping back up into smeared, detached shadows, and fades
-## the far cascade gracefully.
+## splits, 0.55 blur, 2.05 normal offset and 0.80 fade start are restored after
+## every camera update. Phase 13A's 0.07 depth bias + 2.05 normal offset remove
+## the shadow-map acne hatching, and the 25 m pancake keeps tall keeps covered.
 func _enforce_shadow_rig() -> void:
 	if _sun == null:
 		return
@@ -907,12 +912,14 @@ func _enforce_shadow_rig() -> void:
 		_sun.directional_shadow_split_3 = _site_shadow_split_3
 	if not is_equal_approx(_sun.directional_shadow_fade_start, 0.80):
 		_sun.directional_shadow_fade_start = 0.80
-	if not is_equal_approx(_sun.shadow_bias, 0.03):
-		_sun.shadow_bias = 0.03
+	if not is_equal_approx(_sun.shadow_bias, 0.07):
+		_sun.shadow_bias = 0.07
 	if not is_equal_approx(_sun.shadow_normal_bias, _site_shadow_normal_bias):
 		_sun.shadow_normal_bias = _site_shadow_normal_bias
 	if not is_equal_approx(_sun.shadow_blur, _site_shadow_blur):
 		_sun.shadow_blur = _site_shadow_blur
+	if not is_equal_approx(_sun.directional_shadow_pancake_size, 25.0):
+		_sun.directional_shadow_pancake_size = 25.0
 
 
 func _setup_camera() -> void:
