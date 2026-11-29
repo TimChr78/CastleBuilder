@@ -31,6 +31,36 @@ const FLOWER_CLUMP_TARGET := 1400
 const GRASS_BLADES_PER_CLUMP := 9
 const GRASS_BLADES_PER_FLOWER := 5
 
+# Hexaquo-style continuous blade carpet. One curved 7-triangle blade is instanced
+# tens of thousands of times per site and grouped into 14 m chunks, so up close
+# the meadow is genuine geometry instead of a sparse scatter over green plastic.
+const GRASS_BLADE_HEIGHT := 0.42
+## Blade cross-section: root-to-tip rings (t, half-width in metres). The 7.2 cm
+## root makes ~55k-70k blades overlap into a solid, wind-swept carpet.
+const GRASS_BLADE_RING_T := [0.0, 0.30, 0.62, 0.86, 1.0]
+const GRASS_BLADE_RING_HALF_WIDTH := [0.036, 0.032, 0.023, 0.011, 0.0]
+const GRASS_CHUNK_SIZE := 14.0
+const GRASS_CARPET_RADIUS := 64.0
+const GRASS_BLADE_DENSITY_COASTAL := 22.0
+const GRASS_BLADE_DENSITY_DEFAULT := 14.0
+const GRASS_BLADE_CAP_COASTAL := 72000
+const GRASS_BLADE_CAP_DEFAULT := 36000
+## Coarse 4 m bucket grid over the carpet disc. Bucketing the wall/tower
+## exclusion shapes and tree trunks keeps the per-blade test to a couple of
+## entries instead of every zone on the site.
+const GRASS_CELL_SIZE := 4.0
+const GRASS_CELL_SPAN := 64.0
+const GRASS_CELL_RES := 32
+## Baked 2 m bilinear drift field: the meadow's rise and fall in blade height
+## becomes one lookup per blade instead of four trig calls.
+const GRASS_DRIFT_STEP := 2.0
+const GRASS_DRIFT_NODES := 65
+## Headland footpath distance field: a 1 m grid over the path's own bounding box.
+const GRASS_PATH_FIELD_X := -4.0
+const GRASS_PATH_FIELD_Z := -7.0
+const GRASS_PATH_FIELD_NX := 36
+const GRASS_PATH_FIELD_NZ := 35
+
 # Far-ground horizon ring: starts just inside the 240 m playable site border,
 # overlaps the heightfield smoothly, and carries the eye out to 920 m where
 # depth fog dissolves the rolling pine hills into the sky horizon. The inner
@@ -109,7 +139,7 @@ const TUFT_OUTER_BLADES := 8
 
 var _counts: Dictionary = {
 	"pines": 0, "birches": 0, "broadleaf": 0, "boulders": 0, "tufts": 0,
-	"cliff_slabs": 0, "ivy": 0, "shrubs": 0,
+	"grass_blades": 0, "grass_chunks": 0, "cliff_slabs": 0, "ivy": 0, "shrubs": 0,
 	"wall_base_grass": 0, "wall_base_cobbles": 0, "root_tufts": 0
 }
 var _layer_nodes: Array[Node3D] = []
@@ -119,6 +149,7 @@ var _broadleaf_mesh: ArrayMesh
 var _boulder_mesh: ArrayMesh
 var _tuft_mesh: ArrayMesh
 var _grass_clump_mesh: ArrayMesh
+var _grass_blade_mesh: ArrayMesh
 var _flower_clump_mesh: ArrayMesh
 var _ivy_patch_mesh: ArrayMesh
 var _shrub_mesh: ArrayMesh
@@ -197,7 +228,7 @@ func rebuild(
 	_clear()
 	_counts = {
 		"pines": 0, "birches": 0, "broadleaf": 0, "boulders": 0, "tufts": 0,
-		"grass_blades": 0, "cliff_slabs": 0, "ivy": 0, "shrubs": 0,
+		"grass_blades": 0, "grass_chunks": 0, "cliff_slabs": 0, "ivy": 0, "shrubs": 0,
 		"wall_base_grass": 0, "wall_base_cobbles": 0, "root_tufts": 0,
 		"coastal_scrub": 0, "tuft_clusters": 0, "tuft_drift": 0
 	}
@@ -229,6 +260,12 @@ func rebuild(
 	# heights; this keeps trees on every site's real meadows and off cliffs.
 	normals = _grid_normals(verts, normals)
 
+	# Terrain ships indexed; the carpet walks real triangles (not vertex triples)
+	# so blade density matches the rendered surface exactly.
+	var indices := PackedInt32Array()
+	if arrays.size() > Mesh.ARRAY_INDEX:
+		indices = arrays[Mesh.ARRAY_INDEX]
+
 	var zones: Array = _build_exclusion_zones(elements, site_id)
 	var castle_centre: Variant = _castle_centre(elements)
 	_ensure_meshes()
@@ -244,7 +281,7 @@ func rebuild(
 	var tuft_rng := RandomNumberGenerator.new()
 	tuft_rng.seed = _site_seed(site_id) + 41
 	var grass_rng := RandomNumberGenerator.new()
-	grass_rng.seed = _site_seed(site_id) + 67
+	grass_rng.seed = _site_seed(site_id) + 401
 	var cliff_rng := RandomNumberGenerator.new()
 	cliff_rng.seed = _site_seed(site_id) + 91
 
@@ -255,7 +292,9 @@ func rebuild(
 	# their feet without an O(trees) scan per blade candidate.
 	_build_tree_grid()
 	_scatter_boulders(verts, normals, zones, site_id, water_level, rock_rng)
-	_scatter_tufts(verts, normals, zones, castle_centre, site_id, water_level, tuft_rng)
+	# Phase 40B: the chunked full-geometry grass carpet replaces the old sparse
+	# tuft layer across all sites so the meadow reads as one continuous lush
+	# grass cover without leftover bristle clusters.
 	# Phase 36B: the headland gains a dense wild coastal scrub/bracken/gorse
 	# carpet around the foreground mounds, ditch slopes and castle approaches.
 	if site_id == "coastal_headland":
@@ -265,7 +304,8 @@ func rebuild(
 			verts, normals, zones, castle_centre, water_level, scrub_rng
 		)
 	_scatter_grass_carpet(
-		verts, normals, _build_grass_exclusion_zones(elements), site_id, water_level, grass_rng
+		verts, normals, _build_grass_exclusion_zones(elements), site_id, water_level,
+		grass_rng, indices
 	)
 	# True 3D fractured granite slabs replace the stair-stepped heightfield rim
 	# around Bohus's crag, the coastal headland and the lake island.
@@ -324,7 +364,8 @@ func rebuild(
 
 
 ## Instance counts for HUDs and tests: { "pines", "birches", "broadleaf",
-## "boulders", "tufts", "grass_blades", "cliff_slabs", "ivy", "shrubs" }.
+## "boulders", "tufts", "grass_blades", "grass_chunks", "cliff_slabs", "ivy",
+## "shrubs" }.
 func get_instance_counts() -> Dictionary:
 	return _counts.duplicate()
 
@@ -1183,161 +1224,557 @@ func _scatter_coastal_scrub(
 	_counts["coastal_scrub"] = placed
 
 
-## Dense 3D meadow carpet: ~14,000 clumps of nine tapered 3D blades plus 1,400
-## wildflower clumps across every walkable slope, including Bohus's walled
-## courtyards and rampart turf. Only true masonry footprints are cleared, never
-## the wide fortress glacis, so the wards are carpeted right up to the stone.
-## On Bohus, 60% of every clump is biased onto the island and courtyards
-## (r < 68 m) so the fortress glacis reads as one lush, velvety meadow.
+## Hexaquo-style continuous grass carpet: a single curved 7-triangle blade is
+## instanced 36k-72k times per site over every walkable triangle of the terrain
+## mesh, grouped into 14 m x 14 m MultiMesh chunks. Blade samples are drawn with
+## uniform barycentric coordinates inside the real terrain triangles (sunk 3 cm
+## so no root floats), so the up-close Headland meadow is genuine wind-swept
+## geometry with zero bare turf between tufts. The density is scaled down across
+## the whole carpet disc when a site's walkable area would blow the hard cap, so
+## the entire meadow stays covered instead of the cap filling only the first
+## triangles in mesh order.
 func _scatter_grass_carpet(
 	verts: PackedVector3Array,
 	normals: PackedVector3Array,
 	zones: Array,
 	site_id: String,
 	water_level: float,
-	rng: RandomNumberGenerator
+	rng: RandomNumberGenerator,
+	indices: PackedInt32Array = PackedInt32Array()
 ) -> void:
+	_counts["grass_blades"] = 0
+	_counts["grass_chunks"] = 0
+	if _grass_blade_mesh == null or verts.size() < 3 or normals.size() != verts.size():
+		return
 	var material := _make_grass_material()
-	var grass_layer := _create_layer(
-		"GrassCarpet", _grass_clump_mesh, material, GRASS_CLUMP_TARGET, false
-	)
-	var flower_layer := _create_layer(
-		"Wildflowers", _flower_clump_mesh, material, FLOWER_CLUMP_TARGET, false
-	)
-	var grass_mm := grass_layer.multimesh
-	var flower_mm := flower_layer.multimesh
-	var grass_placed := 0
-	var flower_placed := 0
-	var target_total := GRASS_CLUMP_TARGET + FLOWER_CLUMP_TARGET
-	var bohus := site_id == "bohus_bagaholmen"
 	var coastal := site_id == "coastal_headland"
-	# 60% of each clump budget is reserved for the Bohus island / courtyard
-	# radius; once both inner quotas fill, the remainder spills onto the wider
-	# riverbanks and headland meadows as before.
-	var island_grass_quota := int(GRASS_CLUMP_TARGET * 6 / 10)
-	var island_flower_quota := int(FLOWER_CLUMP_TARGET * 6 / 10)
-	# Bohus uses a much deeper attempt budget: the 60% island quota has to be
-	# filled from a comparatively small, partly-sloped and masonry-cleared
-	# inner radius before the outer riverbank clumps are accepted.
-	var attempts := target_total * (34 if bohus else 8)
-	for _i in range(attempts):
-		if grass_placed >= GRASS_CLUMP_TARGET and flower_placed >= FLOWER_CLUMP_TARGET:
-			break
-		var index := rng.randi_range(0, verts.size() - 1)
-		var ground := verts[index]
-		if normals[index].y < 0.72:
-			continue
-		if ground.y < water_level + 1.1:
-			continue
-		var spot := _jitter_position(rng, ground, 0.9)
-		if _is_excluded(Vector2(spot.x, spot.z), zones):
-			continue
-		var point := Vector2(spot.x, spot.z)
-		# True low-frequency cluster mask: sin/cos waves roughly 50-60 m long
-		# carve the meadow into broad dense stands separated by real grazed
-		# clearings, instead of a busy high-frequency speckle that reads as a
-		# uniform dusting of grass.
-		var patch := clampf(
-			0.5
-			+ 0.5
-			* sin(spot.x * 0.11 + cos(spot.z * 0.09) * 1.8)
-			* cos(spot.z * 0.12 - sin(spot.x * 0.10) * 1.6),
-			0.0, 1.0
-		)
-		var near_wall := _near_zone(point, zones, 5.0)
-		var near_tree := _near_tree(point, 5.0)
-		var tufted := near_wall or near_tree
-		# Only the immediate wall / tower foot overrides a sparse patch: 2.8 m.
-		var hugged := _near_zone(point, zones, 2.8)
-		# Sparse mask zones are rejected outright unless they sit right against
-		# a wall foot or tower base, where grass always grows lush.
-		if patch < 0.50 and not hugged:
-			continue
-		var lush := patch > 0.55
-		var make_flower := (
-			flower_placed < FLOWER_CLUMP_TARGET
-			and (grass_placed >= GRASS_CLUMP_TARGET or rng.randf() < 0.09)
-		)
-		if bohus:
-			var on_island := Vector2(spot.x, spot.z).length_squared() <= 68.0 * 68.0
-			# Per-type quotas: 60% of the grass clumps and 60% of the flower
-			# clumps land inside the Bohus island radius, the rest spill onto
-			# the wider riverbanks and headland meadows.
-			if make_flower:
-				if on_island != (flower_placed < island_flower_quota):
-					continue
-			elif on_island != (grass_placed < island_grass_quota):
-				continue
-		if make_flower:
-			var flower_scale := rng.randf_range(0.85, 1.25)
-			flower_mm.set_instance_transform(
-				flower_placed,
-				_transform_at(spot - Vector3(0.0, 0.02, 0.0), flower_scale, rng, 0.10)
-			)
-			var petal := rng.randf_range(0.94, 1.10)
-			flower_mm.set_instance_color(
-				flower_placed,
-				Color(petal, petal * rng.randf_range(0.94, 1.0), petal * rng.randf_range(0.90, 1.0))
-			)
-			flower_placed += 1
-		elif grass_placed < GRASS_CLUMP_TARGET:
-			# Dense lush clumps in the bright mask patches grow 1.35-2.05x for a
-			# bold meadow silhouette; thinner margins and wall/tree feet keep
-			# shorter tufts.
-			var grass_scale := rng.randf_range(1.35, 2.05) if lush else rng.randf_range(0.82, 1.24)
-			if tufted and not lush:
-				grass_scale = rng.randf_range(1.0, 1.50)
-			if coastal:
-				# Phase 25B: windswept Headland meadow. A finer two-wave mask
-				# clusters clumps into organic tussocks with grazed gaps, and a
-				# broad 0.65..1.55 spread replaces the even stamped dots.
-				var tussock := sin(spot.x * 0.27 + cos(spot.z * 0.21) * 2.4) * cos(
-					spot.z * 0.31 - sin(spot.x * 0.19) * 1.9
-				)
-				if not lush and not hugged and tussock < -0.25 and rng.randf() < 0.55:
-					continue
-				if lush:
-					grass_scale = rng.randf_range(1.22, 1.98)
-				elif tufted:
-					grass_scale = rng.randf_range(0.95, 1.55)
-				else:
-					grass_scale = (
-						rng.randf_range(1.05, 1.55)
-						if tussock > 0.10
-						else rng.randf_range(0.65, 1.15)
-					)
-			var grass_transform := _transform_at(
-				spot - Vector3(0.0, 0.02, 0.0), grass_scale, rng, 0.12
-			)
-			if tufted:
-				grass_transform.basis.y *= rng.randf_range(1.12, 1.32)
-			elif lush:
-				grass_transform.basis.y *= rng.randf_range(1.08, 1.24)
-			grass_mm.set_instance_transform(grass_placed, grass_transform)
-			# Richer colour variation: lush emerald clumps alternate with warm
-			# golden-tipped tufts so the meadow reads as mixed vegetation.
-			var meadow := Color(0.24, 0.44, 0.17).lerp(
-				Color(0.36, 0.54, 0.22), rng.randf()
-			)
-			if not lush:
-				meadow = Color(0.40, 0.46, 0.22).lerp(
-					Color(0.56, 0.51, 0.26), rng.randf()
-				)
-			grass_mm.set_instance_color(
-				grass_placed,
-				Color(
-					meadow.r * rng.randf_range(0.86, 1.12),
-					meadow.g * rng.randf_range(0.90, 1.10),
-					meadow.b * rng.randf_range(0.82, 1.08)
-				)
-			)
-			grass_placed += 1
-	grass_mm.visible_instance_count = grass_placed
-	flower_mm.visible_instance_count = flower_placed
-	_counts["grass_blades"] = (
-		grass_placed * GRASS_BLADES_PER_CLUMP
-		+ flower_placed * GRASS_BLADES_PER_FLOWER
+	var density := GRASS_BLADE_DENSITY_COASTAL if coastal else GRASS_BLADE_DENSITY_DEFAULT
+	var cap := GRASS_BLADE_CAP_COASTAL if coastal else GRASS_BLADE_CAP_DEFAULT
+	var slope_min := 0.70 if coastal else 0.72
+	var radius_sq := GRASS_CARPET_RADIUS * GRASS_CARPET_RADIUS
+	var min_height := water_level + 0.55
+	var indexed := not indices.is_empty()
+	var tri_total := (
+		int(indices.size() / 3) if indexed else int(verts.size() / 3)
 	)
+	if tri_total <= 0:
+		return
+
+	# Chunk buckets: 14 m cells (64 slots per axis) offset so one packed int is
+	# the entire chunk key, and the inner loop never builds a Vector2i.
+	var chunk_span := int(ceil(GRASS_CARPET_RADIUS * 2.0 / GRASS_CHUNK_SIZE)) + 2
+	var inv_chunk := 1.0 / GRASS_CHUNK_SIZE
+	var chunk_slots := (chunk_span * 2 + 9) * 64
+	var inv_cell := 1.0 / GRASS_CELL_SIZE
+	var max_cell := GRASS_CELL_RES - 1
+	# Bucketed membrane data: packed circle/segment tables plus one small index
+	# list per 4 m cell, so a blade near masonry tests two or three shapes with
+	# no string lookups, no Dictionaries and no allocations at all.
+	var zone_grid := _build_grass_zone_cells(zones)
+	var cells_seg: Array = zone_grid["cells_seg"]
+	var cells_circ: Array = zone_grid["cells_circ"]
+	var seg_data: PackedFloat32Array = zone_grid["seg"]
+	var circ_data: PackedFloat32Array = zone_grid["circ"]
+	var tree_cells := _build_grass_tree_cells()
+
+	# Pass 1: keep only walkable, unbuilt meadow triangles and measure their
+	# real area, bucketed per 14 m chunk so each MultiMesh is sized once.
+	var tri_a := PackedInt32Array()
+	var tri_b := PackedInt32Array()
+	var tri_c := PackedInt32Array()
+	var tri_area := PackedFloat32Array()
+	var tri_normals := PackedVector3Array()
+	tri_a.resize(tri_total)
+	tri_b.resize(tri_total)
+	tri_c.resize(tri_total)
+	tri_area.resize(tri_total)
+	tri_normals.resize(tri_total)
+	# Non-indexed terrain still walks the same loop: synthesise the index list
+	# once so the hot path below has no per-triangle branch.
+	if not indexed:
+		indices = PackedInt32Array()
+		indices.resize(verts.size())
+		for i in range(verts.size()):
+			indices[i] = i
+		tri_total = int(indices.size() / 3)
+	var walkable := 0
+	var total_area := 0.0
+	var cull := GRASS_CARPET_RADIUS + 2.0
+	var chunk_area: Dictionary = {}
+	for t in range(tri_total):
+		var o := t * 3
+		var a := indices[o]
+		var b := indices[o + 1]
+		var c := indices[o + 2]
+		# The heightfield is a dense regular grid, so one vertex is enough to
+		# throw away most of the 240 m tile without reading the other two.
+		var v0 := verts[a]
+		if absf(v0.x) > cull or absf(v0.z) > cull:
+			continue
+		var v1 := verts[b]
+		var v2 := verts[c]
+		if (v0.y + v1.y + v2.y) * 0.3333 < min_height:
+			continue
+		var cx := (v0.x + v1.x + v2.x) * 0.3333
+		var cz := (v0.z + v1.z + v2.z) * 0.3333
+		if cx * cx + cz * cz > radius_sq:
+			continue
+		# Scalar cross product gives both the area and the true surface slope in
+		# one shot, so no normal reads are needed to reject cliff faces.
+		var e1x := v1.x - v0.x
+		var e1y := v1.y - v0.y
+		var e1z := v1.z - v0.z
+		var e2x := v2.x - v0.x
+		var e2y := v2.y - v0.y
+		var e2z := v2.z - v0.z
+		var nx := e1y * e2z - e1z * e2y
+		var ny := e1z * e2x - e1x * e2z
+		var nz := e1x * e2y - e1y * e2x
+		var length := sqrt(nx * nx + ny * ny + nz * nz)
+		if length < 1e-5:
+			continue
+		if ny < 0.0:
+			nx = -nx
+			ny = -ny
+			nz = -nz
+		if ny < slope_min * length:
+			continue
+		if walkable >= tri_total:
+			break
+		# Centroid masonry pre-cull: leaves the whole blade budget to the meadow
+		# instead of spending it inside walls the blades would only disappear in.
+		var cgx := int(floor((cx + GRASS_CELL_SPAN) * inv_cell))
+		var cgz := int(floor((cz + GRASS_CELL_SPAN) * inv_cell))
+		if cgx < 0 or cgz < 0 or cgx > max_cell or cgz > max_cell:
+			continue
+		var ccell := cgx * GRASS_CELL_RES + cgz
+		var cseg: Variant = cells_seg[ccell]
+		if cseg != null and _excluded_by_segment_cell(cx, cz, cseg, seg_data):
+			continue
+		var ccirc: Variant = cells_circ[ccell]
+		if ccirc != null and _excluded_by_circle_cell(cx, cz, ccirc, circ_data):
+			continue
+		var area := 0.5 * length
+		tri_a[walkable] = a
+		tri_b[walkable] = b
+		tri_c[walkable] = c
+		tri_area[walkable] = area
+		tri_normals[walkable] = Vector3(nx / length, ny / length, nz / length)
+		total_area += area
+		walkable += 1
+		# Bucket this triangle's area into its centroid's 14 m chunk so each
+		# chunk's MultiMesh capacity covers the meadow it owns (with slack).
+		var chunk_key := (
+			(int(floor(cx * inv_chunk)) + chunk_span) * 64
+			+ int(floor(cz * inv_chunk)) + chunk_span
+		)
+		chunk_area[chunk_key] = float(chunk_area.get(chunk_key, 0.0)) + area
+	if walkable == 0:
+		return
+
+	# Hard cap across the whole disc: shrink the requested density uniformly so
+	# every part of the meadow is thinned instead of the cap exhausting mid-walk.
+	var density_scale := 1.0
+	var demand := total_area * density
+	if demand > float(cap):
+		density_scale = float(cap) / demand
+
+	# Baked lookup fields: two smooth, deterministic scalar fields sampled once
+	# instead of four trig calls and a 49-point path walk per blade.
+	var drift_field := _build_grass_drift_field()
+	var drift_n := GRASS_DRIFT_NODES
+	var inv_drift := 1.0 / GRASS_DRIFT_STEP
+	var path_field := PackedFloat32Array()
+	var path_nx := 0
+	var path_nz := 0
+	if coastal:
+		path_field = _build_grass_path_field()
+		path_nx = GRASS_PATH_FIELD_NX
+		path_nz = GRASS_PATH_FIELD_NZ
+
+	var chunk_mm: Array = []
+	chunk_mm.resize(chunk_slots)
+	var chunks_used := 0
+	var placed := 0
+	var up := Vector3.UP
+	# 64 precomputed yaw steps replace two trig calls per blade; the granularity
+	# is 5.6 degrees, invisible across 70k blades.
+	var yaw_cos := PackedFloat32Array()
+	var yaw_sin := PackedFloat32Array()
+	yaw_cos.resize(64)
+	yaw_sin.resize(64)
+	for i in range(64):
+		var angle := TAU * float(i) / 64.0
+		yaw_cos[i] = cos(angle)
+		yaw_sin[i] = sin(angle)
+
+	for t in range(walkable):
+		if placed >= cap:
+			break
+		var a := tri_a[t]
+		var b := tri_b[t]
+		var c := tri_c[t]
+		var v0 := verts[a]
+		var v1 := verts[b]
+		var v2 := verts[c]
+		var area := tri_area[t]
+		var want := int(floor(area * density * density_scale + rng.randf()))
+		if want <= 0:
+			continue
+		if placed + want > cap:
+			want = cap - placed
+		# One slope-aligned orthonormal frame per triangle: the blades then just
+		# rotate around the terrain normal instead of reprojecting a vector.
+		var tri_normal := tri_normals[t]
+		if tri_normal.y < 0.2:
+			tri_normal = up
+		var ref := Vector3(0.0, 0.0, 1.0)
+		if absf(tri_normal.z) > 0.9:
+			ref = Vector3(1.0, 0.0, 0.0)
+		var tan := (ref - tri_normal * ref.dot(tri_normal)).normalized()
+		var bitan := tri_normal.cross(tan)
+		# Meadow drift varies over tens of metres, so one bilinear sample per
+		# triangle is visually identical to one per blade and far cheaper.
+		var tcx := (v0.x + v1.x + v2.x) * 0.3333
+		var tcz := (v0.z + v1.z + v2.z) * 0.3333
+		var dx_f := clampf((tcx + GRASS_CARPET_RADIUS) * inv_drift, 0.0, float(drift_n - 2))
+		var dz_f := clampf((tcz + GRASS_CARPET_RADIUS) * inv_drift, 0.0, float(drift_n - 2))
+		var dix := int(dx_f)
+		var diz := int(dz_f)
+		var dtx := dx_f - float(dix)
+		var dtz := dz_f - float(diz)
+		var drow := diz * drift_n + dix
+		var tri_drift := lerpf(
+			lerpf(drift_field[drow], drift_field[drow + 1], dtx),
+			lerpf(drift_field[drow + drift_n], drift_field[drow + drift_n + 1], dtx),
+			dtz
+		)
+		for _i in range(want):
+			var r1 := rng.randf()
+			var r2 := rng.randf()
+			if r1 + r2 > 1.0:
+				r1 = 1.0 - r1
+				r2 = 1.0 - r2
+			var w0 := 1.0 - r1 - r2
+			# Scalar barycentric blend: no Vector3 garbage in the hot loop.
+			var px := v0.x * w0 + v1.x * r1 + v2.x * r2
+			var py := v0.y * w0 + v1.y * r1 + v2.y * r2
+			var pz := v0.z * w0 + v1.z * r1 + v2.z * r2
+			if px * px + pz * pz > radius_sq:
+				continue
+			var gx := int(floor((px + GRASS_CELL_SPAN) * inv_cell))
+			var gz := int(floor((pz + GRASS_CELL_SPAN) * inv_cell))
+			if gx < 0 or gz < 0 or gx > max_cell or gz > max_cell:
+				continue
+			var cell := gx * GRASS_CELL_RES + gz
+			var seg_list: Variant = cells_seg[cell]
+			if seg_list != null:
+				if _excluded_by_segment_cell(px, pz, seg_list, seg_data):
+					continue
+			var circ_list: Variant = cells_circ[cell]
+			if circ_list != null:
+				if _excluded_by_circle_cell(px, pz, circ_list, circ_data):
+					continue
+			# Worn sandy footpath on the headland: a clean 1.55 m corridor with
+			# trampled, shortening grass feathering out to 2.8 m, read from the
+			# baked distance field so it costs one bilinear lookup per blade.
+			var edge_scale := 1.0
+			if coastal:
+				var fx := px - GRASS_PATH_FIELD_X
+				var fz_p := pz - GRASS_PATH_FIELD_Z
+				if fx >= 0.0 and fz_p >= 0.0:
+					var ix := int(fx)
+					var iz := int(fz_p)
+					if ix < path_nx and iz < path_nz:
+						var tx := fx - float(ix)
+						var tz := fz_p - float(iz)
+						var row := iz * (path_nx + 1) + ix
+						var d00 := path_field[row]
+						var d10 := path_field[row + 1]
+						var d01 := path_field[row + path_nx + 1]
+						var d11 := path_field[row + path_nx + 2]
+						var path_d := lerpf(
+							lerpf(d00, d10, tx), lerpf(d01, d11, tx), tz
+						)
+						if path_d < 1.55:
+							continue
+						if path_d < 2.8:
+							edge_scale = remap(path_d, 1.55, 2.8, 0.35, 1.0)
+			# Knee-high banks against ankle-high glades, so the even carpet still
+			# breathes like real pasture.
+			var h_scale := tri_drift * edge_scale
+			if tree_cells[cell] > 0:
+				h_scale *= 0.72
+			h_scale *= 0.88 + 0.24 * rng.randf()
+			var yaw_i := rng.randi_range(0, 63)
+			var cy := yaw_cos[yaw_i]
+			var sy := yaw_sin[yaw_i]
+			var side := tan * sy - bitan * cy
+			var fwd := tan * cy + bitan * sy
+			# Width jitter keeps neighbouring blades from reading as one stamped
+			# tile. Height is deliberately NOT baked into the transform: it rides
+			# in custom-data r and the shader scales the blade there, so height
+			# can never be applied twice.
+			var width_scale := 0.85 + 0.30 * rng.randf()
+			var basis := Basis(side * width_scale, tri_normal, fwd * width_scale)
+			var key := (
+				(int(floor(px * inv_chunk)) + chunk_span) * 64
+				+ int(floor(pz * inv_chunk)) + chunk_span
+			)
+			var entry: Variant = chunk_mm[key]
+			var target: Array
+			if entry == null:
+				var multimesh := MultiMesh.new()
+				multimesh.transform_format = MultiMesh.TRANSFORM_3D
+				multimesh.use_colors = false
+				multimesh.use_custom_data = true
+				multimesh.mesh = _grass_blade_mesh
+				# Capacity from the chunk's own walkable area plus slack for the
+				# per-triangle rounding, so no blade is ever dropped.
+				multimesh.instance_count = (
+					int(ceil(float(chunk_area.get(key, 0.0)) * density * density_scale))
+					+ 256
+				)
+				multimesh.visible_instance_count = 0
+				target = [multimesh, 0]
+				chunk_mm[key] = target
+			else:
+				target = entry
+			var fill := int(target[1])
+			var mm: MultiMesh = target[0]
+			if fill >= mm.instance_count:
+				continue
+			mm.set_instance_transform(
+				fill, Transform3D(basis, Vector3(px, py - 0.03, pz))
+			)
+			# Custom data contract for grass_blade.gdshader:
+			#   r = height scale (0.55..1.45), g = authored bend (0.30..0.90)
+			#   b = per-blade hue seed (0..1), a = gust phase (0..TAU)
+			mm.set_instance_custom_data(
+				fill,
+				Color(
+					h_scale,
+					0.30 + 0.60 * rng.randf(),
+					rng.randf(),
+					rng.randf() * TAU
+				)
+			)
+			target[1] = fill + 1
+			placed += 1
+
+	# Pass 2: publish one MultiMeshInstance3D per non-empty 14 m chunk. Shadows
+	# stay off so 70k thin blades never pepper the meadow with striped acne.
+	for entry in chunk_mm:
+		if entry == null:
+			continue
+		var chunk_entry: Array = entry
+		var mm: MultiMesh = chunk_entry[0]
+		var count := int(chunk_entry[1])
+		if count <= 0:
+			continue
+		# Never reassign `mm.instance_count` after filling the MultiMesh: in
+		# Godot 4 resizing `instance_count` reallocates and zero-clears every
+		# transform and custom-data slot. `visible_instance_count` alone trims
+		# the draw call to the exact placed blade count.
+		mm.visible_instance_count = count
+		var mmi := MultiMeshInstance3D.new()
+		mmi.name = "GrassChunk_%d" % chunks_used
+		mmi.multimesh = mm
+		mmi.material_override = material
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mmi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+		add_child(mmi)
+		_layer_nodes.append(mmi)
+		chunks_used += 1
+	_counts["tufts"] = placed
+	_counts["grass_blades"] = placed
+	_counts["grass_chunks"] = chunks_used
+
+
+## Bake the worn footpath's 1 m distance field over its own bounding box. The
+## 49-point centreline is walked once per grid node instead of once per blade,
+## and every blade then reads it with a single bilinear sample.
+func _build_grass_path_field() -> PackedFloat32Array:
+	var nx := GRASS_PATH_FIELD_NX
+	var nz := GRASS_PATH_FIELD_NZ
+	var points := PackedVector2Array()
+	var a := Vector2(4.0, 0.0)
+	var b := Vector2(26.0, 18.0)
+	for i in range(49):
+		var u := float(i) / 48.0
+		var centre := a.lerp(b, u)
+		centre.y += sin(u * 4.2) * 2.4
+		points.append(centre)
+	var field := PackedFloat32Array()
+	field.resize((nx + 1) * (nz + 1))
+	var point_count := points.size()
+	for j in range(nz + 1):
+		var wz := GRASS_PATH_FIELD_Z + float(j)
+		var row := j * (nx + 1)
+		for i in range(nx + 1):
+			var wx := GRASS_PATH_FIELD_X + float(i)
+			var best := INF
+			for k in range(point_count):
+				var point := points[k]
+				var dx := wx - point.x
+				var dz := wz - point.y
+				var d2 := dx * dx + dz * dz
+				if d2 < best:
+					best = d2
+			field[row + i] = sqrt(best)
+	return field
+
+
+## Bake the meadow's low-frequency height drift into a 2 m bilinear field. Four
+## trig calls per blade became one texture-like lookup, and the field still
+## reads as organic knee-high banks against grazed glades.
+func _build_grass_drift_field() -> PackedFloat32Array:
+	var nodes := GRASS_DRIFT_NODES
+	var field := PackedFloat32Array()
+	field.resize(nodes * nodes)
+	var step := GRASS_DRIFT_STEP
+	var origin := -GRASS_CARPET_RADIUS
+	for j in range(nodes):
+		var wz := origin + float(j) * step
+		var row := j * nodes
+		for i in range(nodes):
+			var wx := origin + float(i) * step
+			var drift := clampf(
+				0.5
+				+ 0.5
+				* sin(wx * 0.19 + cos(wz * 0.16) * 1.7)
+				* cos(wz * 0.17 - sin(wx * 0.13) * 1.5),
+				0.0, 1.0
+			)
+			field[row + i] = lerpf(0.55, 1.45, smoothstep(0.18, 0.92, drift))
+	return field
+
+
+## Compact, allocation-free exclusion tables: circles as (x, z, r^2) and wall /
+## ditch segments as (ax, az, bx, bz, r^2), plus a 4 m bucket grid of indices so
+## the carpet only tests the shapes that can actually reach a blade.
+func _build_grass_zone_cells(zones: Array) -> Dictionary:
+	var cells_seg: Array = []
+	cells_seg.resize(GRASS_CELL_RES * GRASS_CELL_RES)
+	var cells_circ: Array = []
+	cells_circ.resize(GRASS_CELL_RES * GRASS_CELL_RES)
+	var seg := PackedFloat32Array()
+	var circ := PackedFloat32Array()
+	if zones.is_empty():
+		return {"cells_seg": cells_seg, "cells_circ": cells_circ, "seg": seg, "circ": circ}
+	var inv := 1.0 / GRASS_CELL_SIZE
+	var max_cell := GRASS_CELL_RES - 1
+	for zi in range(zones.size()):
+		var entry: Dictionary = zones[zi]
+		var is_circle := str(entry.get("type", "")) == "circle"
+		var radius := float(entry.get("r", 0.0))
+		var min_x := 0.0
+		var max_x := 0.0
+		var min_z := 0.0
+		var max_z := 0.0
+		if is_circle:
+			var centre: Vector2 = entry.get("c", Vector2.ZERO)
+			min_x = centre.x - radius
+			max_x = centre.x + radius
+			min_z = centre.y - radius
+			max_z = centre.y + radius
+		else:
+			var a: Vector2 = entry.get("a", Vector2.ZERO)
+			var b: Vector2 = entry.get("b", Vector2.ZERO)
+			min_x = minf(a.x, b.x) - radius
+			max_x = maxf(a.x, b.x) + radius
+			min_z = minf(a.y, b.y) - radius
+			max_z = maxf(a.y, b.y) + radius
+		if max_x < -GRASS_CELL_SPAN or min_x > GRASS_CELL_SPAN:
+			continue
+		if max_z < -GRASS_CELL_SPAN or min_z > GRASS_CELL_SPAN:
+			continue
+		var x0 := clampi(int(floor((min_x + GRASS_CELL_SPAN) * inv)), 0, max_cell)
+		var x1 := clampi(int(floor((max_x + GRASS_CELL_SPAN) * inv)), 0, max_cell)
+		var z0 := clampi(int(floor((min_z + GRASS_CELL_SPAN) * inv)), 0, max_cell)
+		var z1 := clampi(int(floor((max_z + GRASS_CELL_SPAN) * inv)), 0, max_cell)
+		var index := 0
+		if is_circle:
+			var centre: Vector2 = entry["c"]
+			index = int(circ.size() / 3)
+			circ.append(centre.x)
+			circ.append(centre.y)
+			circ.append(radius * radius)
+		else:
+			var a: Vector2 = entry["a"]
+			var b: Vector2 = entry["b"]
+			index = int(seg.size() / 5)
+			seg.append(a.x)
+			seg.append(a.y)
+			seg.append(b.x)
+			seg.append(b.y)
+			seg.append(radius * radius)
+		var grid := cells_circ if is_circle else cells_seg
+		for gx in range(x0, x1 + 1):
+			for gz in range(z0, z1 + 1):
+				var cell := gx * GRASS_CELL_RES + gz
+				var list: Variant = grid[cell]
+				var packed: PackedInt32Array
+				if list == null:
+					packed = PackedInt32Array()
+				else:
+					packed = list
+				packed.append(index)
+				grid[cell] = packed
+	return {"cells_seg": cells_seg, "cells_circ": cells_circ, "seg": seg, "circ": circ}
+
+
+## Count placed trees per 4 m cell so a blade only pays for the exact trunk test
+## when it actually falls in a cell that holds a tree.
+func _build_grass_tree_cells() -> PackedInt32Array:
+	var counts := PackedInt32Array()
+	counts.resize(GRASS_CELL_RES * GRASS_CELL_RES)
+	if _tree_spots.is_empty():
+		return counts
+	var inv := 1.0 / GRASS_CELL_SIZE
+	for spot in _tree_spots:
+		if absf(spot.x) > GRASS_CELL_SPAN or absf(spot.y) > GRASS_CELL_SPAN:
+			continue
+		var gx := clampi(int(floor((spot.x + GRASS_CELL_SPAN) * inv)), 0, GRASS_CELL_RES - 1)
+		var gz := clampi(int(floor((spot.y + GRASS_CELL_SPAN) * inv)), 0, GRASS_CELL_RES - 1)
+		counts[gx * GRASS_CELL_RES + gz] += 1
+	return counts
+
+
+## Exact circle test against the handful of shapes bucketed into one cell.
+func _excluded_by_circle_cell(
+	px: float, pz: float, indices: PackedInt32Array, data: PackedFloat32Array
+) -> bool:
+	for index in indices:
+		var o := index * 3
+		var dx := px - data[o]
+		var dz := pz - data[o + 1]
+		if dx * dx + dz * dz < data[o + 2]:
+			return true
+	return false
+
+
+## Exact capsule test (wall / ditch footprint) for one cell's segment list.
+func _excluded_by_segment_cell(
+	px: float, pz: float, indices: PackedInt32Array, data: PackedFloat32Array
+) -> bool:
+	for index in indices:
+		var o := index * 5
+		var ax := data[o]
+		var az := data[o + 1]
+		var abx := data[o + 2] - ax
+		var abz := data[o + 3] - az
+		var apx := px - ax
+		var apz := pz - az
+		var length_sq := abx * abx + abz * abz
+		var best := 0.0
+		if length_sq > 1e-8:
+			best = clampf((apx * abx + apz * abz) / length_sq, 0.0, 1.0)
+		var dx := apx - abx * best
+		var dz := apz - abz * best
+		if dx * dx + dz * dz < data[o + 4]:
+			return true
+	return false
 
 
 ## Bucket every placed tree into a 5 m world-space grid. The grass carpet only
@@ -1401,6 +1838,10 @@ func _capture_season_materials() -> void:
 	_broadleaf_canopy_material = _surface_material(_broadleaf_mesh, 1)
 	_ivy_season_material = _surface_material(_ivy_patch_mesh, 0)
 	_shrub_season_material = _surface_material(_shrub_mesh, 0)
+	# The chunked blade carpet shares one live material across every chunk, so
+	# season tints, snow cover and reduced-motion stilling apply instantly.
+	if _grass_material == null:
+		_grass_material = _make_grass_material()
 
 
 func _surface_material(mesh: ArrayMesh, surface: int) -> Material:
@@ -4186,6 +4627,8 @@ func _ensure_meshes() -> void:
 		_tuft_mesh = _build_tuft_mesh()
 	if _grass_clump_mesh == null:
 		_grass_clump_mesh = _build_grass_clump_mesh()
+	if _grass_blade_mesh == null:
+		_grass_blade_mesh = _build_grass_blade_mesh()
 	if _flower_clump_mesh == null:
 		_flower_clump_mesh = _build_flower_clump_mesh()
 	if _ivy_patch_mesh == null:
@@ -4421,6 +4864,86 @@ func _build_boulder_mesh() -> ArrayMesh:
 	# non-uniformly so one mesh reads as many different shoreline rocks.
 	_add_rock_sphere(st, Vector3.ZERO, 1.0, GRANITE_MID, 7, 5, 0.30)
 	return st.commit()
+
+
+## One clean, curved grass blade: 4 vertical segments (3 quads + a tip triangle,
+## 7 triangles total) rising to `GRASS_BLADE_HEIGHT` with a smooth forward arc.
+## UV = (side, t) where side is -1 on the left edge, +1 on the right edge and 0
+## at the tip, so `grass_blade.gdshader` can drive its quadratic bend, wind
+## waves, edge fattening and root-to-tip AO straight from the mesh. A single
+## forward-facing normal `(0, 0.25, 1)` keeps the ribbon catching sky light
+## instead of flashing as it turns; the shader blends it toward up. Vertex
+## colours carry the authored meadow ramp, because the carpet uses no per-instance
+## COLOR stream (the blade count is far too high to pay for 70k extra calls).
+func _build_grass_blade_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var normal := Vector3(0.0, 0.25, 1.0).normalized()
+	var root_col := Color(0.19, 0.31, 0.12)
+	var mid_col := Color(0.36, 0.53, 0.22)
+	var tip_col := Color(0.62, 0.75, 0.34)
+	var ring_t: Array = GRASS_BLADE_RING_T
+	var ring_half: Array = GRASS_BLADE_RING_HALF_WIDTH
+	var rings := ring_t.size()
+	# Precompute every ring edge so the quads and tip triangle share vertices'
+	# exact positions (no per-triangle recomputation, no cracks).
+	var lefts: Array[Vector3] = []
+	var rights: Array[Vector3] = []
+	var cols: Array[Color] = []
+	for i in range(rings):
+		var t := float(ring_t[i])
+		var half := float(ring_half[i])
+		var y := t * GRASS_BLADE_HEIGHT
+		# Gentle authored arc: the tip leans ~5 cm forward, the shader adds the
+		# quadratic wind bend on top of this resting curve.
+		var z := 0.05 * t * t
+		lefts.append(Vector3(-half, y, z))
+		rights.append(Vector3(half, y, z))
+		var tint := root_col.lerp(mid_col, smoothstep(0.0, 0.62, t))
+		if t > 0.62:
+			tint = tint.lerp(tip_col, smoothstep(0.62, 1.0, t))
+		cols.append(tint)
+	# Three quads (root to the 0.86 ring). The 1.0 ring has zero width, so the
+	# last span is a genuine tip triangle instead of a degenerate quad.
+	for i in range(rings - 2):
+		var t0 := float(ring_t[i])
+		var t1 := float(ring_t[i + 1])
+		var l0 := lefts[i]
+		var r0 := rights[i]
+		var l1 := lefts[i + 1]
+		var r1 := rights[i + 1]
+		var c0 := cols[i]
+		var c1 := cols[i + 1]
+		_add_blade_vertex(st, l0, normal, Vector2(-1.0, t0), c0)
+		_add_blade_vertex(st, r0, normal, Vector2(1.0, t0), c0)
+		_add_blade_vertex(st, r1, normal, Vector2(1.0, t1), c1)
+		_add_blade_vertex(st, l0, normal, Vector2(-1.0, t0), c0)
+		_add_blade_vertex(st, r1, normal, Vector2(1.0, t1), c1)
+		_add_blade_vertex(st, l1, normal, Vector2(-1.0, t1), c1)
+	# Sealed pointed tip from the 0.86 ring: UV side collapses to 0 so the
+	# shader's edge fattening tapers to a genuine single point, not a flat cut.
+	var tip_i := rings - 2
+	var tip_t := float(ring_t[tip_i])
+	var end_col := cols[tip_i]
+	_add_blade_vertex(st, lefts[tip_i], normal, Vector2(-1.0, tip_t), end_col)
+	_add_blade_vertex(st, rights[tip_i], normal, Vector2(1.0, tip_t), end_col)
+	_add_blade_vertex(
+		st,
+		Vector3(0.0, GRASS_BLADE_HEIGHT, 0.05),
+		normal,
+		Vector2(0.0, 1.0),
+		cols[rings - 1]
+	)
+	return st.commit()
+
+
+func _add_blade_vertex(
+	st: SurfaceTool, vertex: Vector3, normal: Vector3, uv: Vector2, color: Color
+) -> void:
+	st.set_normal(normal)
+	st.set_uv(uv)
+	st.set_color(color)
+	st.add_vertex(vertex)
 
 
 func _build_tuft_mesh() -> ArrayMesh:
