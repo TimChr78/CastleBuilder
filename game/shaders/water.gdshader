@@ -222,6 +222,9 @@ void fragment() {
 	// desaturated grey-blue under the warm autumn sky.
 	float water_luma = dot(water, vec3(0.299, 0.587, 0.114));
 	water = clamp(mix(vec3(water_luma), water, 1.10), vec3(0.0), vec3(1.0));
+	// Phase 31A: give Summer/Autumn rivers luminous Nordic blue-teal presence
+	// (~#3f5a66) so they stand clearly apart from Winter's cold slate (#4a5a66).
+	water = mix(water, clamp(water * vec3(0.84, 1.18, 1.28), vec3(0.0), vec3(1.0)), (1.0 - winter_factor) * 0.52);
 
 	// --- Phase 21A: Schlick Fresnel + procedural sky/cloud reflection ----
 	// Real open water is nearly black looking straight down and turns into a
@@ -368,11 +371,12 @@ void fragment() {
 	// Phase 22A: broaden the foam response with a world-space exposure field.
 	// Sheltered riverbanks stay calm dark reflective water (22% foam) while
 	// rocky points and exposed shores carry crisp lacy white foam.
-	float foam_var = smoothstep(0.24, 0.76, fbm2(p * 0.085 + vec2(4.3, 9.1)));
-	foam *= mix(0.22, 1.0, foam_var);
-	// Clearly visible delicate lapping foam around both Bohus and Headland cliff
-	// shorelines, still capped below the sunlit stone so it never glows.
-	col = mix(col, foam_color.rgb * 0.92, foam * 0.54);
+	// Phase 31A: broaden the coastal exposure variation so stretches of island
+	// shore stay dark, calm reflective rock while coves and headlands keep
+	// delicate lacy foam, breaking up the continuous pale cyan fringe.
+	float foam_var = smoothstep(0.32, 0.78, fbm2(p * 0.048 + vec2(4.3, 9.1)));
+	foam *= mix(0.08, 1.0, foam_var);
+	col = mix(col, foam_color.rgb * 0.90, foam * 0.40);
 
 	// Melt into the horizon: distant water settles onto a rich, deep maritime
 	// blue-slate rather than the sky colour. Phase 27A replaced the old

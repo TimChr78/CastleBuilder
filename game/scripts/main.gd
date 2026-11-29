@@ -377,8 +377,12 @@ func _apply_site_look(site_id: String) -> void:
 			grass_dry = Color(0.34, 0.37, 0.20)
 			bedrock_color = Color(0.38, 0.41, 0.39)
 			scree_color = Color(0.23, 0.25, 0.19)
-			grass_slope_limit = 0.42
-			scree_slope = 0.58
+			# Phase 31B: the 0.42 slope limit broke the rolling grassy ditch
+			# mounds around the castle into muddy grey-brown scree blotches.
+			# Raising it keeps that turf lush green, while 0.70 keeps full
+			# grey bedrock on the steep coastal cliffs above it.
+			grass_slope_limit = 0.54
+			scree_slope = 0.70
 			bedrock_slope = 0.80
 			wet_base_y = 8.5
 			shore_height = -0.3
@@ -852,12 +856,13 @@ func _apply_sun_time(hour: float) -> void:
 		# depth, so the fill only needs to keep shade readable while the raking
 		# golden key owns the sunlit faces. Phase 28B: the Headland's wall
 		# recesses, tower bases and tree shade crushed to near-black, so its
-		# fill is lifted to a cool maritime-blue 0.55..0.65 at higher energy,
-		# recovering crisp masonry and grass detail while the sunlit faces keep
-		# their warm key. Other sites stay on the restrained 0.26..0.34 fill.
+		# fill is lifted to a cool maritime-blue at higher energy, recovering
+		# crisp masonry and grass detail while the sunlit faces keep their warm
+		# key. Phase 31B lifts the Headland fill to 0.68..0.78. Other sites
+		# stay on the restrained 0.26..0.34 fill.
 		if _active_site_id == "coastal_headland":
 			_environment.ambient_light_color = Color(0.64, 0.72, 0.82)
-			_environment.ambient_light_energy = lerpf(0.55, 0.65, midday)
+			_environment.ambient_light_energy = lerpf(0.68, 0.78, midday)
 		else:
 			_environment.ambient_light_color = Color(0.56, 0.61, 0.67)
 			_environment.ambient_light_energy = lerpf(0.26, 0.34, midday)
@@ -871,9 +876,11 @@ func _apply_sun_time(hour: float) -> void:
 			# Phase 30B: a further soft-occlusion trim recovers the shaded
 			# curtain-wall base and foreground foliage detail that the 1.10 /
 			# 0.16 / 1.40 field still pooled toward black, while the brighter
-			# GI bounce keeps the deep masonry recesses readable.
-			_environment.ssao_intensity = 0.80
-			_environment.ssao_light_affect = 0.10
+			# GI bounce keeps the deep masonry recesses readable. Phase 31B
+			# softens the field again to 0.65 / 0.08 so the central
+			# curtain-wall recess and shaded tree foliage stay clearly legible.
+			_environment.ssao_intensity = 0.65
+			_environment.ssao_light_affect = 0.08
 			_environment.sdfgi_energy = 1.55
 		else:
 			_environment.ssao_intensity = 2.15

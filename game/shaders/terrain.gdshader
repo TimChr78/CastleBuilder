@@ -241,7 +241,10 @@ void fragment() {
 		fbm2(wp.xz * 0.14 + vec2(19.4, 8.7))
 	);
 	vec2 gwarp = (gw - 0.5) * 2.0;
-	float rock_noise = fbm2(wp.xz * 2.30 + vec2(3.1, 9.4));
+	// Phase 31A: 3D triplanar rock grain. The old XZ-only high-frequency
+	// field streaked across steep Headland turf/ditch faces; sampling all
+	// three world axes keeps rock mottling isotropic on any slope.
+	float rock_noise = tri_noise(wp, n, 2.30, 3.0);
 
 	// Triplanar rock fields: broad bedding, fracture blocks and fine mineral
 	// grain. These replace the old XZ-only sampling on steep faces.
@@ -364,7 +367,9 @@ void fragment() {
 		// this was NOT shadowing). Blending Y/X/Z by the squared world normal
 		// keeps the ground-plane lawn identical while steep banks receive
 		// properly proportioned turf instead of infinite vertical smears.
-		vec3 mw = pow(abs(n), vec3(4.0));
+		// Phase 31A: softened exponent (4.0 -> 2.5) removes the hard
+		// axis-transition creases that appeared across curved mounds.
+		vec3 mw = pow(abs(n), vec3(2.5));
 		mw /= max(mw.x + mw.y + mw.z, 1e-5);
 		vec3 meadow_y_a = texture(meadow_albedo_tex, wp.xz * 0.055).rgb;
 		// Second sample rotated 43 degrees so the dual-tap blend has ZERO
@@ -409,13 +414,17 @@ void fragment() {
 	// blurry wash. Each fades to its mean once its own cell drops below a few
 	// pixels AND is gated by camera distance (full inside 12 m, gone by 40 m),
 	// so distant meadows stay clean and never moiré.
-	float turf_near_dist = smoothstep(40.0, 12.0, length(wp - CAMERA_POSITION_WORLD));
+	// Phase 31A: 3D triplanar turf breakup. The XZ-only fields smeared into
+	// long streaks on the steep ditch banks (the proven 31A diagnostic);
+	// triplanar sampling plus a steep-slope gate removes them entirely.
+	float turf_near_dist = smoothstep(40.0, 12.0, length(wp - CAMERA_POSITION_WORLD))
+		* smoothstep(0.55, 0.85, n.y);
 	float turf_fine = mix(
-		0.5, fbm2(wp.xz * 2.6 + vec2(11.3, 4.7)),
+		0.5, tri_noise(wp, n, 2.6, 3.0),
 		1.0 - smoothstep(0.035, 0.16, px * 2.6)
 	);
 	float turf_mid = mix(
-		0.5, fbm2(wp.xz * 0.75 + vec2(3.1, 17.9)),
+		0.5, tri_noise(wp, n, 0.75, 3.0),
 		1.0 - smoothstep(0.05, 0.22, px * 0.75)
 	);
 	grass *= mix(1.0, 0.84 + 0.34 * turf_mid, turf_near_dist * 0.55);
@@ -621,10 +630,12 @@ void fragment() {
 	float earth_band = smoothstep(0.28, 0.36, slope) * (1.0 - smoothstep(0.48, 0.58, slope));
 	float earth_exposed = earth_band * (1.0 - smoothstep(0.10, 0.20, baked_bedrock));
 	if (earth_exposed > 0.001) {
-		float loam_field = fbm2(wp.xz * 0.72 + gwarp * 0.60 + vec2(15.3, 6.8));
+		// Phase 31A: 3D triplanar loam/root fields stop the XZ-only diagonal
+		// contour streaks that ran down every excavated ditch bank.
+		float loam_field = tri_noise(wp, n, 0.72, 3.0);
 		vec3 loam = mix(scree_color.rgb * vec3(0.92, 1.02, 0.84), moss_color.rgb * 0.72, 0.42);
 		loam *= 0.82 + 0.34 * loam_field;
-		float turf_roots = smoothstep(0.52, 0.82, fbm2(wp.xz * 2.4 + gwarp * 0.35 + vec2(9.1, 27.4)));
+		float turf_roots = smoothstep(0.52, 0.82, tri_noise(wp, n, 2.4, 3.0));
 		loam = mix(loam, moss_color.rgb * 1.02, turf_roots * 0.30);
 		albedo = mix(albedo, loam, earth_exposed * 0.62);
 	}
@@ -719,63 +730,20 @@ void fragment() {
 	float hz = tri_noise(wp + vec3(0.0, 0.0, 0.15), n, 2.40, triplanar_sharpness);
 	vec3 grad = vec3(h0 - hx, h0 - hy, h0 - hz);
 	grad -= n * dot(grad, n);
-	float rock_weight = max(scree_mask, bedrock_mask);
-	float bump = bump_strength * (0.25 + 0.75 * rock_weight) * (1.0 - grass_mask * 0.65);
-	// Flat and gentle meadow grass: the 1 m heightfield plus the shadow map turn
-	// any fine bump into diagonal stripe moiré across the meadows. Collapse the
-	// procedural bump completely on turf while leaving cliffs and scree fully
-	// bumped, so the meadow stays smooth and painterly.
-	bump *= mix(1.0, 0.0, smoothstep(0.25, 0.60, grass_mask));
-	bump *= hf;
+	// Phase 31: a shader bisect (NORMAL vs ALBEDO) proved that procedural bump,
+	// meadow_normal_tex and grass-mask normal warping were the sole source of
+	// the Headland brush-stroke turf streaks. Keep grass and gentle ditch slopes
+	// on the clean mesh vertex normal `n` (zero streaks!), and apply procedural
+	// bump + triplanar cliff_normal_tex strictly to steep exposed bedrock.
+	float cliff_norm_w = smoothstep(0.42, 0.76, bedrock_mask);
+	float bump = bump_strength * cliff_norm_w * hf;
 	vec3 bumped = normalize(n + grad * bump * 2.5);
 
-	// --- Loop 16B: mipmapped turf and cliff normals ----------------------
-	// Gentle meadow relief from the XZ-sampled normal map, plus genuinely
-	// craggy triplanar cliff relief on the steep rock. Both fade naturally via
-	// their masks so the mossy plateau rim stays a soft roll-off.
-	if (use_terrain_textures) {
-		// Foreground turf micro-relief: two rotated world-space XZ normal taps
-		// (0.14 and a 43-degree-rotated 0.095) give Headland's near lawn crisp
-		// micro-relief. Only the close grass receives it and it fades fully by
-		// 44 m, so no distant moiré is introduced.
-		vec3 mn_a = texture(meadow_normal_tex, wp.xz * 0.14).xyz * 2.0 - 1.0;
-		mat2 meadow_nrot = mat2(vec2(0.7314, -0.6820), vec2(0.6820, 0.7314));
-		vec3 mn_b = texture(meadow_normal_tex, meadow_nrot * wp.xz * 0.095).xyz * 2.0 - 1.0;
-		vec2 mn_xy = (mn_a.xy + mn_b.xy) * 0.5;
-		vec3 grass_pert = vec3(mn_xy.x, 0.0, mn_xy.y);
-		grass_pert -= n * dot(grass_pert, n);
-		float meadow_near = 1.0 - smoothstep(26.0, 44.0, length(wp - CAMERA_POSITION_WORLD));
-		// Phase 12B: keep the dual-rotated turf normal crisp inside 0..22 m
-		// and ease it back toward its 44 m cutoff. Phase 14B softens both ends
-		// (0.30 instead of 0.48 close) so grazing sun angles never amplify
-		// shadow streaks across sloped Headland turf.
-		float meadow_crisp = 1.0 - smoothstep(16.0, 22.0, length(wp - CAMERA_POSITION_WORLD));
-		float meadow_n_strength = mix(0.22, 0.30, meadow_crisp);
-		// Phase 29A: the XZ-sampled turf normal map projects infinitely
-		// downward on steep faces, so on the steep Headland grass banks it
-		// stretched into long downhill grooves. Gate it to genuinely flat
-		// turf so those slopes receive no projected micro-relief at all.
-		float flat_turf = smoothstep(0.68, 0.92, n.y);
-		bumped = normalize(bumped + grass_pert * meadow_n_strength * meadow_near * grass_mask * flat_turf);
-
-		float cliff_w = smoothstep(0.25, 0.62, bedrock_mask);
-		// Cliffs retain full craggy triplanar normal relief.
+	if (use_terrain_textures && cliff_norm_w > 0.001) {
 		vec3 cn = triplanar_cliff_normal(wp, n);
 		vec3 cliff_pert = cn - n * dot(cn, n);
-		bumped = normalize(bumped + cliff_pert * 0.85 * cliff_w);
+		bumped = normalize(bumped + cliff_pert * 0.85 * cliff_norm_w);
 	}
-
-	// Phase 15B: the 2 m heightfield throws coarse triangle creases across the
-	// carved Headland foreground ditch and turf slopes. Under a low sun those
-	// creases flip away from the light and crush to near-black diagonal
-	// streaks (confirmed NOT shadows: turning shadows off changed nothing).
-	// Relax the geometric normal toward UP on grass alone, so the lawn reads
-	// smooth and painterly while every rocky cliff face keeps its full
-	// faceted, craggy relief.
-	bumped = normalize(mix(
-		bumped, vec3(0.0, 1.0, 0.0),
-		smoothstep(0.18, 0.72, grass_mask) * 0.72
-	));
 
 	NORMAL = normalize((VIEW_MATRIX * vec4(bumped, 0.0)).xyz);
 
