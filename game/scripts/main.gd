@@ -861,6 +861,20 @@ func _apply_sun_time(hour: float) -> void:
 		else:
 			_environment.ambient_light_color = Color(0.56, 0.61, 0.67)
 			_environment.ambient_light_energy = lerpf(0.26, 0.34, midday)
+		# Phase 29B: a 3-way Vulkan A/B diagnostic proved the peak 8.63 / 8.38
+		# look's 2.15 SSAO with 0.42 light affect and 1.15 SDFGI energy crushed
+		# the Headland's tight curtain-wall recess and foreground tree shade to
+		# pure black. The Headland alone gets a softer occlusion field and a
+		# stronger GI bounce so the masonry reads inside the deep recesses; the
+		# other sites keep the peak-look values untouched.
+		if _active_site_id == "coastal_headland":
+			_environment.ssao_intensity = 1.10
+			_environment.ssao_light_affect = 0.16
+			_environment.sdfgi_energy = 1.40
+		else:
+			_environment.ssao_intensity = 2.15
+			_environment.ssao_light_affect = 0.42
+			_environment.sdfgi_energy = 1.15
 		_environment.tonemap_exposure = lerpf(1.00, 1.06, midday)
 		# Phase 24B: cool crisp Nordic atmospheric mist so Summer and Winter
 		# read as clear northern air rather than sepia haze. Autumn keeps a
@@ -890,6 +904,11 @@ func _apply_sun_time(hour: float) -> void:
 			_water_material.set_shader_parameter("sun_dir", sun_dir)
 			_water_material.set_shader_parameter("sun_color", sun_color)
 			_water_material.set_shader_parameter("sky_color", horizon)
+			# Phase 29B: winter's bleached, low-sun sea needs its own tone in the
+			# water shader, so the live season drives the shared uniform here.
+			_water_material.set_shader_parameter(
+				"winter_factor", 1.0 if _visual_season == "winter" else 0.0
+			)
 
 
 ## Live visual season (Phase 7B). Tints every shared shader and the procedural

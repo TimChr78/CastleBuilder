@@ -41,6 +41,9 @@ uniform float foam_distance = 1.35;
 uniform float fresnel_power = 4.2;
 uniform float min_alpha = 0.62;
 uniform float max_alpha = 0.94;
+// Phase 29A: driven directly by main.gd in Winter, so the cold slate water
+// never misses the season just because the sky's chroma heuristic misreads it.
+uniform float winter_factor : hint_range(0.0, 1.0) = 0.0;
 
 // --- Track 1B: flowing Nordic water & sun glint -----------------------
 // Downstream direction in world XZ and how fast the current carries the wave
@@ -302,8 +305,12 @@ void fragment() {
 	// Phase 28A: stronger Winter desaturation (0.78) toward a deeper cold Nordic
 	// slate (~#4a5a66), so the Winter river loses its saturated cobalt blue and
 	// sits naturally against the overcast snowy landscape.
+	// Phase 29A: the season weight now takes the max of the sky-chroma guess and
+	// the explicit winter_factor from main.gd, so Winter can never be missed.
+	float w_eff = max(winter_cool, winter_factor);
 	float winter_col_luma = dot(col, vec3(0.299, 0.587, 0.114));
-	col = mix(col, vec3(winter_col_luma) * vec3(0.68, 0.78, 0.88), winter_cool * 0.78);
+	vec3 winter_slate = mix(vec3(winter_col_luma) * vec3(0.76, 0.85, 0.92), vec3(0.068, 0.102, 0.132), 0.38);
+	col = mix(col, winter_slate, w_eff * 0.85);
 
 	// Crisp sun glint: a tight Blinn-style highlight broken up by the fine
 	// ripple field so it reads as scattered sparkles rather than a blob.
@@ -372,17 +379,19 @@ void fragment() {
 	// 2.65-energy sun lit ALBEDO and the emissive body — turned the whole
 	// 1..5 km ocean plane into a blinding grey-white horizontal bar. The far
 	// sea now blends toward a deep blue-slate that lifts just enough to meet
-	// the coastal sky cleanly, and only from 550 m outward (2400 m fully).
-	float horizon = smoothstep(550.0, 2400.0, cam_dist);
+	// the coastal sky cleanly.
+	// Phase 29A: the coastal blend now starts closer (500 m, full by 2000 m)
+	// so the far Headland sea genuinely dissolves into the sky.
+	float horizon = smoothstep(500.0, 2000.0, cam_dist);
 	horizon = pow(horizon, 0.85);
-	vec3 far_sea_col = mix(deep_color.rgb * 1.15, sky_color.rgb * 0.44, 0.40);
+	vec3 far_sea_col = mix(deep_color.rgb * 1.15, sky_color.rgb * 0.46, 0.42);
 	col = mix(col, far_sea_col, horizon * 0.78);
-	// Phase 28A: thin coastal haze right at the true sea-to-sky horizon so the
-	// ocean softens gently into the maritime sky instead of a ruler-sharp seam,
-	// while keeping the mid-distance sea rich blue-slate.
-	float horizon_mist = smoothstep(2300.0, 4800.0, cam_dist);
-	vec3 horizon_haze_col = mix(far_sea_col, sky_color.rgb * 0.72, 0.62);
-	col = mix(col, horizon_haze_col, horizon_mist * 0.68);
+	// Phase 29A: smooth coastal atmospheric haze starting at 950 m so the far
+	// sea dissolves gradually into the maritime sky with no ruler-sharp seam.
+	float horizon_mist = smoothstep(950.0, 3600.0, cam_dist);
+	horizon_mist = pow(horizon_mist, 1.15);
+	vec3 horizon_haze_col = mix(far_sea_col, sky_color.rgb * 0.78, 0.72);
+	col = mix(col, horizon_haze_col, horizon_mist * 0.86);
 
 	ALBEDO = col;
 	ROUGHNESS = mix(0.20, 0.36, depth_t);
@@ -395,7 +404,7 @@ void fragment() {
 	ALPHA = clamp(mix(0.74, 1.0, smoothstep(0.0, 0.35, max(depth_t, fres * 0.50))) + foam * 0.14, 0.0, 1.0);
 	// Ambient light is disabled below (SDFGI cascade boundaries were painting a
 	// circular dark disc around Bagaholmen), so carry the body colour emissively.
-	EMISSION = col * mix(0.28, 0.16, horizon);
+	EMISSION = col * mix(0.28, 0.18, horizon);
 
 	vec3 final_n = normalize(mix(n, v_world_normal, top_down * 0.58));
 	NORMAL = normalize((VIEW_MATRIX * vec4(final_n, 0.0)).xyz);

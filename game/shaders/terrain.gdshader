@@ -357,12 +357,23 @@ void fragment() {
 	// Two rotated world-space XZ taps blended 55/45 give smooth, isotropic,
 	// painterly turf with zero directional streaks across the Headland lawn.
 	if (use_terrain_textures) {
-		vec3 meadow_a = texture(meadow_albedo_tex, wp.xz * 0.055).rgb;
+		// Phase 29A: TRIPLANAR meadow sampling. The old XZ-only projection
+		// smeared the turf texture vertically down the steep Headland ditch
+		// banks into parallel brush-stroke streaks (a 3-way Vulkan A/B proved
+		// this was NOT shadowing). Blending Y/X/Z by the squared world normal
+		// keeps the ground-plane lawn identical while steep banks receive
+		// properly proportioned turf instead of infinite vertical smears.
+		vec3 mw = pow(abs(n), vec3(4.0));
+		mw /= max(mw.x + mw.y + mw.z, 1e-5);
+		vec3 meadow_y_a = texture(meadow_albedo_tex, wp.xz * 0.055).rgb;
 		// Second sample rotated 43 degrees so the dual-tap blend has ZERO
 		// repeating herringbone/streak pattern across the Headland meadow.
 		mat2 meadow_rot = mat2(vec2(0.7314, -0.6820), vec2(0.6820, 0.7314));
-		vec3 meadow_b = texture(meadow_albedo_tex, meadow_rot * wp.xz * 0.037).rgb;
-		vec3 meadow = mix(meadow_a, meadow_b, 0.45);
+		vec3 meadow_y_b = texture(meadow_albedo_tex, meadow_rot * wp.xz * 0.037).rgb;
+		vec3 meadow_y = mix(meadow_y_a, meadow_y_b, 0.45);
+		vec3 meadow_x = texture(meadow_albedo_tex, wp.zy * 0.055).rgb;
+		vec3 meadow_z = texture(meadow_albedo_tex, wp.xy * 0.055).rgb;
+		vec3 meadow = meadow_x * mw.x + meadow_y * mw.y + meadow_z * mw.z;
 		float meadow_luma = dot(meadow, vec3(0.299, 0.587, 0.114));
 		// Softened painterly contrast (+12% around the sample mean instead of
 		// +45%) so the Headland foreground lawn reads as smooth, painterly
@@ -739,7 +750,12 @@ void fragment() {
 		// shadow streaks across sloped Headland turf.
 		float meadow_crisp = 1.0 - smoothstep(16.0, 22.0, length(wp - CAMERA_POSITION_WORLD));
 		float meadow_n_strength = mix(0.22, 0.30, meadow_crisp);
-		bumped = normalize(bumped + grass_pert * meadow_n_strength * meadow_near * grass_mask);
+		// Phase 29A: the XZ-sampled turf normal map projects infinitely
+		// downward on steep faces, so on the steep Headland grass banks it
+		// stretched into long downhill grooves. Gate it to genuinely flat
+		// turf so those slopes receive no projected micro-relief at all.
+		float flat_turf = smoothstep(0.68, 0.92, n.y);
+		bumped = normalize(bumped + grass_pert * meadow_n_strength * meadow_near * grass_mask * flat_turf);
 
 		float cliff_w = smoothstep(0.25, 0.62, bedrock_mask);
 		// Cliffs retain full craggy triplanar normal relief.
@@ -757,7 +773,7 @@ void fragment() {
 	// faceted, craggy relief.
 	bumped = normalize(mix(
 		bumped, vec3(0.0, 1.0, 0.0),
-		smoothstep(0.25, 0.85, grass_mask) * 0.42
+		smoothstep(0.18, 0.72, grass_mask) * 0.72
 	));
 
 	NORMAL = normalize((VIEW_MATRIX * vec4(bumped, 0.0)).xyz);
@@ -780,6 +796,9 @@ void fragment() {
 	// Phase 19B: lift shadowed meadow turf to a natural, readable ~35-38%
 	// forest-shaded green (up from ~18% near-black) while cliffs keep
 	// grass_mask == 0 and stay crisp and sunlit.
-	EMISSION = albedo * sky_fill * mix(0.26, 1.05, smoothstep(0.20, 0.80, grass_mask));
+	// Phase 29A: a stronger, more generous shaded-turf fill so the coarse 2 m
+	// grass mounds never flip leeward triangles to near-black; rock cliffs keep
+	// grass_mask == 0 so they stay fully craggy and unchanged.
+	EMISSION = albedo * sky_fill * mix(0.30, 1.25, smoothstep(0.15, 0.70, grass_mask));
 #endif
 }

@@ -132,15 +132,25 @@ void fragment() {
 	// are exact straight-edged hedgerows and ~18% of the parcels are dark
 	// woodland copses. The pattern is a broad ~120 m landform, not fine detail,
 	// so it is NEVER band-limited by the pixel footprint, and it is gated above
-	// wp.y > 3.5 so the wet riverbanks stay clean.
-	float field_gate = smoothstep(3.5, 5.2, wp.y);
-	vec3 vf = voronoi_fields(wp.xz * 0.0085);
+	// wp.y > 4.2 so the wet riverbanks and the plan-view low meadows stay clean.
+	float field_gate = smoothstep(4.2, 6.5, wp.y);
+	// Phase 29A: elongated medieval strip fields. Isotropic Voronoi cells read
+	// as a hexagonal "giraffe / cracked-mud" pattern from the plan view; the
+	// coordinates are now anisotropically stretched (long thin parcels) and
+	// gently domain-warped so the strip boundaries meander like real historic
+	// field systems instead of forming perfect tessellation.
+	vec2 field_warp = vec2(
+		fbm2(wp.xz * 0.0026 + vec2(3.1, 7.4)),
+		fbm2(wp.xz * 0.0026 + vec2(19.7, 2.3))
+	) - 0.5;
+	vec3 vf = voronoi_fields(wp.xz * vec2(0.0062, 0.0118) + field_warp * 0.75);
 	float edge_dist = vf.y;
 	float cell_id = vf.z;
-	// Phase 28A: wider hedgerows. 0.025..0.115 edge distance reads as a real
-	// 3-5 m dark hedge band at 1 km instead of a hair-thin line, so the field
-	// patchwork keeps clearly readable borders all the way to the horizon.
-	float hedge = 1.0 - smoothstep(0.025, 0.115, edge_dist);
+	// Phase 29A: crisp THIN dark hedgerow lines. The Phase 28A 0.025..0.115
+	// band read as a wide blurred grey seam over the parcels, which is what
+	// made the fields look like cracked mud; a tight band keeps a readable
+	// hedge without smearing the field colours together.
+	float hedge = 1.0 - smoothstep(0.012, 0.048, edge_dist);
 	float is_woodland = step(cell_id, 0.22);
 	float parcel_var = fract(cell_id * 17.31);
 	float slope_rock = smoothstep(0.06, 0.30, 1.0 - n.y);
@@ -155,17 +165,18 @@ void fragment() {
 	float summer_w = field_summer_w * field_open_w;
 	vec3 summer_crop;
 	if (parcel_var < 0.28) {
-		summer_crop = vec3(0.055, 0.125, 0.040);   // lush emerald pasture
+		summer_crop = vec3(0.045, 0.125, 0.034);   // lush emerald pasture
 	} else if (parcel_var < 0.56) {
-		summer_crop = vec3(0.155, 0.175, 0.062);   // sunlit golden hay meadow
+		summer_crop = vec3(0.175, 0.195, 0.064);   // sunlit golden hay meadow
 	} else if (parcel_var < 0.80) {
-		summer_crop = vec3(0.042, 0.090, 0.034);   // deep clover / damp meadow
+		summer_crop = vec3(0.030, 0.078, 0.026);   // deep dark clover / damp meadow
 	} else {
-		summer_crop = vec3(0.115, 0.110, 0.052);   // warm tilled / fallow upland
+		summer_crop = vec3(0.115, 0.115, 0.048);   // warm fallow upland
 	}
 	albedo = mix(albedo, summer_crop, summer_w * 0.62);
 	albedo = mix(albedo, vec3(0.020, 0.052, 0.016), summer_w * 0.78 * is_woodland);
-	albedo = mix(albedo, vec3(0.016, 0.038, 0.012), summer_w * 0.72 * hedge);
+	// Phase 29A: crisp dark-green hedgerow instead of a wide grey seam.
+	albedo = mix(albedo, vec3(0.012, 0.032, 0.009), summer_w * 0.76 * hedge);
 
 	// Phase 19B: very-low-frequency macro landscape field (~180 m features)
 	// that is NEVER band-limited by the pixel footprint. It carves the distant
@@ -250,13 +261,13 @@ void fragment() {
 		float autumn_open_w = field_autumn_w * field_open_w * 0.72;
 		vec3 autumn_crop;
 		if (parcel_var < 0.26) {
-			autumn_crop = vec3(0.25, 0.19, 0.075);     // pale golden wheat stubble
+			autumn_crop = vec3(0.28, 0.21, 0.080);     // pale golden wheat stubble
 		} else if (parcel_var < 0.52) {
-			autumn_crop = vec3(0.062, 0.046, 0.026);   // dark ploughed umber loam
+			autumn_crop = vec3(0.036, 0.026, 0.014);   // dark freshly ploughed loam
 		} else if (parcel_var < 0.78) {
-			autumn_crop = vec3(0.078, 0.135, 0.050);   // green fallow pasture
+			autumn_crop = vec3(0.058, 0.132, 0.040);   // lush green fallow pasture
 		} else {
-			autumn_crop = vec3(0.16, 0.12, 0.052);     // warm russet-olive heath
+			autumn_crop = vec3(0.145, 0.105, 0.042);   // warm russet heath
 		}
 		autumn_valley = mix(autumn_valley, autumn_crop, autumn_open_w * 0.78);
 		autumn_valley = mix(
@@ -264,10 +275,11 @@ void fragment() {
 			vec3(0.055, 0.042, 0.018),
 			autumn_open_w * 0.76 * is_woodland
 		);
+		// Phase 29A: crisp dark hedgerow lines, not wide blurred grey seams.
 		autumn_valley = mix(
 			autumn_valley,
-			vec3(0.032, 0.028, 0.014),
-			autumn_open_w * 0.70 * hedge
+			vec3(0.022, 0.022, 0.010),
+			autumn_open_w * 0.75 * hedge
 		);
 		albedo = mix(albedo, autumn_valley, autumn_warmth * 0.84);
 	}
@@ -294,7 +306,10 @@ void fragment() {
 		// Phase 27A: the Voronoi woodland copses carve dark spruce blocks through
 		// the snow blanket so the Winter hills carry real landform depth instead
 		// of one flat white sheet.
-		snow *= mix(1.0, 0.60, is_woodland * field_gate);
+		// Phase 29A: feathered, noise-broken copse mask so Winter woodland blends
+		// organically into the snow slopes instead of stamping hard grey polygons.
+		float winter_copse = smoothstep(0.42, 0.78, is_woodland * 0.65 + fbm2(wp.xz * 0.018 + vec2(4.2, 8.9)) * 0.55);
+		snow *= mix(1.0, 0.60, winter_copse * field_gate);
 		// Desaturate the underlying valley albedo before laying snow so no
 		// faint green tint bleeds through the Winter distant hills.
 		albedo = mix(albedo, vec3(dot(albedo, vec3(0.2126, 0.7152, 0.0722))), snow_cover * 0.75);
@@ -311,15 +326,17 @@ void fragment() {
 		// Phase 28A: unmistakable dark frosted spruce copses and dark snow-dusted
 		// hedgerow lines tied to the parcel boundaries, so the Winter landscape
 		// reads as real managed Nordic countryside under snow.
+		// Phase 29A: the copses use the feathered winter_copse mask (no hard grey
+		// polygons) and the hedge line stays subtle under the snow blanket.
 		albedo = mix(
 			albedo,
-			vec3(0.048, 0.085, 0.078),
-			is_woodland * field_gate * snow_cover * 0.72
+			vec3(0.052, 0.088, 0.082),
+			winter_copse * field_gate * snow_cover * 0.68
 		);
 		albedo = mix(
 			albedo,
 			vec3(0.16, 0.22, 0.30),
-			hedge * field_gate * snow_cover * 0.52
+			hedge * field_gate * snow_cover * 0.34
 		);
 
 		// Winter riverbanks: un-snowed low ground goes cold wet dark earth /
