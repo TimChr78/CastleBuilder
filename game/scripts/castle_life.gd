@@ -51,7 +51,11 @@ const WEATHERED_STONE_TINT := Color(0.76, 0.75, 0.72)
 ## transitions into the pale Welsh sandstone tower above without a warm
 ## orange-brown seam. Values are the sRGB encoding Godot applies to
 ## `albedo_color`, so the result is a warm grey-buff stone, not a blue tint.
-const WELSH_SANDSTONE_RATIO_TINT := Color(0.87, 0.91, 0.99)
+## Phase 43D: dropped from (0.87, 0.91, 0.99). The weathered Welsh wall above
+## carries grime + rain darkening, so the old near-white ratio tint left the
+## flared drum plinth a visible pale band. The plinth now sits slightly
+## darker/damper than the wall — natural ground contact, zero tonal step.
+const WELSH_SANDSTONE_RATIO_TINT := Color(0.68, 0.72, 0.78)
 const BALTIC_CRIMSON := Color(0.541, 0.137, 0.137)  # #8A2323
 const BALTIC_FIMBRIATION := Color(0.78, 0.62, 0.28)
 const STONE := Color(0.55, 0.54, 0.50)
@@ -237,6 +241,13 @@ func _apply_ashlar_textures() -> void:
 ## chiselled albedo + normal + roughness triple reads far better than the old
 ## single grey relief map on merlons, coping, plinths and chimneys.
 func _apply_pbr_textures() -> void:
+	if _style_id == "edwardian_welsh":
+		# Phase 43D: Headland crenellation caps, coping trims and merlon bodies
+		# are cut from the same weathered Welsh sandstone as the towers, not
+		# dressed limestone — bind the sandstone triple first (it does not
+		# depend on the limestone maps) so the whole skyline is one seamless,
+		# grimy stone family with no pale cap band.
+		_bind_welsh_sandstone_caps()
 	if not _textures.has("pbr_limestone_albedo"):
 		return
 	var limestone_albedo: Variant = _textures.get("pbr_limestone_albedo", null)
@@ -245,56 +256,56 @@ func _apply_pbr_textures() -> void:
 	var limestone_normal: Variant = _textures.get("pbr_limestone_normal", null)
 	var limestone_rough: Variant = _textures.get("pbr_limestone_roughness", null)
 	# Dressed-ashlar limestone: every merlon body and walkway cap carries real
-	# chiselled stone instead of a grey tint.
-	if _limestone_material != null:
+	# chiselled stone instead of a grey tint. Edwardian sites use sandstone above.
+	if _limestone_material != null and _style_id != "edwardian_welsh":
 		_limestone_material.albedo_texture = limestone_albedo
 		_limestone_material.normal_texture = limestone_normal
 		_limestone_material.roughness_texture = limestone_rough
-		_limestone_material.roughness = 1.0
-		# Phase 42D: stronger relief and slightly finer world-space courses so
-		# every 0.6 m merlon body shows crisp chiselled stone grain instead of
-		# a smooth flat beige block at Keep Close-up distance.
-		_limestone_material.normal_scale = 1.05
+		# Phase 43D: relief raised again (1.05 -> 1.55) with tighter 1.05
+		# world-space courses and extra roughness so every foreground merlon
+		# body shows rich chiselled grain instead of a smooth flat tan block.
+		_limestone_material.normal_scale = 1.55
 		_limestone_material.normal_enabled = true
-		# The authored normal map already carries the surface relief, so the
-		# coursed-ashlar AO map is switched off to avoid a "+" mortar cross.
-		_limestone_material.ao_enabled = false
-		_limestone_material.uv1_scale = Vector3(0.85, 0.85, 0.85)
+		# Phase 43D: soot-age AO carved from the authored roughness map (a
+		# continuous stone grain, unlike the coursed ashlar detail map whose
+		# mortar grid used to paint a "+" cross on every small merlon).
+		_limestone_material.ao_enabled = _bind_soot_ao(_limestone_material, limestone_rough)
+		_limestone_material.uv1_scale = Vector3(1.05, 1.05, 1.05)
 		_limestone_material.uv1_triplanar = true
 		_limestone_material.uv1_world_triplanar = true
 		_limestone_material.uv1_triplanar_sharpness = 12.0
 		_limestone_material.texture_filter = (
 			BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 		)
-		# Warm neutral dress so the limestone sits with the sandstone rather
-		# than turning the albedo map's own tone grey-violet.
-		_limestone_material.albedo_color = (
-			Color(0.86, 0.84, 0.80) * WEATHERED_STONE_TINT
-		)
-	if _coping_material != null:
-		# Merlon caps and trims on the Baltic/Edwardian sites: crisp pitted
+		# Phase 43D: warm-age the dress toward weathered smoky-ochre medieval
+		# stone so the caps stop reading as clean beige next to the grimy walls.
+		_limestone_material.albedo_color = Color(0.56, 0.52, 0.46)
+		_limestone_material.roughness = 0.96
+		_limestone_material.metallic_specular = 0.24
+	if _coping_material != null and _style_id != "edwardian_welsh":
+		# Merlon caps and trims on the Baltic sites: crisp pitted
 		# dressed limestone with a slightly deeper weathered tint so the
 		# horizontal caps separate from the vertical merlon faces under one sun.
 		# Phase 23B: tighter map scale and stronger relief so every cap shows
 		# unmistakable chiselled grain instead of a flat tan slab.
-		# Phase 42D: relief raised 1.15 -> 1.35 and courses tightened to 0.85
-		# so individual merlon caps and coping stones read crisply next to the
-		# weathered walls under one sun.
+		# Phase 43D: relief 1.35 -> 1.55, courses tightened to 1.05 and soot-age
+		# AO restored from the roughness map, so the Keep Close-up caps carry
+		# the same grimed, chiselled grain as the weathered brick below them.
 		_coping_material.albedo_texture = limestone_albedo
 		_coping_material.normal_texture = limestone_normal
 		_coping_material.roughness_texture = limestone_rough
-		_coping_material.roughness = 1.0
-		_coping_material.normal_scale = 1.35
+		_coping_material.roughness = 0.96
+		_coping_material.normal_scale = 1.55
 		_coping_material.normal_enabled = true
-		_coping_material.ao_enabled = false
-		_coping_material.uv1_scale = Vector3(0.85, 0.85, 0.85)
+		_coping_material.ao_enabled = _bind_soot_ao(_coping_material, limestone_rough)
+		_coping_material.uv1_scale = Vector3(1.05, 1.05, 1.05)
 		_coping_material.uv1_triplanar = true
 		_coping_material.uv1_world_triplanar = true
 		_coping_material.uv1_triplanar_sharpness = 12.0
 		_coping_material.texture_filter = (
 			BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 		)
-		_coping_material.albedo_color = Color(0.68, 0.66, 0.62) * WEATHERED_STONE_TINT
+		_coping_material.albedo_color = Color(0.56, 0.52, 0.46)
 	# Phase 23B: Bohus wall-tops are granite, not dressed limestone.
 	_configure_bohus_coping_material()
 	if _plinth_material != null:
@@ -336,9 +347,14 @@ func _apply_pbr_textures() -> void:
 				# only dimmed it, leaving a hard orange-brown horizontal seam
 				# under the pale Welsh tower. The ratio tint reproduces the
 				# masonry shader's 48% desaturation + grey-buff cast, then
-				# darkens ~10% for ground contact. Course scale stays identical
+				# darkens for ground contact. Course scale stays identical
 				# to the wall above so the ashlar courses run straight through.
+				# Phase 43D: the tint dropped to (0.68, 0.72, 0.78) and the
+				# relief to 1.25 so the flared drum plinth sits slightly
+				# darker/damper than the grimy wall above — ground-contact
+				# grounding with no pale horizontal band.
 				_plinth_material.uv1_scale = Vector3(0.52, 0.52, 0.52)
+				_plinth_material.normal_scale = 1.25
 				_plinth_material.albedo_color = WELSH_SANDSTONE_RATIO_TINT
 			else:
 				_plinth_material.uv1_scale = Vector3(0.30, 0.30, 0.30)
@@ -364,6 +380,54 @@ func _apply_pbr_textures() -> void:
 				BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 			)
 			_chimney_material.albedo_color = Color(0.95, 0.92, 0.90)
+
+
+## Phase 43D: carve a soft soot-age ambient occlusion into a cap material from an
+## authored continuous-grain map (a dedicated AO map if present, otherwise the
+## roughness map's dark pits/joints). Deliberately avoids the coursed-ashlar
+## detail map: its mortar grid used to slice a dark "+" across every small cap.
+func _bind_soot_ao(mat: StandardMaterial3D, fallback: Variant) -> bool:
+	var ao_tex: Variant = _textures.get("pbr_limestone_ao", null)
+	if ao_tex == null:
+		ao_tex = fallback
+	if ao_tex == null:
+		return false
+	mat.ao_texture = ao_tex
+	mat.ao_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+	mat.ao_light_affect = 0.55
+	return true
+
+
+## Phase 43D: Headland crenellation caps, coping trims and merlon bodies are cut
+## from the same weathered Welsh sandstone as the curtain walls and towers. Bind
+## the authored sandstone triple with the exact wall course scale so the
+## skyline reads as one continuous grimed stone instead of a pale cap band.
+func _bind_welsh_sandstone_caps() -> void:
+	var albedo: Variant = _textures.get("pbr_sandstone_albedo", null)
+	var normal: Variant = _textures.get("pbr_sandstone_normal", null)
+	var rough: Variant = _textures.get("pbr_sandstone_roughness", null)
+	for mat in [_limestone_material, _coping_material]:
+		if mat == null:
+			continue
+		if albedo != null:
+			mat.albedo_texture = albedo
+		if normal != null:
+			mat.normal_texture = normal
+		if rough != null:
+			mat.roughness_texture = rough
+		mat.normal_enabled = normal != null
+		mat.normal_scale = 1.35
+		# The sandstone relief carries its own weather, no coursed-ashlar AO.
+		mat.ao_enabled = false
+		mat.roughness = 0.96
+		mat.uv1_scale = Vector3(0.52, 0.52, 0.52)
+		mat.uv1_triplanar = true
+		mat.uv1_world_triplanar = true
+		mat.uv1_triplanar_sharpness = 12.0
+		mat.texture_filter = (
+			BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+		)
+		mat.albedo_color = Color(0.72, 0.75, 0.80)
 
 
 ## Phase 23B: bind the authored Bohus granite triple to the dedicated curtain
@@ -479,6 +543,10 @@ func rebuild(elements: Array, style_id: String, terrain_mesh: ArrayMesh = null) 
 		_chimney_material = null
 		_bohus_coping_material = null
 		_buttress_material = null
+		# Phase 43D: the cap/plinth PBR binding is style-dependent (Welsh
+		# sandstone caps vs Baltic soot limestone), and `set_textures()` runs
+		# before this style update, so re-bind once the active style is known.
+		_apply_pbr_textures()
 	# A rebuild must preserve the active season: freshly ensured roof materials
 	# start bare, so re-apply the snow/frost state before any caps are built.
 	_apply_roof_season()

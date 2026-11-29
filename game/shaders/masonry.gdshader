@@ -637,54 +637,104 @@ vec3 pbr_palette_tint(vec3 pal) {
 	return clamp(pal / lum, vec3(0.55), vec3(1.85));
 }
 
-// --- Phase 39A: course-preserving dual-tap wall detiling ----------------
-// One seamless wall map repeats every 1.0 / pbr_wall_scale metres (~3.6 m),
-// which stamped a readable grid across the tall Baltic brick keep face and the
-// broad sandstone/granite curtain walls. Every vertical wall projection is
-// sampled twice and cross-faded by an organic world-space mask. Tap B is
-// mirrored in the horizontal UV axis and offset by the prime 0.37, so vertical
-// joints and distinctive dark bricks never line up with tap A. V is left
-// untouched, so horizontal mortar courses stay exactly level and continuous
-// through the blend: courses are never blurred, moved or broken.
-void wall_detile_params(vec3 wp, out float shift_k, out float detile_w) {
-	// Low-frequency quarry-bay offset (~0.11 cycles/m, ~9 m spans): each bay
-	// samples a different horizontal slice of the map, so repeating bricks and
-	// stone blocks never align across a 20 m wall. floor() keeps every bay
-	// rigid; the short smoothstep ramp removes the seam a raw step would leave
-	// where the bay index changes.
-	float shift_t = fbm2(vec2(wp.x + wp.z, wp.y) * 0.11 + vec2(14.2, 5.8)) * 3.0;
-	shift_k = (floor(shift_t) + smoothstep(0.55, 0.95, fract(shift_t))) * 0.31;
-	detile_w = smoothstep(0.28, 0.72, fbm2(vec2(wp.x + wp.z, wp.y) * 0.22 + vec2(3.7, 9.1)));
+// --- Phase 42A: true 2-cell Voronoi stochastic wall detiling -------------
+// One seamless wall map repeats every 1.0 / pbr_wall_scale metres (~2.8 m),
+// which stamped a readable grid up the 20 m Baltic brick keep face: the same
+// row of dark brick clusters came back at every tile boundary. The wall is now
+// driven by an organic Voronoi patch field (~3.5 m patches). Each patch samples
+// the map under its own rigid transformation; the two nearest cells cross-fade
+// only along their shared border, so a pixel is never a permanent 50/50 ghost
+// of two taps. V is only ever shifted by exactly half a tile or mirrored, never
+// scaled, so every horizontal mortar course stays perfectly level and continues
+// straight across patch borders.
+vec2 hash22(vec2 p) {
+	return vec2(hash21(p), hash21(p + vec2(19.3, 41.7)));
 }
 
-vec2 wall_detile_uv_a(vec2 uv, float shift_k) {
-	return vec2(uv.x + shift_k, uv.y);
+vec3 hash32(vec2 p) {
+	return vec3(
+		hash21(p),
+		hash21(p + vec2(37.1, 11.7)),
+		hash21(p + vec2(53.9, 71.3))
+	);
 }
 
-// Horizontal mirror plus prime offset. Only U is reflected; V is untouched so
-// every horizontal mortar course stays exactly in place.
-vec2 wall_detile_uv_b(vec2 uv, float shift_k) {
-	return vec2(0.37 - uv.x - shift_k, uv.y);
+// Per-cell course-preserving UV transform. The two mirror signs are returned so
+// the normal map can reflect its tangent-space relief to match the tap.
+vec2 detile_uv(vec2 uv, vec2 cell_id, out float flip_x, out float flip_y) {
+	vec3 h = hash32(cell_id);
+	float u_off = h.x;
+	flip_x = (h.y > 0.5) ? -1.0 : 1.0;
+	// Half-tile vertical offset plus an optional vertical mirror: both preserve
+	// the brick courses exactly (a mirror about the tile mid-line is periodic),
+	// they only break the repeating dark-cluster pattern.
+	float v_off = (h.z > 0.5) ? 0.5 : 0.0;
+	flip_y = (fract(h.x * 13.7 + h.z * 7.3) > 0.5) ? -1.0 : 1.0;
+	return vec2(uv.x * flip_x + u_off, uv.y * flip_y + v_off);
+}
+
+// Two closest Voronoi cells over the 3x3 neighbourhood of the base cell.
+// cell_a is the nearest cell, cell_b the runner-up. blend_w is the weight of
+// cell_a: 1.0 deep inside a patch and only 0.5 on the razor-thin border itself,
+// so the cross-fade is confined to the narrow d2 - d1 < 0.22 boundary band and
+// is symmetric about the border (the near/far labels swap there, and a signed
+// ramp would therefore tear the patch exactly on the border line).
+void wall_detile_params(vec3 wp, out vec2 cell_a, out vec2 cell_b, out float blend_w) {
+	vec2 cell_p = vec2(wp.x + wp.z, wp.y) * 0.28;
+	vec2 base = floor(cell_p);
+	float d1 = 1e9;
+	float d2 = 1e9;
+	cell_a = base;
+	cell_b = base + vec2(1.0, 0.0);
+	for (int j = -1; j <= 1; j++) {
+		for (int i = -1; i <= 1; i++) {
+			vec2 cid = base + vec2(float(i), float(j));
+			vec2 d = cid + hash22(cid) - cell_p;
+			float dist = length(d);
+			if (dist < d1) {
+				d2 = d1;
+				cell_b = cell_a;
+				d1 = dist;
+				cell_a = cid;
+			} else if (dist < d2) {
+				d2 = dist;
+				cell_b = cid;
+			}
+		}
+	}
+	blend_w = 0.5 + 0.5 * smoothstep(0.0, 0.28, abs(d2 - d1));
 }
 
 vec3 pbr_wall_albedo_tri(vec3 wp, vec3 wn) {
 	vec3 w = pbr_tri_weights(wn);
-	float shift_k;
-	float detile_w;
-	wall_detile_params(wp, shift_k, detile_w);
-	// Vertical projections (.zy and .xy) get the dual-tap detiling; the plan
-	// projection (.xz) stays a single clean flagstone tap.
-	vec3 cx = mix(
-		texture(pbr_wall_albedo, wall_detile_uv_a(wp.zy * pbr_wall_scale, shift_k)).rgb,
-		texture(pbr_wall_albedo, wall_detile_uv_b(wp.zy * pbr_wall_scale, shift_k)).rgb,
-		detile_w
-	);
+	vec2 cell_a;
+	vec2 cell_b;
+	float blend_w;
+	wall_detile_params(wp, cell_a, cell_b, blend_w);
+	float ax;
+	float ay;
+	float bx;
+	float by;
+	// Vertical projections (.zy and .xy) get Voronoi detiling with explicit
+	// continuous derivatives via textureGrad so mipmap selection never spikes
+	// at cell swaps; the plan projection (.xz) stays a single clean tap.
+	vec2 uvx = wp.zy * pbr_wall_scale;
+	vec2 ddx_x = dFdx(uvx);
+	vec2 ddy_x = dFdy(uvx);
+	vec2 uvx_a = detile_uv(uvx, cell_a, ax, ay);
+	vec2 uvx_b = detile_uv(uvx, cell_b, bx, by);
+	vec3 cx_a = textureGrad(pbr_wall_albedo, uvx_a, ddx_x * vec2(ax, ay), ddy_x * vec2(ax, ay)).rgb;
+	vec3 cx_b = textureGrad(pbr_wall_albedo, uvx_b, ddx_x * vec2(bx, by), ddy_x * vec2(bx, by)).rgb;
+	vec3 cx = mix(cx_b, cx_a, blend_w);
 	vec3 cy = texture(pbr_wall_albedo, wp.xz * pbr_wall_scale).rgb;
-	vec3 cz = mix(
-		texture(pbr_wall_albedo, wall_detile_uv_a(wp.xy * pbr_wall_scale, shift_k)).rgb,
-		texture(pbr_wall_albedo, wall_detile_uv_b(wp.xy * pbr_wall_scale, shift_k)).rgb,
-		detile_w
-	);
+	vec2 uvz = wp.xy * pbr_wall_scale;
+	vec2 ddx_z = dFdx(uvz);
+	vec2 ddy_z = dFdy(uvz);
+	vec2 uvz_a = detile_uv(uvz, cell_a, ax, ay);
+	vec2 uvz_b = detile_uv(uvz, cell_b, bx, by);
+	vec3 cz_a = textureGrad(pbr_wall_albedo, uvz_a, ddx_z * vec2(ax, ay), ddy_z * vec2(ax, ay)).rgb;
+	vec3 cz_b = textureGrad(pbr_wall_albedo, uvz_b, ddx_z * vec2(bx, by), ddy_z * vec2(bx, by)).rgb;
+	vec3 cz = mix(cz_b, cz_a, blend_w);
 	return cx * w.x + cy * w.y + cz * w.z;
 }
 
@@ -722,22 +772,42 @@ vec3 pbr_wall_albedo_for_palette(vec3 wp, vec3 wn) {
 
 vec3 pbr_wall_normal_tri(vec3 wp, vec3 wn) {
 	vec3 w = pbr_tri_weights(wn);
-	float shift_k;
-	float detile_w;
-	wall_detile_params(wp, shift_k, detile_w);
-	vec3 nx_a = texture(pbr_wall_normal, wall_detile_uv_a(wp.zy * pbr_wall_scale, shift_k)).xyz * 2.0 - 1.0;
-	vec3 nx_b = texture(pbr_wall_normal, wall_detile_uv_b(wp.zy * pbr_wall_scale, shift_k)).xyz * 2.0 - 1.0;
-	// Mirroring U reflects the tangent-space X (U) relief component: negate it
-	// before blending (equivalent to 1.0 - raw.x on the encoded texel) so the
-	// second tap lights from the correct side and the relief stays physically
-	// accurate across the cross-fade.
-	nx_b.x = -nx_b.x;
-	vec3 nx = mix(nx_a, nx_b, detile_w);
+	vec2 cell_a;
+	vec2 cell_b;
+	float blend_w;
+	wall_detile_params(wp, cell_a, cell_b, blend_w);
+	float ax;
+	float ay;
+	float bx;
+	float by;
+	vec2 uvx = wp.zy * pbr_wall_scale;
+	vec2 ddx_x = dFdx(uvx);
+	vec2 ddy_x = dFdy(uvx);
+	vec2 uvx_a = detile_uv(uvx, cell_a, ax, ay);
+	vec2 uvx_b = detile_uv(uvx, cell_b, bx, by);
+	vec3 nx_a = textureGrad(pbr_wall_normal, uvx_a, ddx_x * vec2(ax, ay), ddy_x * vec2(ax, ay)).xyz * 2.0 - 1.0;
+	vec3 nx_b = textureGrad(pbr_wall_normal, uvx_b, ddx_x * vec2(bx, by), ddy_x * vec2(bx, by)).xyz * 2.0 - 1.0;
+	// Mirroring a UV axis reflects only the matching tangent-space X/Y relief
+	// component; tangent Z stays outward-facing (+Z) so cross-fading two cells
+	// across a Voronoi border never cancels Z to zero.
+	nx_a.x *= ax;
+	nx_a.y *= ay;
+	nx_b.x *= bx;
+	nx_b.y *= by;
+	vec3 nx = mix(nx_b, nx_a, blend_w);
 	vec3 ny = texture(pbr_wall_normal, wp.xz * pbr_wall_scale).xyz * 2.0 - 1.0;
-	vec3 nz_a = texture(pbr_wall_normal, wall_detile_uv_a(wp.xy * pbr_wall_scale, shift_k)).xyz * 2.0 - 1.0;
-	vec3 nz_b = texture(pbr_wall_normal, wall_detile_uv_b(wp.xy * pbr_wall_scale, shift_k)).xyz * 2.0 - 1.0;
-	nz_b.x = -nz_b.x;
-	vec3 nz = mix(nz_a, nz_b, detile_w);
+	vec2 uvz = wp.xy * pbr_wall_scale;
+	vec2 ddx_z = dFdx(uvz);
+	vec2 ddy_z = dFdy(uvz);
+	vec2 uvz_a = detile_uv(uvz, cell_a, ax, ay);
+	vec2 uvz_b = detile_uv(uvz, cell_b, bx, by);
+	vec3 nz_a = textureGrad(pbr_wall_normal, uvz_a, ddx_z * vec2(ax, ay), ddy_z * vec2(ax, ay)).xyz * 2.0 - 1.0;
+	vec3 nz_b = textureGrad(pbr_wall_normal, uvz_b, ddx_z * vec2(bx, by), ddy_z * vec2(bx, by)).xyz * 2.0 - 1.0;
+	nz_a.x *= ax;
+	nz_a.y *= ay;
+	nz_b.x *= bx;
+	nz_b.y *= by;
+	vec3 nz = mix(nz_b, nz_a, blend_w);
 	nx = vec3(nx.xy + wn.zy, abs(nx.z) * wn.x);
 	ny = vec3(ny.xy + wn.xz, abs(ny.z) * wn.y);
 	nz = vec3(nz.xy + wn.xy, abs(nz.z) * wn.z);
@@ -746,20 +816,31 @@ vec3 pbr_wall_normal_tri(vec3 wp, vec3 wn) {
 
 float pbr_wall_rough_tri(vec3 wp, vec3 wn) {
 	vec3 w = pbr_tri_weights(wn);
-	float shift_k;
-	float detile_w;
-	wall_detile_params(wp, shift_k, detile_w);
-	float rx = mix(
-		texture(pbr_wall_roughness, wall_detile_uv_a(wp.zy * pbr_wall_scale, shift_k)).r,
-		texture(pbr_wall_roughness, wall_detile_uv_b(wp.zy * pbr_wall_scale, shift_k)).r,
-		detile_w
-	);
+	vec2 cell_a;
+	vec2 cell_b;
+	float blend_w;
+	wall_detile_params(wp, cell_a, cell_b, blend_w);
+	float ax;
+	float ay;
+	float bx;
+	float by;
+	vec2 uvx = wp.zy * pbr_wall_scale;
+	vec2 ddx_x = dFdx(uvx);
+	vec2 ddy_x = dFdy(uvx);
+	vec2 uvx_a = detile_uv(uvx, cell_a, ax, ay);
+	vec2 uvx_b = detile_uv(uvx, cell_b, bx, by);
+	float rx_a = textureGrad(pbr_wall_roughness, uvx_a, ddx_x * vec2(ax, ay), ddy_x * vec2(ax, ay)).r;
+	float rx_b = textureGrad(pbr_wall_roughness, uvx_b, ddx_x * vec2(bx, by), ddy_x * vec2(bx, by)).r;
+	float rx = mix(rx_b, rx_a, blend_w);
 	float ry = texture(pbr_wall_roughness, wp.xz * pbr_wall_scale).r;
-	float rz = mix(
-		texture(pbr_wall_roughness, wall_detile_uv_a(wp.xy * pbr_wall_scale, shift_k)).r,
-		texture(pbr_wall_roughness, wall_detile_uv_b(wp.xy * pbr_wall_scale, shift_k)).r,
-		detile_w
-	);
+	vec2 uvz = wp.xy * pbr_wall_scale;
+	vec2 ddx_z = dFdx(uvz);
+	vec2 ddy_z = dFdy(uvz);
+	vec2 uvz_a = detile_uv(uvz, cell_a, ax, ay);
+	vec2 uvz_b = detile_uv(uvz, cell_b, bx, by);
+	float rz_a = textureGrad(pbr_wall_roughness, uvz_a, ddx_z * vec2(ax, ay), ddy_z * vec2(ax, ay)).r;
+	float rz_b = textureGrad(pbr_wall_roughness, uvz_b, ddx_z * vec2(bx, by), ddy_z * vec2(bx, by)).r;
+	float rz = mix(rz_b, rz_a, blend_w);
 	return rx * w.x + ry * w.y + rz * w.z;
 }
 
@@ -767,13 +848,17 @@ float pbr_wall_rough_tri(vec3 wp, vec3 wn) {
 // Even after detiling, one seamless map still shares its broad tonal pattern
 // across a whole wall. Two very low-frequency world-space fields split large
 // expanses into authentic medieval masonry lifts and kiln batches: a gentle
-// +/-9% lightness drift (0.91..1.09) plus a subtle warm/cool cast. Both fields
+// +/-14% lightness drift (0.86..1.14) plus a subtle warm/cool cast. Both fields
 // are continuous 3D noise, so they introduce no grid, band or seam of their own
 // while the Baltic brick keep and Bohus granite bastions break up naturally.
+// Phase 42A: the light curve is tightened (0.42..0.60 instead of 0.30..0.70) so
+// fbm3 variance actually reaches both ends of the range; the wide ramp left most
+// of a 20 m flat wall hovering near the mid tone and did none of the batch
+// break-up the tall keep face needs.
 vec3 quarry_batch_tint(vec3 wp) {
-	float batch_light = smoothstep(0.30, 0.70, fbm3(wp * 0.12));
-	float batch_hue = smoothstep(0.30, 0.70, fbm3(wp * 0.29));
-	float value = mix(0.91, 1.09, batch_light);
+	float batch_light = smoothstep(0.42, 0.60, fbm3(wp * 0.12));
+	float batch_hue = smoothstep(0.42, 0.60, fbm3(wp * 0.29));
+	float value = mix(0.86, 1.14, batch_light);
 	vec3 hue = mix(vec3(0.96, 0.98, 1.03), vec3(1.04, 1.00, 0.95), batch_hue);
 	return hue * value;
 }

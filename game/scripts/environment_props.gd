@@ -1269,11 +1269,18 @@ func _scatter_grass_carpet(
 		return
 	var material := _make_grass_material()
 	var coastal := site_id == "coastal_headland"
+	var bohus := site_id == "bohus_bagaholmen"
 	var density := GRASS_BLADE_DENSITY_COASTAL if coastal else GRASS_BLADE_DENSITY_DEFAULT
 	var cap := GRASS_BLADE_CAP_COASTAL if coastal else GRASS_BLADE_CAP_DEFAULT
+	# Phase 43C: Bohus's south-east wedge is a gently tilted rubble apron, so its
+	# grass-carpet slope gate drops to 0.56 and the height gate to +0.75 m above
+	# the water. It used to stay bare brown-grey while the plateau above it was
+	# lush turf.
 	var slope_min := 0.70 if coastal else 0.72
+	if bohus:
+		slope_min = 0.56
 	var radius_sq := GRASS_CARPET_RADIUS * GRASS_CARPET_RADIUS
-	var min_height := water_level + 0.55
+	var min_height := water_level + (0.75 if bohus else 0.55)
 	var indexed := not indices.is_empty()
 	var tri_total := (
 		int(indices.size() / 3) if indexed else int(verts.size() / 3)
@@ -1413,6 +1420,16 @@ func _scatter_grass_carpet(
 		path_nx = GRASS_PATH_FIELD_NX
 		path_nz = GRASS_PATH_FIELD_NZ
 
+	# Phase 43C: worn desire-line track from Bohus's south wall gate (13, 24)
+	# down to the wooden jetty (18, 44), gently bowed by a sine. The centre tread
+	# is 1.6 m wide and the verge feathered probabilistically out to 2.0 m, so
+	# the turf meets the track as trampled grit instead of a mown lane.
+	var bohus_track_a := Vector2(13.0, 24.0)
+	var bohus_track_b := Vector2(18.0, 44.0)
+	var bohus_track_dir := bohus_track_b - bohus_track_a
+	var bohus_track_len_sq := maxf(bohus_track_dir.length_squared(), 1e-6)
+	var bohus_track_perp := Vector2(-bohus_track_dir.y, bohus_track_dir.x).normalized()
+
 	var chunk_mm: Array = []
 	chunk_mm.resize(chunk_slots)
 	var chunks_used := 0
@@ -1540,6 +1557,28 @@ func _scatter_grass_carpet(
 							if rng.randf() > keep_p:
 								continue
 							edge_scale = remap(path_d, 0.95, 2.85, 0.28, 1.0)
+			# Phase 43C: Bohus's jetty track. Hard-bare inside 0.8 m, then a
+			# feathered 0.8..2.0 m verge of thinned, shortened survivors.
+			if bohus:
+				var rel_x := px - bohus_track_a.x
+				var rel_z := pz - bohus_track_a.y
+				var track_t := clampf(
+					(rel_x * bohus_track_dir.x + rel_z * bohus_track_dir.y)
+						/ bohus_track_len_sq,
+					0.0, 1.0
+				)
+				var track_bow := sin(track_t * PI * 1.5 + 0.35) * 0.55
+				var track_lat := absf(
+					(rel_x - bohus_track_dir.x * track_t) * bohus_track_perp.x
+						+ (rel_z - bohus_track_dir.y * track_t) * bohus_track_perp.y
+						- track_bow
+				)
+				if track_lat < 0.80:
+					continue
+				if track_lat < 2.0:
+					if rng.randf() > smoothstep(0.80, 1.95, track_lat):
+						continue
+					edge_scale *= remap(track_lat, 0.80, 2.0, 0.30, 1.0)
 			# Knee-high banks against ankle-high glades, so the even carpet still
 			# breathes like real pasture.
 			var h_scale := tri_drift * edge_scale * lip_h

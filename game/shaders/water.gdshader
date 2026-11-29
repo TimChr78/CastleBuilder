@@ -196,7 +196,43 @@ void fragment() {
 	float oz = water_swell(ocean_p + vec2(0.0, 0.045), t * 0.30);
 	vec3 ocean = vec3(o0 - ox, 0.0, o0 - oz) * 0.22;
 	float ocean_fade = 1.0 - smoothstep(450.0, 900.0, cam_dist);
-	n = normalize(n + swell * swell_fade + chop * chop_fade + ocean * ocean_fade);
+
+	// --- Phase 43B: distance-resilient medium-wavelength swell ---------------
+	// Plan Summer's channel centre and Headland's open sea read slightly flat
+	// and grey at 60..240 m because the fine chop above has already faded and
+	// the primary swell is too small-scaled to survive downsampling. This layer
+	// carries two incommensurate medium wavelengths (0.085 m^-1 sea swell and
+	// 0.22 m^-1 wind swell), both domain-warped so they NEVER resolve into
+	// periodic stripe bands, and holds full strength out to 240 m. The gain
+	// also rises gently with cam_dist, so the far water gains legible sunlit
+	// facets instead of collapsing into a flat grey mirror at Plan/Headland
+	// range. It only perturbs the direct NORMAL (not n_refl), so SSR of nearby
+	// cliffs and towers stays crisp while the surface itself reads as living
+	// water.
+	vec2 med_swell_p = p_flow * 0.085 + flow * 0.20;
+	mat2 med_rot = mat2(vec2(0.94, 0.34), vec2(-0.34, 0.94));
+	vec2 wind_swell_p = med_rot * p_flow * 0.22 + flow * 0.55;
+	float m0 = water_swell(med_swell_p, t * 0.62);
+	float mx = water_swell(med_swell_p + vec2(step_m * 0.085, 0.0), t * 0.62);
+	float mz = water_swell(med_swell_p + vec2(0.0, step_m * 0.085), t * 0.62);
+	float w0 = ripple_field(wind_swell_p, t * 1.05);
+	float wx = ripple_field(wind_swell_p + vec2(step_m * 0.22, 0.0), t * 1.05);
+	float wz = ripple_field(wind_swell_p + vec2(0.0, step_m * 0.22), t * 1.05);
+	// Combined facet field, normalised so neither octave can dominate as the
+	// camera pulls back and the sampling footprint grows.
+	vec3 med_swell = vec3(
+		(m0 - mx) * 0.70 + (w0 - wx) * 0.30,
+		0.0,
+		(m0 - mz) * 0.70 + (w0 - wz) * 0.30
+	) * ripple_strength;
+	// Full strength to 240 m, then a slow falloff so the extreme horizon keeps
+	// its calm mirror instead of shimmering into aliased noise.
+	float med_fade = 1.0 - smoothstep(240.0, 780.0, cam_dist);
+	// Gently strengthen with distance: 1.0 near camera up to ~1.55 out at
+	// Plan/Headland range, so the medium swell never fades into a flat mirror.
+	float med_gain = 1.0 + smoothstep(24.0, 240.0, cam_dist) * 0.55;
+	n = normalize(n + swell * swell_fade + chop * chop_fade + ocean * ocean_fade
+		+ med_swell * med_fade * med_gain);
 
 	// Opaque depth under this water fragment, in metres. Clamped to the band
 	// this look is authored for: the heightfield steps and the far sea floor
@@ -225,9 +261,22 @@ void fragment() {
 	// water into stair-stepped contour bands. Nudge the depth with a smooth
 	// domain-warped noise so the shallow/deep gradient and foam wash read as
 	// continuous water.
-	float d_noisy = water_depth + (fbm2(p_flow * 0.18 + vec2(t * 0.05, 0.0)) - 0.5) * 0.55;
+	// Phase 43B: sharper, multi-scale shoreline noise. The old single low
+	// frequency band (0.18 m^-1) left Plan Summer's riverbanks as an evenly
+	// broad, soft transition. Three incommensurate octaves — a broad bank
+	// wander, a medium crag-scale bite and a fine grain — now break the depth
+	// field so the bank-to-water contact reads irregular and natural from
+	// overhead instead of a smooth painted contour.
+	float shore_n = (fbm2(p_flow * 0.18 + vec2(t * 0.05, 0.0)) - 0.5) * 0.42;
+	shore_n += (fbm2(p_flow * 0.62 + vec2(5.2, -t * 0.03)) - 0.5) * 0.30;
+	shore_n += (fbm2(p_flow * 2.15 + vec2(-t * 0.06, 8.4)) - 0.5) * 0.16;
+	float d_noisy = water_depth + shore_n;
 	d_noisy = max(d_noisy, 0.0);
-	float depth_t = clamp(d_noisy / deep_distance, 0.0, 1.0);
+	// Phase 43B: the shallow-to-deep band is tightened ~35% (deep_distance is
+	// unchanged as a public uniform, so the transition is compressed here) so
+	// the turquoise-to-navy roll-off hugs the bank instead of bleeding a broad
+	// even soft band across the river.
+	float depth_t = clamp(d_noisy / max(deep_distance * 0.65, 0.05), 0.0, 1.0);
 
 	// Smooth Nordic river/sea depth transition: shallow teal easing into deep
 	// steel blue with no stepped contour bands. A darker rim where the water
@@ -313,6 +362,13 @@ void fragment() {
 	vec3 wind_tint = mix(vec3(0.88, 0.95, 1.00), vec3(1.12, 1.07, 1.02), wind_mod);
 	water *= mix(vec3(1.0), wind_tint, open_water);
 
+	// Phase 43B: direct-swell facet contrast. The medium swell field above
+	// shades open water troughs a touch deeper and crests a touch brighter, so
+	// Plan Summer's channel and Headland's sea carry a legible deep-vs-bright
+	// swell read at distance instead of one even tonal sheet.
+	float swell_face = clamp(m0 + 0.5, 0.0, 1.0);
+	water *= mix(1.0, 0.90 + 0.22 * swell_face, open_water * 0.35);
+
 	// --- Phase 21A: Schlick Fresnel + procedural sky/cloud reflection ----
 	// Real open water is nearly black looking straight down and turns into a
 	// mirror of the sky at grazing angles; this band gives the river and the
@@ -339,7 +395,10 @@ void fragment() {
 	// of the natural grazing sky reflection, so the far water carries subtle
 	// cloud and sun shimmer with real tonal variation instead of reading flat.
 	float far_sea = smoothstep(140.0, 500.0, cam_dist);
-	fres *= mix(1.0, 0.54, far_sea);
+	// Phase 43B: loosened from 0.54 to 0.60 so the open-sea horizon keeps a
+	// touch more grazing sky reflection (subtle Fresnel lift) instead of a
+	// uniformly damped grey sheet, still well short of the old white bar.
+	fres *= mix(1.0, 0.60, far_sea);
 
 	// Reflected ray: what a mirror at this pixel would look at.
 	// Phase 39A: the full ripple normal is far too noisy for a mirror ray — a
@@ -603,6 +662,18 @@ void fragment() {
 		col = mix(col, ice_col, ice_mask * 0.90);
 	}
 
+	// Phase 43B: cool maritime depth gradient across the open sea. From the
+	// 140..500 m band the water now runs from a rich dark Atlantic slate-teal
+	// in mid-ocean into a misty, cool sky-blue haze toward the horizon, so the
+	// Headland sea reads as living deep ocean with wet depth structure rather
+	// than a flat grey sheet. Driven by far_sea, so the enclosed river and the
+	// shallow banks are untouched.
+	float sea_grad = pow(smoothstep(60.0, 820.0, cam_dist), 1.25);
+	vec3 mid_ocean_teal = mix(deep_color.rgb * 1.08, vec3(0.042, 0.112, 0.138), 0.55);
+	vec3 coastal_haze = mix(sky_color.rgb * 0.55, vec3(0.56, 0.68, 0.80), 0.45);
+	vec3 ocean_grad_col = mix(mid_ocean_teal, coastal_haze, sea_grad);
+	col = mix(col, ocean_grad_col, far_sea * 0.46 * (1.0 - ice_mask));
+
 	// Melt into the horizon: distant water settles onto a rich, deep maritime
 	// blue-slate rather than the sky colour. Phase 27A replaced the old
 	// 420..960 m lerp toward bright sky_color.rgb, which — combined with the
@@ -614,7 +685,7 @@ void fragment() {
 	// so the far Headland sea genuinely dissolves into the sky.
 	float horizon = smoothstep(500.0, 2000.0, cam_dist);
 	horizon = pow(horizon, 0.85);
-	vec3 far_sea_col = mix(deep_color.rgb * 1.15, sky_color.rgb * 0.46, 0.42);
+	vec3 far_sea_col = mix(deep_color.rgb * 1.08, mix(sky_color.rgb * 0.46, vec3(0.56, 0.68, 0.80), 0.30), 0.46);
 	col = mix(col, far_sea_col, horizon * 0.78);
 	// Phase 30A: seamless sea-to-sky horizon dissolution. Blending ALBEDO with
 	// sky_color produced a warm sun-lit pale band against the unlit sky. The far

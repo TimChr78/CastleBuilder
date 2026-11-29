@@ -604,6 +604,9 @@ void fragment() {
 	// --- Phase 36A: Headland coastal heath & worn dirt footpath -----------
 	// Gated cleanly to the Headland site via its shore height so no other
 	// island ever grows these features.
+	// Phase 43C: visible-weight gate for the sandy headland footpath, so the
+	// surface roughness pass below can make the tread matte gravel.
+	float path_gloss_gate = 0.0;
 	bool is_headland = abs(shore_height + 0.3) < 0.05;
 	if (is_headland) {
 		// Richer wild coastal heath/bracken mottling: warm golden-bracken
@@ -635,12 +638,15 @@ void fragment() {
 			* smoothstep(0.0, 0.12, path_u)
 			* (1.0 - smoothstep(0.88, 1.0, path_u))
 			* smoothstep(0.3, 0.7, grass_mask);
-		// Phase 42C: authentic warm sandy-ochre packed earth with fine
-		// trampled grit/pebble grain instead of a smooth untextured strip.
-		float path_grit = tri_noise(wp, n, 3.8, 3.0);
+		// Phase 43C: crisp multi-scale pebble/grit grain. The two triplanar
+		// fields (coarse gravel clumps + fine sharp grit) modulate the warm
+		// sandy-ochre albedo by ±18% so the tread never reads as a smooth
+		// green-grey swath, even at the Headland close-up camera.
+		float path_grit = tri_noise(wp, n, 4.5, 3.0);
+		float path_fine = tri_noise(wp, n, 11.0, 3.0);
 		float path_pebble = fbm2(wp.xz * 1.6 + vec2(6.3, 2.7));
-		vec3 path_earth = vec3(0.32, 0.26, 0.17);
-		path_earth *= 0.80 + 0.34 * path_grit;
+		vec3 path_earth = vec3(0.30, 0.23, 0.14);
+		path_earth *= 0.82 + 0.26 * path_grit + 0.10 * path_fine;
 		// Cool grey pebble scuff scattered through the warm earth.
 		path_earth = mix(
 			path_earth,
@@ -659,16 +665,25 @@ void fragment() {
 		float path_edge = smoothstep(1.0, 1.8, pd) * (1.0 - smoothstep(2.2, 2.8, pd));
 		path_mask *= 1.0 - path_edge
 			* smoothstep(0.52, 0.84, tri_noise(wp, n, 4.6, 2.0)) * 0.55;
-		grass = mix(grass, path_earth, path_mask * 0.78);
+		// Phase 43C: 0.94 peak opacity in the centre tread (|pd| < 1.1 m) so the
+		// sandy-ochre gravel dominates the turf instead of tinting it green.
+		path_gloss_gate = clamp(path_mask, 0.0, 1.0);
+		grass = mix(grass, path_earth, path_mask * 0.94);
 
-		// Phase 42C: weathered coastal soil and scree grit right on the cliff
-		// shoulders, where the meadow (slope ~0.22) rolls over toward the steep
-		// cliff (~0.42). Breaks up the clean green bevel at the headland edge.
-		float lip_band = smoothstep(0.22, 0.42, slope) * (1.0 - smoothstep(0.50, 0.70, slope));
-		float lip_grit = smoothstep(0.34, 0.72, tri_noise(wp, n, 2.6, 3.0));
+		// Phase 43C: patchy exposed slate rock and coastal earth breaking
+		// through the seaward cliff lip. A low-frequency field gates irregular
+		// weathered pockets across the shoulder band (slope 0.18..0.44) so the
+		// continuous green bevel along the sea edge breaks up naturally.
+		float lip_band = smoothstep(0.18, 0.44, slope) * (1.0 - smoothstep(0.50, 0.70, slope));
+		float lip_breakup = smoothstep(0.44, 0.62, fbm2(wp.xz * 0.26));
+		float lip_grit = smoothstep(0.30, 0.68, tri_noise(wp, n, 2.6, 3.0));
 		vec3 lip_earth = vec3(0.24, 0.21, 0.16)
 			* (0.82 + 0.36 * tri_noise(wp, n, 4.2, 3.0));
-		grass = mix(grass, lip_earth, lip_band * lip_grit * 0.55);
+		vec3 lip_slate = vec3(0.13, 0.13, 0.12)
+			* (0.78 + 0.36 * tri_noise(wp, n, 5.0, 3.0));
+		float lip_cover = lip_band * lip_breakup * (0.55 + 0.45 * lip_grit);
+		grass = mix(grass, lip_earth, lip_cover * 0.70);
+		grass = mix(grass, lip_slate, lip_cover * lip_grit * 0.45);
 	}
 
 	vec3 albedo = grass;
@@ -808,21 +823,25 @@ void fragment() {
 		// south-east apron down to the south dock is therefore snow-covered, and
 		// only truly steep vertical crags (n.y < ~0.36) stay dark exposed granite.
 		// The snow line is noise-modulated so it stays ragged, never a contour.
-		// Phase 42C: the lower snow line and wider ramp carry the Winter blanket
-		// further down moderate-to-steep slopes, so Bohus's south-east gravel
-		// approach drifts naturally from the plateau rim down toward the dock
-		// instead of stopping sharply at the rim, while dark jagged granite
-		// crags still poke through.
-		float snow_edge = 0.22 + (snow_field - 0.5) * 0.14;
-		float snow_up = smoothstep(snow_edge - 0.12, snow_edge + 0.20, n.y);
-		float snow_alt = smoothstep(shore_height + 0.3, shore_height + 1.8, wp.y);
-		float drift = 0.88 + 0.12 * snow_field;
+		// Phase 43C: the snow line is pulled down again (0.16 ± 0.06) and the
+		// ramp widened so every surface with n.y > 0.34 collects continuous
+		// Winter snow, including Bohus's south-east gravel approach wedge that
+		// previously stayed bare brown-grey under a bright white plateau.
+		float snow_edge = 0.16 + (snow_field - 0.5) * 0.12;
+		float snow_up = smoothstep(snow_edge - 0.10, snow_edge + 0.18, n.y);
+		float snow_alt = smoothstep(shore_height + 0.20, shore_height + 0.55, wp.y);
+		float drift = 0.90 + 0.10 * snow_field;
 		snow_mask = clamp(snow_up * snow_alt * drift * snow_cover, 0.0, 1.0);
 		albedo = mix(albedo, vec3(0.90, 0.93, 0.97), snow_mask);
 
 		// Winter riverbanks: un-snowed low ground goes cold wet dark earth /
 		// frosted slate so Summer green strips never survive on the banks.
-		float bank_low = (1.0 - smoothstep(2.6, 4.0, wp.y)) * (1.0 - snow_mask);
+		// Phase 43C: this band is measured RELATIVE to the site's water level.
+		// It used to test absolute wp.y < 4.0, which painted Bohus's whole
+		// south-east wedge (shore_height -1.6, ground y 0..3) as dark brown-grey
+		// bank and fought the snow blanket. Relative height fixes the wedge.
+		float bank_low = (1.0 - smoothstep(shore_height + 2.6, shore_height + 4.0, wp.y))
+			* (1.0 - snow_mask);
 		float bank_field = fbm2(wp.xz * 0.90 + vec2(5.7, 13.1));
 		albedo = mix(
 			albedo,
@@ -865,6 +884,8 @@ void fragment() {
 	sheen = clamp(sheen * (1.0 + 0.22 * bedrock_mask), 0.0, 1.0);
 	ROUGHNESS = mix(mix(base_roughness, 0.40, wet * 0.75), 0.14, sheen);
 	ROUGHNESS = mix(ROUGHNESS, 0.55, submerged);
+	// Phase 43C: sandy-ochre gravel tread is matte grit, not polished turf.
+	ROUGHNESS = mix(ROUGHNESS, 0.96, path_gloss_gate);
 	SPECULAR = mix(mix(0.25, 0.48, wet), 0.66, sheen);
 	// Crisp sunlit snow is smoother and more reflective than turf or rock.
 	if (snow_mask > 0.001) {
