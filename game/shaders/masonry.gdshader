@@ -671,7 +671,7 @@ vec3 triplanar_ashlar_normal(vec3 wp, vec3 wn, float uv_scale) {
 // so the 2K wall maps never ghost two crossed stone grids into diagonal
 // striping. Straight walls and curved tower drums are unaffected.
 vec3 pbr_tri_weights(vec3 wn) {
-	vec3 w = pow(abs(wn), vec3(12.0));
+	vec3 w = pow(abs(wn), vec3(5.0));
 	return w / max(w.x + w.y + w.z, 1e-5);
 }
 
