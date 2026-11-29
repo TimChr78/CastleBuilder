@@ -473,13 +473,22 @@ func _scatter_pines(
 			continue
 		# Natural clumping: broad noise decides whether this patch is a dense
 		# stand or open meadow, so trees form drifts instead of rim rows.
-		if rng.randf() > _clump_density(spot, site_id, 0.0):
+		var density := _clump_density(spot, site_id, 0.0)
+		if site_id == "coastal_headland":
+			# Phase 44B: low-frequency woodland clumps gather the pines into
+			# natural coastal groves with open sunlit heath glades between them.
+			var clump_n := sin(spot.x * 0.09 + 1.2) * cos(spot.z * 0.085 - 0.7)
+			density *= clampf(0.30 + 1.05 * clump_n, 0.0, 1.0)
+		if rng.randf() > density:
 			continue
 		if site_id == "bohus_bagaholmen" and not _edge_feather_accept(spot, rng):
 			continue
 		_tree_spots.append(Vector2(spot.x, spot.z))
 		_tree_ground.append(spot)
 		var scale := rng.randf_range(0.55, 1.65)
+		# Phase 44B: coastal woodland groves mix saplings and tall sentinels.
+		if site_id == "coastal_headland":
+			scale = rng.randf_range(0.65, 1.45)
 		var transform := _transform_at(spot, scale, rng, 0.045)
 		mm.set_instance_transform(placed, transform)
 		var tint := Color(
@@ -541,13 +550,21 @@ func _scatter_birches(
 				continue
 		elif _is_excluded(Vector2(spot.x, spot.z), zones):
 			continue
-		if rng.randf() > _clump_density(spot, site_id, 1.7):
+		var density := _clump_density(spot, site_id, 1.7)
+		if site_id == "coastal_headland":
+			# Phase 44B: birches follow the same coastal woodland clump field so
+			# groves share edges and glades stay open.
+			var clump_n := sin(spot.x * 0.09 + 1.2) * cos(spot.z * 0.085 - 0.7)
+			density *= clampf(0.30 + 1.05 * clump_n, 0.0, 1.0)
+		if rng.randf() > density:
 			continue
 		if site_id == "bohus_bagaholmen" and not _edge_feather_accept(spot, rng):
 			continue
 		_tree_spots.append(Vector2(spot.x, spot.z))
 		_tree_ground.append(spot)
 		var scale := rng.randf_range(0.58, 1.50)
+		if site_id == "coastal_headland":
+			scale = rng.randf_range(0.65, 1.45)
 		mm.set_instance_transform(placed, _transform_at(spot, scale, rng, 0.06))
 		var tint := Color(
 			rng.randf_range(0.92, 1.10),
@@ -612,7 +629,12 @@ func _scatter_broadleaf(
 				continue
 		elif _is_excluded(Vector2(spot.x, spot.z), zones):
 			continue
-		if rng.randf() > _clump_density(spot, site_id, 2.3):
+		var density := _clump_density(spot, site_id, 2.3)
+		if site_id == "coastal_headland":
+			# Phase 44B: broadleaf joins the same clumped coastal woodland.
+			var clump_n := sin(spot.x * 0.09 + 1.2) * cos(spot.z * 0.085 - 0.7)
+			density *= clampf(0.30 + 1.05 * clump_n, 0.0, 1.0)
+		if rng.randf() > density:
 			continue
 		if site_id == "bohus_bagaholmen" and not _edge_feather_accept(spot, rng):
 			continue
@@ -621,7 +643,7 @@ func _scatter_broadleaf(
 		var scale := rng.randf_range(0.55, 1.65)
 		# Coastal shrubs and windswept broadleaf stay low and gnarled.
 		if site_id == "coastal_headland":
-			scale *= rng.randf_range(0.55, 0.90)
+			scale = rng.randf_range(0.65, 1.45) * rng.randf_range(0.55, 0.90)
 		mm.set_instance_transform(placed, _transform_at(spot, scale, rng, 0.07))
 		var tint := Color(
 			rng.randf_range(0.88, 1.10),
@@ -1987,7 +2009,11 @@ func _apply_season_tints() -> void:
 	_apply_material_season(_grass_material, grass, turf_snow, warmth)
 	_apply_material_season(_broadleaf_canopy_material, broad, crown_snow, warmth)
 	_apply_material_season(_birch_canopy_material, birch, crown_snow, warmth)
-	_apply_material_season(_pine_canopy_material, pine, crown_snow * 0.9, warmth)
+	# Phase 44B: pines hold their rich dark evergreen needles through Autumn
+	# instead of turning the same orange as the deciduous crowns.
+	_apply_material_season(
+		_pine_canopy_material, pine, crown_snow * 0.9, minf(warmth, 0.08)
+	)
 	_apply_material_season(_ivy_season_material, shrub, shrub_snow, warmth)
 	_apply_material_season(_shrub_season_material, shrub, shrub_snow, warmth)
 	_apply_material_season(_cliff_season_material, cliff, cliff_snow, warmth)

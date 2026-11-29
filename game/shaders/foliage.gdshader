@@ -50,10 +50,21 @@ uniform vec3 season_tint = vec3(1.0, 1.0, 1.0);
 uniform float backlight_strength : hint_range(0.0, 1.0) = 0.36;
 // Winter snow dusting on upward-facing canopy crowns. Summer default 0.0.
 uniform float snow_cover : hint_range(0.0, 1.0) = 0.0;
+// Phase 44B: 0..1 autumn strength. The environment props pass a high value for
+// deciduous crowns and a low one for pines, so conifers stay evergreen while
+// broadleaf/birch crowns take their own muted species-hashed autumn hue.
+uniform float autumn_warmth : hint_range(0.0, 1.0) = 0.0;
 
 varying vec3 v_world_pos;
 varying vec3 v_world_normal;
 varying vec3 v_tree_origin;
+
+// Cheap 2D hash used for deterministic per-tree palette spreads.
+float hash12(vec2 p) {
+	vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+	p3 += dot(p3, p3.yzx + 33.33);
+	return fract((p3.x + p3.y) * p3.z);
+}
 
 float hash13(vec3 p) {
 	vec3 p3 = fract(p * 0.1031);
@@ -128,12 +139,21 @@ void fragment() {
 	float luma = dot(base, vec3(0.2126, 0.7152, 0.0722));
 	base = mix(base, vec3(luma), 0.18);
 
-	// Per-tree hue and warmth drift from the object world origin: no two
-	// neighbouring crowns share a cloned colour, but each tree is stable.
-	float tree_hue = hash13(v_tree_origin + vec3(0.0, 3.7, 0.0));
-	float tree_warm = hash13(v_tree_origin + vec3(11.3, 0.0, 5.9));
-	base *= mix(vec3(0.95, 1.00, 0.97), vec3(1.05, 1.01, 0.92), tree_hue);
-	base = mix(base, base * vec3(1.06, 1.02, 0.88), tree_warm * 0.35);
+	// Phase 44B: per-tree hue, value and warmth drift hashed from the object
+	// world origin (MODEL_MATRIX[3].xz). A ±16% value swing plus an
+	// olive→emerald→warm-bronze palette keeps neighbouring crowns from reading
+	// as copy-pasted lollipops, while each individual tree stays stable.
+	float tree_hue = hash12(floor(v_tree_origin.xz * 0.37) + vec2(17.0, 4.0));
+	float tree_warm = hash12(floor(v_tree_origin.xz * 0.53) + vec2(11.3, 5.9));
+	float tree_value = mix(
+		0.84, 1.16, hash12(floor(v_tree_origin.xz * 0.71) + vec2(3.7, 9.1))
+	);
+	vec3 tree_palette = mix(
+		vec3(0.93, 1.02, 0.88),                              // olive
+		mix(vec3(0.96, 1.05, 0.95), vec3(1.07, 1.00, 0.85), tree_warm),  // emerald→bronze
+		tree_hue
+	);
+	base *= tree_palette * tree_value;
 
 	float cam_dist = length(CAMERA_POSITION_WORLD - wp);
 	float dapple_fade = 1.0 - smoothstep(dapple_fade_near, dapple_fade_far, cam_dist);
@@ -157,7 +177,17 @@ void fragment() {
 	vec3 lit_tint = mix(vec3(1.0), sunlit_tint, lit * sunlit_strength);
 	vec3 under_tint = mix(vec3(1.0), shadow_tint, under * shadow_strength);
 
-	vec3 albedo = base * shade * lit_tint * under_tint;
+	// Phase 44B: crown-depth interior occlusion. Underside and inward-facing
+	// lobe cores sit in deep forest shade while the sunlit outer shell stays
+	// bright, so each crown reads as a soft volume instead of a flat ball.
+	float ao_core = mix(0.42, 1.0, smoothstep(-0.35, 0.65, up));
+	float local_h = wp.y - v_tree_origin.y;
+	float radial = length(wp.xz - v_tree_origin.xz);
+	float interior = (1.0 - smoothstep(0.35, 1.6, radial))
+		* (1.0 - smoothstep(0.8, 2.6, local_h));
+	ao_core = mix(ao_core, ao_core * 0.62, interior * 0.55);
+
+	vec3 albedo = base * shade * lit_tint * under_tint * ao_core;
 	if (use_leaf_cards) {
 		// Alpha-scissor leaf cards: the painterly texture owns the silhouette,
 		// the vertex/instance COLOR keeps owning the palette.
@@ -167,26 +197,50 @@ void fragment() {
 		albedo *= leaf.rgb;
 	}
 	albedo *= season_tint;
-	// Phase 38B: whole-crown Winter frost dusting. The old harsh white-blob cap
-	// is gone: a smooth rime dusting spreads across the upper ~60% of each crown
-	// (n_up -0.08..0.72) modulated by fine 3D noise so it reads as cold frost
-	// caught on the needles. The underlying foliage is gently desaturated and
-	// cooled first, so Winter trees look naturally snow-dusted and cold rather
-	// than white snowballs glued onto bright summer-green leaves.
+
+	// Phase 44B: species-scale autumn spread. A per-tree hash picks one of
+	// three muted Nordic autumn families instead of tinting the whole forest the
+	// same neon orange:
+	//   ~30% late-green olive-bronze, ~35% golden ochre, ~35% russet copper.
+	// Pines are handed a low autumn_warmth so they stay rich dark evergreen
+	// while birches go golden and broadleafs go varied russet/bronze.
+	if (autumn_warmth > 0.001) {
+		float tree_h = hash12(floor(v_tree_origin.xz * 0.25));
+		vec3 autumn_col;
+		if (tree_h < 0.30) {
+			autumn_col = vec3(0.22, 0.24, 0.10);   // muted olive-bronze / late green
+		} else if (tree_h < 0.65) {
+			autumn_col = vec3(0.44, 0.32, 0.09);   // warm golden ochre
+		} else {
+			autumn_col = vec3(0.36, 0.16, 0.06);   // deep russet copper
+		}
+		autumn_col *= mix(0.84, 1.14, tree_value) * shade * ao_core;
+		albedo = mix(albedo, autumn_col, autumn_warmth * 0.85);
+	}
+
+	// Phase 44B: Winter. Exposed evergreen needles deepen into a dark Nordic
+	// pine tone and snow only feathers into upper-crown crevices, so winter
+	// forests read as dark frosty pines rather than white cotton-ball caps
+	// glued onto bright summer-green leaves.
 	float snow_crown = 0.0;
 	if (snow_cover > 0.001) {
-		float rime_field = fbm3(wp * 2.3 + vec3(5.0, 11.0, 3.0));
-		float rime_fine = fbm3(wp * 7.1 + vec3(1.7, 3.3, 9.1));
-		float n_up = wn.y;
-		snow_crown = smoothstep(-0.08, 0.72, n_up);
-		snow_crown *= 0.62 + 0.38 * (rime_field * 0.65 + rime_fine * 0.35);
+		float fine_noise = fbm3(wp * 6.3 + vec3(1.7, 3.3, 9.1));
+		// Gate the darkening on green dominance: the dark Nordic needle tone
+		// replaces evergreen foliage but leaves cool-blue broadleaf crowns
+		// and birch cards alone.
+		float green_dom = smoothstep(0.0, 0.22, albedo.g - max(albedo.r, albedo.b));
+		vec3 nordic_needles = vec3(0.05, 0.09, 0.07);
+		albedo = mix(albedo, nordic_needles, green_dom * snow_cover * 0.72);
+		snow_crown = smoothstep(0.18, 0.82, up)
+			* (0.45 + 0.55 * fine_noise) * snow_cover * 0.72;
 		snow_crown = clamp(snow_crown, 0.0, 1.0);
-		float needle_luma = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
-		vec3 cold_needles = mix(
-			vec3(needle_luma) * vec3(0.78, 0.86, 0.96), albedo, 0.55
+		// Cool blue-shadowed snow: brighter on upward faces, darker and bluer
+		// in the shaded crevices between needle clusters.
+		vec3 cool_snow = vec3(0.76, 0.82, 0.89);
+		vec3 shadow_snow = mix(
+			cool_snow * vec3(0.72, 0.78, 0.92), cool_snow, smoothstep(-0.2, 0.8, up)
 		);
-		albedo = mix(albedo, cold_needles, snow_cover * 0.45);
-		albedo = mix(albedo, vec3(0.78, 0.84, 0.90), snow_crown * snow_cover * 0.62);
+		albedo = mix(albedo, shadow_snow, snow_crown);
 	}
 	ALBEDO = clamp(albedo, vec3(0.0), vec3(1.0));
 
@@ -194,21 +248,15 @@ void fragment() {
 	SPECULAR = foliage_specular;
 	METALLIC = 0.0;
 
-	// Warm transmitted sunlight glowing through the fluffy leaf edges. Solid
-	// canopy lobes keep a much gentler ambient bounce. Snow-capped crowns dim
-	// the transmitted glow slightly so frost never glows like sunlit leaves.
-	// Phase 36A: golden-hour backlit translucency. The transmitted light is
-	// tinted with warm golden-green so sunlit crowns glow like real leaves held
-	// against a low evening sun, instead of glowing flat white-green. The
-	// scalar multipliers compensate for the tint's lower luminance so overall
-	// glow energy stays at the previous level.
-	const vec3 golden_backlight = vec3(0.42, 0.54, 0.20);
-	float backlight_scale = 1.0 - snow_cover * 0.35 * snow_crown;
-	if (use_leaf_cards) {
-		BACKLIGHT = ALBEDO * golden_backlight * (backlight_strength * 2.6) * backlight_scale;
-	} else {
-		BACKLIGHT = ALBEDO * golden_backlight * 0.34 * backlight_scale;
-	}
+	// Phase 44B: warm transmitted sunlight glowing through the sunlit upper and
+	// outer rim of each crown. The rim mask fades the glow out on the shadowed
+	// underside (which now sits in deep interior AO) and snow dims it so frost
+	// never glows like sunlit leaves.
+	const vec3 warm_rim = vec3(0.62, 0.55, 0.24);
+	float rim_mask = smoothstep(0.10, 0.85, up) * mix(0.55, 1.0, tree_value);
+	float rim_snow = 1.0 - snow_cover * 0.85;
+	float backlight_energy = backlight_strength * (use_leaf_cards ? 2.6 : 0.34);
+	BACKLIGHT = ALBEDO * warm_rim * rim_mask * rim_snow * backlight_energy;
 
 	// Leaf-cluster normal wobble: perturb the faceted lobe normal with the
 	// world-space gradient of the same noise, projected onto the surface plane.

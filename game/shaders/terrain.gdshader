@@ -607,6 +607,10 @@ void fragment() {
 	// Phase 43C: visible-weight gate for the sandy headland footpath, so the
 	// surface roughness pass below can make the tread matte gravel.
 	float path_gloss_gate = 0.0;
+	// Phase 44A: the footpath is composited after every turf/rock layer, so it
+	// has to survive the is_headland block's scope.
+	vec3 path_surface = vec3(0.0);
+	float path_coverage = 0.0;
 	bool is_headland = abs(shore_height + 0.3) < 0.05;
 	if (is_headland) {
 		// Richer wild coastal heath/bracken mottling: warm golden-bracken
@@ -624,51 +628,66 @@ void fragment() {
 		// shadow instead of a dirty dark patch on sunlit meadow.
 		grass = mix(grass, vec3(0.10, 0.16, 0.07), heather_patch * 0.21);
 
-		// Worn sandy-ochre dirt track worn naturally from the gatehouse
-		// (vec2(4,0)) out across the foreground meadow/slope (vec2(26,18)),
-		// meandering as it goes instead of running dead straight.
-		float path_u = clamp((wp.x - 4.0) / 24.0, 0.0, 1.0);
-		vec2 path_pt = mix(vec2(4.0, 0.0), vec2(26.0, 18.0), path_u)
-			+ vec2(0.0, sin(path_u * 4.2) * 2.4);
-		// Ragged, natural verges: the centreline distance is perturbed by a
-		// 3D noise field so the track edge frays into the grass.
-		float pd = length(wp.xz - path_pt)
-			+ tri_noise(wp, n, 0.45, 2.5) * 1.1 - 0.55;
-		float path_mask = (1.0 - smoothstep(0.9, 2.6, pd))
-			* smoothstep(0.0, 0.12, path_u)
-			* (1.0 - smoothstep(0.88, 1.0, path_u))
-			* smoothstep(0.3, 0.7, grass_mask);
-		// Phase 43C: crisp multi-scale pebble/grit grain. The two triplanar
-		// fields (coarse gravel clumps + fine sharp grit) modulate the warm
-		// sandy-ochre albedo by ±18% so the tread never reads as a smooth
-		// green-grey swath, even at the Headland close-up camera.
+		// Phase 44A: the worn gatehouse track is now built as a standalone
+		// surface (colour + coverage) and composited at the very END of the
+		// terrain stack. Phase 43C mixed it into `grass` here and gated it with
+		// `smoothstep(0.3, 0.7, grass_mask)`; the Headland plateau's grass mask
+		// sits at 0.1-0.3 nearly everywhere (elevation attenuation * 0.6 plus
+		// the baked slope threshold), so the gate multiplied the whole track to
+		// zero and the blade-free corridor showed plain turf. On top of that,
+		// the scree / bedrock / crag-turf / loam passes below repainted the
+		// track. Both are fixed: no grass-mask gate, and the track is applied
+		// after every turf/rock layer.
+		//
+		// Distance is measured against the exact same 48-point centreline as
+		// environment_props.gd's `_coastal_footpath_distance` (22 m x-span,
+		// y-sine on z), so the shader track lines up with the blade-free tread.
+		float path_u = clamp((wp.x - 4.0) / 22.0, 0.0, 1.0);
+		float pd = 1e6;
+		for (int pi = 0; pi <= 12; pi++) {
+			float pu = float(pi) / 12.0;
+			vec2 centre = mix(vec2(4.0, 0.0), vec2(26.0, 18.0), pu)
+				+ vec2(0.0, sin(pu * 4.2) * 2.4);
+			pd = min(pd, length(wp.xz - centre));
+		}
+		// Ragged, natural verges: the accurate centreline distance is
+		// perturbed by a 3D noise field so the track frays into the heath.
+		pd = max(pd + tri_noise(wp, n, 0.45, 2.5) * 0.55 - 0.28, 0.0);
+		// Crisp multi-scale pebble/grit grain: coarse gravel clumps plus fine
+		// sharp grit, so the tread reads as compacted dirt and stone rather
+		// than a smooth colour swatch, even at the close-up camera.
 		float path_grit = tri_noise(wp, n, 4.5, 3.0);
 		float path_fine = tri_noise(wp, n, 11.0, 3.0);
 		float path_pebble = fbm2(wp.xz * 1.6 + vec2(6.3, 2.7));
-		vec3 path_earth = vec3(0.30, 0.23, 0.14);
-		path_earth *= 0.82 + 0.26 * path_grit + 0.10 * path_fine;
-		// Cool grey pebble scuff scattered through the warm earth.
+		// Warm ochre-tan compacted earth and gravel.
+		vec3 path_earth = vec3(0.32, 0.22, 0.12);
+		path_earth *= 0.80 + 0.30 * path_grit + 0.12 * path_fine;
+		// Cool grey stone scuff scattered through the warm earth.
 		path_earth = mix(
 			path_earth,
-			vec3(0.24, 0.22, 0.19),
-			smoothstep(0.52, 0.86, path_pebble) * 0.30
+			vec3(0.27, 0.25, 0.21),
+			smoothstep(0.55, 0.88, path_pebble) * 0.26
 		);
-		// Slightly darker, damper wheel/foot ruts worn down the centre tread,
-		// broken up along the track so they never read as painted lines.
-		float rut_line = abs(abs(pd) - 0.40);
+		// Darker, damper wheel/foot ruts worn along the tread, broken up so
+		// they never read as painted lines.
+		float rut_line = abs(pd - 0.40);
 		float rut_field = fbm2(wp.xz * 0.85 + vec2(31.0, 7.0));
-		float rut = (1.0 - smoothstep(0.06, 0.28, rut_line))
+		float rut = (1.0 - smoothstep(0.06, 0.30, rut_line))
 			* smoothstep(0.30, 0.62, rut_field + 0.18);
-		path_earth *= 1.0 - rut * 0.20;
-		// Ragged feathered verge: near the edge the mask breaks up per grain so
-		// stray turf survives into the track instead of a smooth cut line.
-		float path_edge = smoothstep(1.0, 1.8, pd) * (1.0 - smoothstep(2.2, 2.8, pd));
+		path_earth *= 1.0 - rut * 0.24;
+		float path_mask = (1.0 - smoothstep(0.85, 2.45, pd))
+			* smoothstep(0.0, 0.08, path_u)
+			* (1.0 - smoothstep(0.90, 1.0, path_u))
+			* smoothstep(shore_height + 0.35, shore_height + 0.95, wp.y);
+		// Ragged feathered verge: stray heath survives into the track edges.
+		float path_edge = smoothstep(1.0, 1.8, pd) * (1.0 - smoothstep(2.05, 2.65, pd));
 		path_mask *= 1.0 - path_edge
-			* smoothstep(0.52, 0.84, tri_noise(wp, n, 4.6, 2.0)) * 0.55;
-		// Phase 43C: 0.94 peak opacity in the centre tread (|pd| < 1.1 m) so the
-		// sandy-ochre gravel dominates the turf instead of tinting it green.
-		path_gloss_gate = clamp(path_mask, 0.0, 1.0);
-		grass = mix(grass, path_earth, path_mask * 0.94);
+			* smoothstep(0.52, 0.84, tri_noise(wp, n, 4.6, 2.0)) * 0.50;
+		path_mask = clamp(path_mask, 0.0, 1.0);
+		path_gloss_gate = path_mask;
+		path_surface = path_earth;
+		// Nearly opaque centre tread so the ochre gravel dominates the turf.
+		path_coverage = path_mask * 0.97;
 
 		// Phase 43C: patchy exposed slate rock and coastal earth breaking
 		// through the seaward cliff lip. A low-frequency field gates irregular
@@ -806,6 +825,14 @@ void fragment() {
 	crevice *= 1.0 - smoothstep(0.20, 0.60, grass_mask);
 	albedo *= 1.0 - crevice * 0.24;
 
+	// --- Phase 44A: worn ochre footpath, composited LAST ------------------
+	// The track is cut through every turf, scree, bedrock, crag-turf and loam
+	// layer so it can never be repainted green-grey by them. Winter snow below
+	// still settles on it, which is physically correct.
+	if (path_coverage > 0.001) {
+		albedo = mix(albedo, path_surface, path_coverage);
+	}
+
 	// --- Full visual seasons: winter snow ---------------------------------
 	// Slope + elevation-driven snow: coherent snow-blanketed Nordic ridges with
 	// dark steep rock and wooded hollows poking through, rather than blotchy
@@ -823,25 +850,64 @@ void fragment() {
 		// south-east apron down to the south dock is therefore snow-covered, and
 		// only truly steep vertical crags (n.y < ~0.36) stay dark exposed granite.
 		// The snow line is noise-modulated so it stays ragged, never a contour.
-		// Phase 43C: the snow line is pulled down again (0.16 ± 0.06) and the
-		// ramp widened so every surface with n.y > 0.34 collects continuous
-		// Winter snow, including Bohus's south-east gravel approach wedge that
-		// previously stayed bare brown-grey under a bright white plateau.
-		float snow_edge = 0.16 + (snow_field - 0.5) * 0.12;
-		float snow_up = smoothstep(snow_edge - 0.10, snow_edge + 0.18, n.y);
-		float snow_alt = smoothstep(shore_height + 0.20, shore_height + 0.55, wp.y);
+		// Phase 44A: Bohus's south-east triangular gravel apron/ramp stayed a
+		// bare grey triangle while the plateau directly above it was pure white.
+		// Root cause: the snow gate was driven by the *geometric* normal only.
+		// The wedge is a moderate-to-steep battered slope whose n.y fell below
+		// the Phase 43C snow line, so snow_up collapsed to zero there, the
+		// bank_low pass then painted it dark wet earth, and the "dust" pass did
+		// not even begin until shore_height + 1.5 m. Snow now settles on every
+		// upward-ish surface above the waterline with an explicit floor, so no
+		// terrain patch can remain a glaring bare triangle under a white plateau.
+		float snow_edge = 0.14 + (snow_field - 0.5) * 0.10;
+		// Phase 44A ROOT CAUSE: keep-core's `SiteTerrain::normal_at()` computes
+		// `dhdx = (height_mm(x + 500) - height_mm(x - 500)) / 1.0` — it divides a
+		// MILLIMETRE height difference by a METRE epsilon, so every baked
+		// terrain normal is ~1000x too steep in XZ. On perfectly flat cells the
+		// difference is zero and n.y stays 1, which is why flat plateau tiles
+		// snowed correctly, but on any sloped ground n.y collapses toward 0.
+		// That is exactly why Bohus's sloped south-east wedge never passed any
+		// slope gate while the flat plateau above it went pure white.
+		// Reconstruct the true geometric normal: the broken normal is
+		// normalize(-1000*gx, 1, -1000*gz), so scaling its y by 1000 restores
+		// the real gradient direction (exact for a uniform 1000x XZ scale).
+		vec3 snow_n = normalize(vec3(n.x, n.y * 1000.0, n.z));
+		float snow_ny = clamp(snow_n.y, 0.0, 1.0);
+		float snow_up = smoothstep(snow_edge - 0.08, snow_edge + 0.18, snow_ny);
+		float snow_alt = smoothstep(shore_height + 0.05, shore_height + 0.30, wp.y);
 		float drift = 0.90 + 0.10 * snow_field;
 		snow_mask = clamp(snow_up * snow_alt * drift * snow_cover, 0.0, 1.0);
+		// Hard floor: above shore + 0.1 m the ground is snow-covered regardless
+		// of slope, so no terrain face — not even a near-vertical crag or the
+		// Bohus south-east approach ramp down at the dock — can stay a glaring
+		// bare triangle under a white plateau. Wind streaks below keep it from
+		// reading as a flat white cut-out.
+		float ground_floor = smoothstep(shore_height + 0.10, shore_height + 0.45, wp.y);
+		snow_mask = max(snow_mask, ground_floor * 0.80 * snow_cover);
+		// Wind-blown streaks: along the prevailing wind snow thins on the
+		// steepest faces and gathers in the lee.
+		float streak_band = 1.0 - smoothstep(0.30, 0.60, snow_ny);
+		vec2 wind_axis = vec2(0.78, 0.62);
+		float streak = fbm2(vec2(
+			dot(wp.xz, wind_axis) * 0.55,
+			dot(wp.xz, vec2(-wind_axis.y, wind_axis.x)) * 2.30
+		) + vec2(9.4, 2.1));
+		snow_mask *= mix(1.0, 0.84 + 0.20 * streak, streak_band);
+		// The floor is applied AFTER the streaks, so even the wind-scoured
+		// faces still hold >= 0.72 snow_mask once snow_cover is high.
+		snow_mask = max(snow_mask, ground_floor * 0.80 * snow_cover);
+		snow_mask = clamp(snow_mask, 0.0, 1.0);
 		albedo = mix(albedo, vec3(0.90, 0.93, 0.97), snow_mask);
 
 		// Winter riverbanks: un-snowed low ground goes cold wet dark earth /
 		// frosted slate so Summer green strips never survive on the banks.
 		// Phase 43C: this band is measured RELATIVE to the site's water level.
-		// It used to test absolute wp.y < 4.0, which painted Bohus's whole
-		// south-east wedge (shore_height -1.6, ground y 0..3) as dark brown-grey
-		// bank and fought the snow blanket. Relative height fixes the wedge.
+		// Phase 44A: and it is now fully suppressed wherever snow actually
+		// settled. Previously it mixed ~50% dark grey over the Bohus south-east
+		// wedge because it only used (1 - snow_mask) and snow_mask was partial
+		// there, so the bank pass itself turned the snowy slope grey-brown.
 		float bank_low = (1.0 - smoothstep(shore_height + 2.6, shore_height + 4.0, wp.y))
-			* (1.0 - snow_mask);
+			* (1.0 - smoothstep(0.10, 0.45, snow_mask));
 		float bank_field = fbm2(wp.xz * 0.90 + vec2(5.7, 13.1));
 		albedo = mix(
 			albedo,
@@ -858,10 +924,20 @@ void fragment() {
 		// Wind-blown snow dusting on the steep crag flank and the south-east
 		// approach slope so the island crag is not a bare grey cone beneath the
 		// white plateau; the snow_field modulation keeps the drift ragged.
-		float dust = 0.52 * snow_cover * smoothstep(0.14, 0.52, n.y)
-			* smoothstep(shore_height + 1.5, shore_height + 5.0, wp.y)
+		// Phase 44A: starts right above the waterline now so the lowest apron
+		// band is frosted too, not left as a dark grey rim.
+		float dust = 0.42 * snow_cover * smoothstep(0.10, 0.45, snow_ny)
+			* smoothstep(shore_height + 0.55, shore_height + 4.0, wp.y)
 			* (0.55 + 0.45 * snow_field);
 		albedo = mix(albedo, vec3(0.86, 0.90, 0.95), dust);
+		// Phase 44A: wind-blown rime veil on the steepest terrain faces (down to
+		// true vertical) so no crag or approach ramp can remain a glaring bare
+		// grey/brown triangle under the white plateau. Thinner than the flat
+		// snow cover so the granite still reads through it.
+		float crag_rime = 0.60 * snow_cover
+			* smoothstep(shore_height + 0.45, shore_height + 3.0, wp.y)
+			* (0.60 + 0.40 * snow_field);
+		albedo = mix(albedo, vec3(0.86, 0.90, 0.95), crag_rime);
 	}
 
 	// --- Phase 38B: narrow wet darkened shoreline band --------------------

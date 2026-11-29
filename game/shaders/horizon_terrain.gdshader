@@ -90,6 +90,8 @@ void vertex() {
 void fragment() {
 	vec3 wp = v_world_pos;
 	vec3 n = normalize(v_world_normal);
+	// Phase 44C: camera distance is needed early for facet-blend and haze gates.
+	float cam_dist = length(CAMERA_POSITION_WORLD - wp);
 
 	// HorizonRing vertex colors are authored in sRGB. Forward+ shades in
 	// linear space, so decode there (matching StandardMaterial3D's
@@ -157,8 +159,11 @@ void fragment() {
 	// strip edge so it feathers like real scrubby hedgerows.
 	float hedge_noise_vis = 1.0 - smoothstep(0.10, 0.45, px * 0.09);
 	float hedge_noise = mix(0.55, fbm2(wp.xz * 0.09 + vec2(13.7, 6.1)), hedge_noise_vis);
-	float hedge_soft = 1.0 - smoothstep(0.030, 0.098, edge_dist);
-	hedge_soft = smoothstep(0.16, 0.86, hedge_soft * (0.70 + 0.60 * hedge_noise));
+	// Phase 44C: thicker, organic-width treeline strip whose edge is broken by
+	// the low-frequency hedge noise so it feathers like real scrubby hedgerows.
+	float hedge_w = 0.060 + 0.090 * hedge_noise;
+	float hedge_soft = 1.0 - smoothstep(hedge_w * 0.50, hedge_w, edge_dist);
+	hedge_soft = smoothstep(0.14, 0.84, hedge_soft);
 	float is_woodland = step(cell_id, 0.22);
 	float parcel_var = fract(cell_id * 17.31);
 	float slope_rock = smoothstep(0.06, 0.30, 1.0 - n.y);
@@ -171,22 +176,38 @@ void fragment() {
 	// and warm tilled upland, so the Summer countryside reads as genuinely
 	// managed farmland rather than two alternating green tints.
 	float summer_w = field_summer_w * field_open_w;
+	// Phase 44C: five natural muted Nordic crop tones instead of four flat
+	// tints, so neighbouring parcels read as real managed countryside: deep
+	// clover-emerald, muted sage pasture, warm golden barley, pale dry stubble
+	// and dark freshly-ploughed loam.
 	vec3 summer_crop;
-	if (parcel_var < 0.28) {
-		summer_crop = vec3(0.045, 0.125, 0.034);   // lush emerald pasture
-	} else if (parcel_var < 0.56) {
-		summer_crop = vec3(0.175, 0.195, 0.064);   // sunlit golden hay meadow
+	if (parcel_var < 0.20) {
+		summer_crop = vec3(0.032, 0.098, 0.034);   // deep clover-emerald
+	} else if (parcel_var < 0.40) {
+		summer_crop = vec3(0.108, 0.142, 0.086);   // muted sage pasture
+	} else if (parcel_var < 0.60) {
+		summer_crop = vec3(0.205, 0.178, 0.072);   // warm golden-barley
 	} else if (parcel_var < 0.80) {
-		summer_crop = vec3(0.030, 0.078, 0.026);   // deep dark clover / damp meadow
+		summer_crop = vec3(0.188, 0.172, 0.118);   // pale dry-stubble
 	} else {
-		summer_crop = vec3(0.115, 0.115, 0.048);   // warm fallow upland
+		summer_crop = vec3(0.058, 0.042, 0.027);   // dark freshly-ploughed loam
 	}
-	albedo = mix(albedo, summer_crop, summer_w * 0.62);
+	// Phase 44C: strong internal soil/moisture brightness variation (±22%)
+	// inside every parcel so NO field reads as a flat single-colour polygon.
+	float soil_vis = 1.0 - smoothstep(0.10, 0.45, px * 0.075);
+	float moist_vis = 1.0 - smoothstep(0.10, 0.45, px * 0.031);
+	float soil_var = mix(0.5,
+		fbm2(wp.xz * 0.075 + vec2(parcel_var * 31.0, parcel_var * 13.0)), soil_vis);
+	float moisture = mix(0.5,
+		fbm2(wp.xz * 0.031 + vec2(parcel_var * 17.0, parcel_var * 9.0)), moist_vis);
+	vec3 summer_crop_var = summer_crop
+		* (1.0 + (soil_var - 0.5) * 0.30 + (moisture - 0.5) * 0.14);
+	albedo = mix(albedo, summer_crop_var, summer_w * 0.66);
 	albedo = mix(albedo, vec3(0.020, 0.052, 0.016), summer_w * 0.78 * is_woodland);
-	// Phase 29A: crisp dark-green hedgerow instead of a wide grey seam.
+	// Phase 29A: crisp dark-green hedgerow centre line.
 	albedo = mix(albedo, vec3(0.012, 0.032, 0.009), summer_w * 0.76 * hedge);
-	// Phase 42B: soft hedgerow/treeline shoulders flanking the crisp line.
-	albedo = mix(albedo, vec3(0.026, 0.058, 0.020), summer_w * 0.34 * hedge_soft);
+	// Phase 44C: thick, soft, dark mossy-green treeline hedgerow shoulders.
+	albedo = mix(albedo, vec3(0.045, 0.075, 0.035), summer_w * 0.42 * hedge_soft);
 
 	// --- Phase 37A: per-field ploughed/mown furrow stripes -------------------
 	// Each Voronoi parcel gets its own deterministic orientation so neighbouring
@@ -328,17 +349,22 @@ void fragment() {
 		// fallow pasture and warm russet-olive heath give the parcels real value
 		// contrast, so the valley never reads as cracked dry mud.
 		float autumn_open_w = field_autumn_w * field_open_w * 0.72;
+		// Phase 44C: same five-tone Nordic palette, retuned for Autumn stubble,
+		// loam, sage fallow pasture and russet heath.
 		vec3 autumn_crop;
-		if (parcel_var < 0.26) {
-			autumn_crop = vec3(0.28, 0.21, 0.080);     // pale golden wheat stubble
-		} else if (parcel_var < 0.52) {
-			autumn_crop = vec3(0.036, 0.026, 0.014);   // dark freshly ploughed loam
-		} else if (parcel_var < 0.78) {
-			autumn_crop = vec3(0.058, 0.132, 0.040);   // lush green fallow pasture
+		if (parcel_var < 0.20) {
+			autumn_crop = vec3(0.275, 0.208, 0.082);   // pale golden barley stubble
+		} else if (parcel_var < 0.40) {
+			autumn_crop = vec3(0.120, 0.118, 0.070);   // muted sage stubble
+		} else if (parcel_var < 0.60) {
+			autumn_crop = vec3(0.040, 0.028, 0.015);   // dark freshly-ploughed loam
+		} else if (parcel_var < 0.80) {
+			autumn_crop = vec3(0.062, 0.128, 0.044);   // lush green fallow pasture
 		} else {
-			autumn_crop = vec3(0.145, 0.105, 0.042);   // warm russet heath
+			autumn_crop = vec3(0.142, 0.104, 0.042);   // warm russet heath
 		}
-		autumn_valley = mix(autumn_valley, autumn_crop, autumn_open_w * 0.78);
+		autumn_crop *= 1.0 + (soil_var - 0.5) * 0.30 + (moisture - 0.5) * 0.14;
+		autumn_valley = mix(autumn_valley, autumn_crop, autumn_open_w * 0.80);
 		autumn_valley = mix(
 			autumn_valley,
 			vec3(0.055, 0.042, 0.018),
@@ -350,11 +376,11 @@ void fragment() {
 			vec3(0.022, 0.022, 0.010),
 			autumn_open_w * 0.75 * hedge
 		);
-		// Phase 42B: soft organic hedgerow/treeline shoulders.
+		// Phase 44C: thick soft mossy-green treeline shoulders under Autumn too.
 		autumn_valley = mix(
 			autumn_valley,
-			vec3(0.024, 0.050, 0.021),
-			autumn_open_w * 0.34 * hedge_soft
+			vec3(0.045, 0.075, 0.035),
+			autumn_open_w * 0.42 * hedge_soft
 		);
 		albedo = mix(albedo, autumn_valley, autumn_warmth * 0.84);
 	}
@@ -469,52 +495,78 @@ void fragment() {
 		);
 	}
 
-	// Phase 36A: aerial perspective confined to the far distance only. The old
-	// 240 m onset washed the mid-distance Swedish hills into pale beige/khaki
-	// "sand dune" tones.
-	// Phase 37A: 580..1650 m was still too far out for the far ridges to turn
-	// blue, so the fade now opens at 360 m and completes by 1180 m, pulling a
-	// unmistakable cool Nordic blue-slate mist over the back ridges.
-	float cam_dist = length(CAMERA_POSITION_WORLD - wp);
-	float aerial = smoothstep(360.0, 1180.0, cam_dist);
-	aerial = pow(aerial, 1.10);
+	// --- Phase 44C: drifting cloud shadows over the far countryside ----------
+	// A broad, low-frequency (~220 m) field rakes sweeping sunlit/shaded bands
+	// across the distant fields and Winter hills, darkening sunlit ground by
+	// ~28% and adding enormous photorealistic aerial depth. It is gated above
+	// the near plan view so the valley floor stays readable.
+	float cloud_sh = smoothstep(0.36, 0.66, fbm2(wp.xz * 0.0045 + vec2(3.1, 7.4)));
+	cloud_sh *= smoothstep(15.0, 80.0, cam_dist);
+	albedo *= 1.0 - cloud_sh * 0.28;
+	// Winter cloud-shadowed snow tints toward cool Nordic sky-blue instead of
+	// merely turning grey, as if reflecting the winter sky above.
+	albedo = mix(albedo, vec3(0.68, 0.76, 0.88), cloud_sh * snow_cover * 0.34);
+
+	// --- Phase 44C: stronger reference-matched cool blue-slate aerial haze ---
+	// Soft atmospheric depth fade opens at 280 m and completes by 1350 m,
+	// losing saturation and contrast gently toward a cool misty Nordic
+	// horizon so the far countryside dissolves into the sky instead of
+	// looking sharp and pasted-on.
+	float aerial = smoothstep(280.0, 1350.0, cam_dist);
+	aerial = pow(aerial, 1.05);
 	// Low valleys gather a little more mist than high exposed hill crests.
-	float h_weight = 1.0 - smoothstep(4.0, 48.0, wp.y) * 0.32;
-	float aerial_mix = clamp(aerial * h_weight, 0.0, 0.82);
-	// True linear cool Nordic atmospheric blue-slate (NOT bright beige): Summer
-	// blue-slate mist, a cooled slate Autumn variant, bright ice-blue winter
-	// morning haze under snow.
-	vec3 aerial_summer = vec3(0.18, 0.30, 0.46);
-	vec3 aerial_autumn = mix(aerial_summer, vec3(0.24, 0.28, 0.36), autumn_warmth * 0.45);
-	vec3 aerial_winter = vec3(0.56, 0.64, 0.74);
-	vec3 aerial_col = mix(aerial_autumn, aerial_winter, clamp(snow_cover, 0.0, 1.0));
-	// Gentle blend so the mid-distance fields stay fully saturated while the
-	// far back ridges melt into cool misty blue.
-	albedo = mix(albedo, aerial_col, aerial_mix * 0.68);
-	// Phase 42B: slightly stronger cool Nordic blue-slate haze on the farthest
-	// ridges (650..1650 m), so the deep Winter distance settles into cold
-	// blue-slate air instead of a pale flat white wall.
-	float far_haze = smoothstep(650.0, 1650.0, cam_dist);
-	vec3 far_slate = mix(
-		vec3(0.24, 0.34, 0.50),
-		vec3(0.54, 0.62, 0.76),
-		clamp(snow_cover, 0.0, 1.0)
-	);
-	albedo = mix(albedo, far_slate, far_haze * 0.22);
+	float h_weight = 1.0 - smoothstep(4.0, 48.0, wp.y) * 0.28;
+	float aerial_mix = clamp(aerial * h_weight, 0.0, 0.86);
+	// Season-matched cool Nordic horizon tones: Summer blue-slate, muted
+	// grey-blue Autumn, pale icy Winter mist.
+	vec3 aerial_summer = vec3(0.28, 0.36, 0.48);
+	vec3 aerial_autumn = vec3(0.34, 0.36, 0.40);
+	vec3 aerial_winter = vec3(0.64, 0.70, 0.78);
+	vec3 aerial_col = mix(aerial_summer, aerial_autumn,
+		clamp(autumn_warmth, 0.0, 1.0) * (1.0 - clamp(snow_cover, 0.0, 1.0)));
+	aerial_col = mix(aerial_col, aerial_winter, clamp(snow_cover, 0.0, 1.0));
+	albedo = mix(albedo, aerial_col, aerial_mix * 0.80);
+	// A last whisper-thin mist wash on the farthest ridges so they melt fully
+	// into the horizon band.
+	float far_haze = smoothstep(900.0, 1500.0, cam_dist);
+	albedo = mix(albedo, aerial_col, far_haze * 0.18);
 	// Faint in-scattered light so far ridges genuinely dissolve into the mist
 	// rather than merely darkening toward it.
-	EMISSION = aerial_col * aerial_mix * 0.18 + far_slate * far_haze * 0.05;
+	EMISSION = aerial_col * aerial_mix * 0.16 + aerial_col * far_haze * 0.04;
 
 	ALBEDO = albedo;
 
 	// Phase 42B: apply the band-limited macro crop/meadow relief and hedgerow
 	// crown to the shading normal so the golden-hour sun models it.
 	n = normalize(n + relief_n);
+	// Phase 44C: kill faceted polygon shading on the large distant triangles.
+	// Build a smooth analytic rolling-hill normal from two multi-scale fbm
+	// fields and softly blend it into the interpolated mesh normal, so far
+	// fields read as continuous undulating landform, not a low-poly sheet.
+	float hill_vis_a = 1.0 - smoothstep(0.10, 0.45, px * 0.018);
+	float hill_vis_b = 1.0 - smoothstep(0.10, 0.45, px * 0.055);
+	vec2 hill_pa = wp.xz * 0.018;
+	vec2 hill_pb = wp.xz * 0.055;
+	float ha0 = mix(0.5, fbm2(hill_pa), hill_vis_a);
+	float hax = mix(0.5, fbm2(hill_pa + vec2(0.06, 0.0)), hill_vis_a);
+	float haz = mix(0.5, fbm2(hill_pa + vec2(0.0, 0.06)), hill_vis_a);
+	float hb0 = mix(0.5, fbm2(hill_pb), hill_vis_b);
+	float hbx = mix(0.5, fbm2(hill_pb + vec2(0.06, 0.0)), hill_vis_b);
+	float hbz = mix(0.5, fbm2(hill_pb + vec2(0.0, 0.06)), hill_vis_b);
+	vec3 hill_n = normalize(vec3(
+		(ha0 - hax) * 5.0 + (hb0 - hbx) * 2.4,
+		1.0,
+		(ha0 - haz) * 5.0 + (hb0 - hbz) * 2.4
+	));
+	float facet_w = smoothstep(22.0, 160.0, cam_dist) * 0.82;
+	n = normalize(mix(n, hill_n, facet_w));
 	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
 
 	// Matte landscape PBR: fully rough ground with a faint dielectric sheen.
+	// Phase 44C: specular damped hard so flat triangle facets never catch a
+	// sharp specular break; far fields and snow stay >= 0.92 roughness.
 	ROUGHNESS = 0.94;
-	SPECULAR = 0.20;
+	SPECULAR = 0.06;
 	METALLIC = 0.0;
 
 	// Slope darkening plus hollow occlusion gives the distant hills rich
