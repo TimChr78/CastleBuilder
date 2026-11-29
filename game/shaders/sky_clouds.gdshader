@@ -122,6 +122,16 @@ void sky() {
 		vec3 horizon_band = mix(sky_horizon_color.rgb, sun_color.rgb * 1.05, 0.35 * sun_az);
 		sky = mix(sky, horizon_band, clamp(horiz_glow, 0.0, 1.0) * 0.55 * atmosphere_glow);
 
+		// Phase 46B: warm the low horizon band toward the sun azimuth. The
+		// `exp(-abs(dir.y) * 9.0)` falloff keeps the boost confined to the
+		// band right where the far terrain and ocean meet the sky, so
+		// golden-hour and low-Winter skies glow naturally instead of showing
+		// a flat neutral horizon line.
+		float low_horizon = exp(-abs(EYEDIR.y) * 9.0);
+		float low_sun_az = pow(max(dot(eye_flat, sun_flat), 0.0), 2.0);
+		vec3 low_glow_col = sun_color.rgb * vec3(1.06, 0.94, 0.76);
+		sky += low_glow_col * low_horizon * low_sun_az * 0.22 * atmosphere_glow;
+
 		// Curved spherical dome projection: the +0.38 curvature offset keeps
 		// low-elevation cloudbanks wide, layered and horizontal all the way to
 		// the horizon with zero vertical stretching.
@@ -153,7 +163,10 @@ void sky() {
 		// has a bright warm sunlit crown against a deep cool-slate base.
 		vec3 lit_col = mix(vec3(1.18, 0.98, 0.80), sun_color.rgb * 1.12, 0.45);
 		vec3 shade_col = mix(sky_top_color.rgb * 0.48, vec3(0.28, 0.32, 0.42), 0.68);
-		vec3 cloud_col = mix(shade_col, lit_col, crown);
+		// Phase 46B: shaded cloud bellies deepen toward cool slate-blue, so the
+		// light-vs-shadow separation reads photographic rather than muddy.
+		vec3 cloud_shade = mix(shade_col, vec3(0.32, 0.38, 0.48), 0.35);
+		vec3 cloud_col = mix(cloud_shade, lit_col, crown);
 		// Silver-gold rim on thin sun-facing cloud edges.
 		float rim = pow(sun_dot, 5.0) * (1.0 - density * 0.65) * 0.45 * atmosphere_glow;
 		cloud_col += warm_glow * rim;
@@ -161,6 +174,16 @@ void sky() {
 		// the low sun, so every bank catches a luminous gold margin.
 		float sun_rim = pow(max(dot(EYEDIR, sun_dir), 0.0), 5.0) * 0.35;
 		cloud_col += sun_color.rgb * sun_rim * (1.0 - density * 0.55) * atmosphere_glow;
+
+		// Phase 46B: forward-scattered golden silver-lining. A smooth halo
+		// plus a tight high-power term brighten only the cloud rims that face
+		// the low sun, in warm sunlit cream-gold, so every bank carries the
+		// luminous photographic edge of real backlit cloud.
+		float sun_scatter = pow(max(dot(EYEDIR, sun_dir), 0.0), 6.0);
+		float sun_silver = pow(max(dot(EYEDIR, sun_dir), 0.0), 24.0);
+		vec3 scatter_col = mix(sun_color.rgb, vec3(1.15, 1.02, 0.86), 0.45);
+		cloud_col += scatter_col * (sun_scatter * 0.30 + sun_silver * 0.85)
+			* (1.0 - density * 0.55) * atmosphere_glow;
 
 		// Soft aerial fade right at the horizon so clouds melt into mist.
 		float horizon_fade = smoothstep(0.015, 0.15, up);

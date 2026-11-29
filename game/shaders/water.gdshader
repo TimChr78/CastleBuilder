@@ -220,11 +220,14 @@ void fragment() {
 	float wz = ripple_field(wind_swell_p + vec2(0.0, step_m * 0.22), t * 1.05);
 	// Combined facet field, normalised so neither octave can dominate as the
 	// camera pulls back and the sampling footprint grows.
+	// Phase 46B: the medium-swell slope is raised 35% so sun-glint specular
+	// catches swell crests across Plan Summer's channel and Headland's open
+	// sea, and the surface reads as actively moving at every camera distance.
 	vec3 med_swell = vec3(
 		(m0 - mx) * 0.70 + (w0 - wx) * 0.30,
 		0.0,
 		(m0 - mz) * 0.70 + (w0 - wz) * 0.30
-	) * ripple_strength;
+	) * ripple_strength * 1.35;
 	// Full strength to 240 m, then a slow falloff so the extreme horizon keeps
 	// its calm mirror instead of shimmering into aliased noise.
 	float med_fade = 1.0 - smoothstep(240.0, 780.0, cam_dist);
@@ -536,7 +539,16 @@ void fragment() {
 					float edge_fade =
 						smoothstep(0.005, 0.08, huv.x) * smoothstep(0.005, 0.08, 1.0 - huv.x)
 						* smoothstep(0.005, 0.08, huv.y) * smoothstep(0.005, 0.08, 1.0 - huv.y);
-					ssr_col = textureLod(screen_tex, huv, 0.65).rgb;
+					// Phase 46B: vertically-smeared rippled SSR. The raw hit UV
+					// is nudged by the animated ripple normal (more in Z than X,
+					// so smearing reads vertical) and then averaged with a
+					// second tap 0.008 further up the screen. Reflected castle
+					// towers, cliffs and trees now shimmer and stretch across
+					// the wavelets like real river water instead of mirroring
+					// as a razor-sharp copy.
+					vec2 refl_uv = clamp(huv + vec2(n.x * 0.008, n.z * 0.022), vec2(0.005), vec2(0.995));
+					ssr_col = 0.65 * textureLod(screen_tex, refl_uv, 0.75).rgb
+						+ 0.35 * textureLod(screen_tex, clamp(refl_uv + vec2(0.0, 0.008), vec2(0.005), vec2(0.995)), 1.1).rgb;
 					// Phase 42B: hit-confidence fade. A hit landed by the last
 					// steps of the exponential march is the least trustworthy
 					// (coarsest spacing, most smearing), so its reflection
@@ -691,7 +703,11 @@ void fragment() {
 	// sky_color produced a warm sun-lit pale band against the unlit sky. The far
 	// water now fades its lit ALBEDO to zero and lets the UNLIT EMISSION converge
 	// to the exact sky horizon colour, so there is zero pale bar and zero seam.
-	float horizon_mist = smoothstep(1100.0, 4000.0, cam_dist);
+	// Phase 46B: dissolve the far open-sea horizon softly into atmospheric
+	// mist. The old 1100..4000 m band left Headland's ocean ending on a hard
+	// grey line; 260..1200 m lets the sea fade seamlessly into the warm/cool
+	// horizon haze well before the plane's far edge.
+	float horizon_mist = smoothstep(260.0, 1200.0, cam_dist);
 	horizon_mist = pow(horizon_mist, 1.15);
 	ALBEDO = col * (1.0 - horizon_mist * 0.92);
 	// Phase 38B: open-water roughness stays low (0.05..0.11) so the sky/SSR

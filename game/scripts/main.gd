@@ -572,15 +572,20 @@ func _setup_environment() -> void:
 	# reads sculptural rather than milky.
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	environment.ambient_light_sky_contribution = 0.85
-	environment.ambient_light_color = Color(0.56, 0.61, 0.67)
-	environment.ambient_light_energy = 0.30
+	# Phase 46A: cool Nordic sky-blue fill so shaded walls and snow read as
+	# cold atmosphere against the warm low key instead of muddy neutral grey.
+	environment.ambient_light_color = Color(0.56, 0.70, 0.92)
+	environment.ambient_light_energy = 0.32
 	environment.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 
 	# AgX: creamy, painterly highlight roll-off that keeps pale limestone and
 	# the sunlit copper finials soft instead of clipped, and holds the Nordic
 	# greens saturated where ACES used to drivel them toward olive.
+	# Phase 46A: a gentle exposure trim (1.04 -> 0.94) keeps the sunlit Welsh
+	# sandstone of the Headland close-up inside the shoulder instead of
+	# clipping to white.
 	environment.tonemap_mode = Environment.TONE_MAPPER_AGX
-	environment.tonemap_exposure = 1.04
+	environment.tonemap_exposure = 0.94
 	# A wide white point gives AgX the gentle shoulder Tiny Glade's look needs.
 	environment.tonemap_white = 4.5
 
@@ -590,9 +595,11 @@ func _setup_environment() -> void:
 	# never washed out by a milky full-screen haze.
 	environment.glow_enabled = true
 	environment.glow_normalized = true
-	environment.glow_intensity = 0.28
+	# Phase 46A: subtler cinematic bloom (0.28/0.12 -> 0.22/0.08) so only true
+	# speculars and lanterns halate while stone and foliage stay crisp.
+	environment.glow_intensity = 0.22
 	environment.glow_strength = 0.68
-	environment.glow_bloom = 0.12
+	environment.glow_bloom = 0.08
 	environment.glow_hdr_threshold = 1.15
 	environment.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
 
@@ -640,7 +647,9 @@ func _setup_environment() -> void:
 	# to a crawling, low-resolution probe field on this 1771 m site.
 	environment.sdfgi_min_cell_size = 0.6
 	environment.sdfgi_y_scale = Environment.SDFGI_Y_SCALE_75_PERCENT
-	environment.sdfgi_energy = 1.15
+	# Phase 46A: healthy bounce (1.15 -> 1.55) so grass and sunlit stone softly
+	# fill the cool shaded faces without flattening the key light.
+	environment.sdfgi_energy = 1.55
 	environment.sdfgi_normal_bias = 1.1
 	environment.sdfgi_probe_bias = 1.1
 
@@ -672,9 +681,12 @@ func _setup_environment() -> void:
 	environment.volumetric_fog_ambient_inject = 0.10
 	environment.volumetric_fog_sky_affect = 0.12
 
+	# Phase 46A: photographic filmic grade. A gentle contrast lift and a small
+	# saturation restraint stop the warm key + cool fill from reading over-
+	# saturated, holding the frame in a cinematic film-stock register.
 	environment.adjustment_enabled = true
-	environment.adjustment_contrast = 1.08
-	environment.adjustment_saturation = 1.10
+	environment.adjustment_contrast = 1.03
+	environment.adjustment_saturation = 0.93
 
 	var world_environment := WorldEnvironment.new()
 	world_environment.name = "WorldEnvironment"
@@ -738,13 +750,22 @@ func _apply_sun_time(hour: float) -> void:
 	# every shadow into a rich golden rake while the key stays above the horizon.
 	if _visual_season == "autumn":
 		elevation = maxf(elevation - 4.0, 12.0)
-	# Phase 35B: the Headland's flat midday lighting washed out the cliff relief,
-	# so the key now rides a genuine golden-hour rake instead: a +6 degree lift
-	# clamped to 26 keeps the sun at roughly 20..24 degrees, where long directional
-	# shadows sculpt the towers, merlons and window reveals. Other sites keep
-	# their own raking golden-hour elevation.
+	# Phase 46A: the Headland's flat midday lighting washed out the cliff relief,
+	# so the key now rides a genuine low golden-hour rake: scaled to 60% and
+	# clamped to 16..22 degrees, where long directional shadows sculpt the
+	# towers, merlons and window reveals without the sun ever flattening out.
 	if _active_site_id == "coastal_headland":
-		elevation = minf(elevation + 6.0, 26.0)
+		elevation = clampf(elevation * 0.6, 16.0, 22.0)
+	elif _active_site_id == "bohus_bagaholmen":
+		# Phase 46A: trim ~8 degrees off the citadel arc so Bohus's default
+		# Summer/Autumn key sits at a raking ~20..24 degrees across the river
+		# instead of a flat high-noon wash.
+		elevation = maxf(elevation - 8.0, 14.0)
+	# Phase 46A: Winter rides a crisp, low 13..15 degree sun. Even at the
+	# warmest hour the pale key only just clears the ridge, so it rakes long
+	# sculptural shadows across the snow, walls and frozen river banks.
+	if _visual_season == "winter":
+		elevation = clampf(elevation, 13.0, 15.0)
 	var azimuth := lerpf(10.0, 120.0, t)
 	_sun.rotation_degrees = Vector3(-elevation, azimuth, 0.0)
 
@@ -883,8 +904,16 @@ func _apply_sun_time(hour: float) -> void:
 			_environment.ambient_light_color = Color(0.64, 0.72, 0.82)
 			_environment.ambient_light_energy = lerpf(0.82, 0.90, midday)
 		else:
-			_environment.ambient_light_color = Color(0.56, 0.61, 0.67)
-			_environment.ambient_light_energy = lerpf(0.26, 0.34, midday)
+			# Phase 46A: enrich the cool sky-fill so shaded walls and snow read
+			# as Nordic blue against the warm key, instead of muddy grey.
+			match _visual_season:
+				"winter":
+					_environment.ambient_light_color = Color(0.52, 0.68, 0.95)
+				"autumn":
+					_environment.ambient_light_color = Color(0.62, 0.68, 0.80)
+				_:
+					_environment.ambient_light_color = Color(0.56, 0.70, 0.92)
+			_environment.ambient_light_energy = lerpf(0.30, 0.38, midday)
 		# Phase 29B: a 3-way Vulkan A/B diagnostic proved the peak 8.63 / 8.38
 		# look's 2.15 SSAO with 0.42 light affect and 1.15 SDFGI energy crushed
 		# the Headland's tight curtain-wall recess and foreground tree shade to
@@ -910,8 +939,12 @@ func _apply_sun_time(hour: float) -> void:
 		else:
 			_environment.ssao_intensity = 2.15
 			_environment.ssao_light_affect = 0.42
-			_environment.sdfgi_energy = 1.15
-		_environment.tonemap_exposure = lerpf(1.00, 1.06, midday)
+			# Phase 46A: healthy GI bounce (1.15 -> 1.55) so grass and sunlit
+			# stone softly fill the cool shaded faces.
+			_environment.sdfgi_energy = 1.55
+		# Phase 46A: anti-clipping exposure trim. Even the Headland close-up's
+		# sunlit Welsh sandstone stays inside AgX's shoulder.
+		_environment.tonemap_exposure = lerpf(0.92, 0.96, midday)
 		# Phase 24B: cool crisp Nordic atmospheric mist so Summer and Winter
 		# read as clear northern air rather than sepia haze. Autumn keeps a
 		# soft neutral warmth, but the golden glow now lives in the sunlight.
@@ -978,9 +1011,11 @@ func _ensure_valley_mist() -> void:
 	var visible_here := _active_site_id == "bohus_bagaholmen"
 	var winter := _visual_season == "winter"
 	# Winter: thick, dramatic drifting river steam. Summer/autumn: a delicate
-	# low mist that only softens the far bends.
-	var density := 0.028 if winter else 0.007
-	var albedo := Color(0.92, 0.95, 0.99) if winter else Color(0.96, 0.93, 0.88)
+	# low mist that only softens the far bends. Phase 46A lifts the winter
+	# density (0.028 -> 0.044) and tints it pale icy-blue (0.88, 0.93, 0.99)
+	# so the steam visibly separates the dark open channel from the snowy banks.
+	var density := 0.044 if winter else 0.007
+	var albedo := Color(0.88, 0.93, 0.99) if winter else Color(0.96, 0.93, 0.88)
 	for index in range(_valley_mist_nodes.size()):
 		var volume := _valley_mist_nodes[index]
 		if not is_instance_valid(volume):
@@ -1064,11 +1099,10 @@ func _season_grade_colors(
 			horizon = horizon.lerp(Color(0.84, 0.74, 0.62), 0.28)
 			top_color = top_color.lerp(Color(0.24, 0.40, 0.66), 0.22)
 		"winter":
-			# Phase 35B: the old 0.42 icy-blue key read as flat steel over the
-			# snow. A crisp low winter sun instead carries a faint pink-gold
-			# warmth on stone and snow while the world stays cold and clear.
-			sun_color = sun_color.lerp(Color(1.0, 0.90, 0.85), 0.24)
-			sun_color = sun_color.lerp(Color(0.90, 0.94, 1.0), 0.30)
+			# Phase 46A: a crisp, very low winter sun carries a warm pale
+			# pink-gold key (1.0, 0.84, 0.66) that rakes the snow and stone,
+			# while the cool sky-blue fill keeps every shadow cold and clear.
+			sun_color = Color(1.0, 0.84, 0.66)
 			horizon = horizon.lerp(Color(0.80, 0.86, 0.93), 0.55)
 			top_color = top_color.lerp(Color(0.30, 0.42, 0.62), 0.40)
 		"spring":
