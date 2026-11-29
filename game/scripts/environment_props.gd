@@ -95,8 +95,8 @@ const HORIZON_TERRAIN_SHADER_PATH := "res://shaders/horizon_terrain.gdshader"
 # 192 segments keep the 68 m-wide river mouths readable all the way out to
 # 920 m (the far ring spacing stays near 30 m), and 24 rings give the FBM
 # ridges enough vertices to shade as real 3D relief from the plan view.
-const HORIZON_SEGMENTS := 192
-const HORIZON_RINGS := 24
+const HORIZON_SEGMENTS := 256
+const HORIZON_RINGS := 44
 
 const PINE_TRUNK := Color(0.28, 0.18, 0.10)
 const PINE_TRUNK_LIGHT := Color(0.38, 0.25, 0.14)
@@ -238,9 +238,6 @@ var _reduced_motion := false
 ## layer keeps its material reference so a season switch re-tints the whole
 ## diorama in place instead of rebuilding meshes.
 var _season := "summer"
-var _pine_canopy_material: Material
-var _birch_canopy_material: Material
-var _broadleaf_canopy_material: Material
 var _ivy_season_material: Material
 var _shrub_season_material: Material
 var _cliff_season_material: Material
@@ -527,7 +524,7 @@ func _scatter_pines(
 		var index := rng.randi_range(0, verts.size() - 1)
 		var ground := verts[index]
 		var normal := normals[index]
-		if normal.y < min_normal_y:
+		if normal.y < min_normal_y or _on_bohus_front_crag(site_id, ground, normal):
 			continue
 		if ground.y < water_level + 1.0:
 			continue
@@ -543,14 +540,7 @@ func _scatter_pines(
 			if ground.y < water_level + 5.2 or rim_slope > 0.24:
 				continue
 		var spot := _jitter_position(rng, ground, 1.5)
-		if site_id == "coastal_headland":
-			# Phase 34B: open a sunlit 25-30 m meadow ring around the castle by
-			# clearing every wall/tower footprint by an extra 6 m.
-			if _is_excluded_margin(Vector2(spot.x, spot.z), zones, 6.0):
-				continue
-			if not _coastal_grove_accept(spot):
-				continue
-		elif _is_excluded(Vector2(spot.x, spot.z), zones):
+		if not _tree_site_accept(spot, zones, site_id):
 			continue
 		# Natural clumping: broad noise decides whether this patch is a dense
 		# stand or open meadow, so trees form drifts instead of rim rows.
@@ -606,7 +596,7 @@ func _scatter_birches(
 		var index := rng.randi_range(0, verts.size() - 1)
 		var ground := verts[index]
 		var normal := normals[index]
-		if normal.y < min_normal_y:
+		if normal.y < min_normal_y or _on_bohus_front_crag(site_id, ground, normal):
 			continue
 		if ground.y < water_level + 1.0:
 			continue
@@ -627,13 +617,7 @@ func _scatter_birches(
 			if rng.randf() < upland_skip:
 				continue
 		var spot := _jitter_position(rng, ground, 1.6)
-		if site_id == "coastal_headland":
-			# Phase 34B: +6 m open meadow ring, then gather into groves.
-			if _is_excluded_margin(Vector2(spot.x, spot.z), zones, 6.0):
-				continue
-			if not _coastal_grove_accept(spot):
-				continue
-		elif _is_excluded(Vector2(spot.x, spot.z), zones):
+		if not _tree_site_accept(spot, zones, site_id):
 			continue
 		var density := _clump_density(spot, site_id, 1.7)
 		if site_id == "coastal_headland":
@@ -690,7 +674,7 @@ func _scatter_broadleaf(
 		var index := rng.randi_range(0, verts.size() - 1)
 		var ground := verts[index]
 		var normal := normals[index]
-		if normal.y < min_normal_y:
+		if normal.y < min_normal_y or _on_bohus_front_crag(site_id, ground, normal):
 			continue
 		if ground.y < water_level + 1.0:
 			continue
@@ -711,13 +695,7 @@ func _scatter_broadleaf(
 			if rng.randf() < upland_skip:
 				continue
 		var spot := _jitter_position(rng, ground, 1.7)
-		if site_id == "coastal_headland":
-			# Phase 34B: +6 m open meadow ring, then gather into groves.
-			if _is_excluded_margin(Vector2(spot.x, spot.z), zones, 6.0):
-				continue
-			if not _coastal_grove_accept(spot):
-				continue
-		elif _is_excluded(Vector2(spot.x, spot.z), zones):
+		if not _tree_site_accept(spot, zones, site_id):
 			continue
 		var density := _clump_density(spot, site_id, 2.3)
 		if site_id == "coastal_headland":
@@ -2029,27 +2007,8 @@ func _near_zone(point: Vector2, zones: Array, reach: float) -> bool:
 	return false
 
 
-## Pull the season-owned materials off the cached scatter meshes. Tree canopies
-## live on surface 1 of the two-surface tree meshes; ivy and shrubs on surface 0.
+## Cache the seasonal ivy, shrub, and grass materials.
 func _capture_season_materials() -> void:
-	# Imported GLB crowns share one leaf-card material per species, so pointing
-	# the season slots straight at them re-tints every variant layer at once.
-	# When no GLB variant loaded, fall back to surface 1 of the procedural tree.
-	var pine_cards := _pine_card_mat != null and not _pine_meshes.is_empty()
-	var birch_cards := _birch_card_mat != null and not _birch_meshes.is_empty()
-	var broadleaf_cards := (
-		_broadleaf_card_mat != null and not _broadleaf_meshes.is_empty()
-	)
-	_pine_canopy_material = (
-		_pine_card_mat if pine_cards else _surface_material(_pine_mesh, 1)
-	)
-	_birch_canopy_material = (
-		_birch_card_mat if birch_cards else _surface_material(_birch_mesh, 1)
-	)
-	_broadleaf_canopy_material = (
-		_broadleaf_card_mat if broadleaf_cards
-		else _surface_material(_broadleaf_mesh, 1)
-	)
 	_ivy_season_material = _surface_material(_ivy_patch_mesh, 0)
 	_shrub_season_material = _surface_material(_shrub_mesh, 0)
 	# The chunked blade carpet shares one live material across every chunk, so
@@ -2118,12 +2077,12 @@ func _apply_season_tints() -> void:
 			cliff = Vector3(0.99, 1.0, 0.97)
 			horizon = Vector3(0.98, 1.06, 0.90)
 	_apply_material_season(_grass_material, grass, turf_snow, warmth)
-	_apply_material_season(_broadleaf_canopy_material, broad, crown_snow, warmth)
-	_apply_material_season(_birch_canopy_material, birch, crown_snow, warmth)
+	_apply_tree_season(_broadleaf_mesh, _broadleaf_card_mat, broad, crown_snow, warmth)
+	_apply_tree_season(_birch_mesh, _birch_card_mat, birch, crown_snow, warmth)
 	# Phase 44B: pines hold their rich dark evergreen needles through Autumn
 	# instead of turning the same orange as the deciduous crowns.
-	_apply_material_season(
-		_pine_canopy_material, pine, crown_snow * 0.9, minf(warmth, 0.08)
+	_apply_tree_season(
+		_pine_mesh, _pine_card_mat, pine, crown_snow, minf(warmth, 0.08)
 	)
 	_apply_material_season(_ivy_season_material, shrub, shrub_snow, warmth)
 	_apply_material_season(_shrub_season_material, shrub, shrub_snow, warmth)
@@ -2142,6 +2101,15 @@ func _apply_season_tints() -> void:
 	# season palette, so winter rimes them and autumn turns them warm amber.
 	_apply_material_season(_tuft_season_material, shrub, shrub_snow * 0.70, warmth)
 	_apply_material_season(_base_cobble_material, cliff, cliff_snow * 0.85, warmth)
+
+
+func _apply_tree_season(
+	procedural_mesh: ArrayMesh, cards: Material, tint: Vector3, snow: float, warmth: float
+) -> void:
+	# Near GLB variants share cards by species. Horizon bands still use the
+	# procedural mesh and need their own seasonal update even when GLBs load.
+	_apply_material_season(cards, tint, snow, warmth)
+	_apply_material_season(_surface_material(procedural_mesh, 1), tint, snow, warmth)
 
 
 func _apply_material_season(
@@ -2448,6 +2416,30 @@ func _clump_density(point: Vector3, site_id: String, salt: float) -> float:
 		# trees across the whole island and both riverbanks.
 		density = smoothstep(0.20, 0.74, density) * 0.94 + 0.04
 	return clampf(density, 0.0, 1.0)
+
+
+func _on_bohus_front_crag(site_id: String, ground: Vector3, normal: Vector3) -> bool:
+	# The hero camera looks in from +X/+Z. Beyond |z| = 74 m the opposite
+	# riverbanks begin, so their woodland can still grow on moderate slopes.
+	return (
+		site_id == "bohus_bagaholmen" and absf(ground.z) < 74.0
+		and normal.y < 0.62 and normal.x + normal.z > 0.0
+	)
+
+
+func _tree_site_accept(spot: Vector3, zones: Array, site_id: String) -> bool:
+	var point := Vector2(spot.x, spot.z)
+	if site_id == "coastal_headland":
+		# Reserve the winding walk and the foreground view toward the gatehouse
+		# from the south-east. The wider view corridor allows for crown overhang.
+		return (
+			not _is_excluded_margin(point, zones, 6.0)
+			and _coastal_grove_accept(spot)
+			and _coastal_footpath_distance(point) >= 4.5
+			and _distance_squared_to_segment(point, Vector2(4.0, 0.0), Vector2(27.0, 35.0)) >= 49.0
+		)
+	var margin := 1.5 if site_id == "lake_island" else 0.0
+	return not _is_excluded_margin(point, zones, margin)
 
 
 ## Phase 34B: deterministic multi-grove mask for the coastal headland. The
@@ -4090,15 +4082,13 @@ func _build_horizon_ring(
 	var base_inner := _horizon_inner_radius(site_id)
 
 	var points: Array = []
-	var normals: Array = []
-	var colors: Array = []
+	var ridges: Array = []
 	var seaward: Array = []
 	for ring in range(HORIZON_RINGS + 1):
 		var t := float(ring) / float(HORIZON_RINGS)
 		# More rings close to the playable site, fewer out in the fog.
-		var row_points: Array = []
-		var row_normals: Array = []
-		var row_colors: Array = []
+		var row_points := PackedVector3Array()
+		var row_ridges := PackedFloat32Array()
 		var row_sea: Array = []
 		for seg in range(HORIZON_SEGMENTS):
 			var angle := TAU * float(seg) / float(HORIZON_SEGMENTS)
@@ -4131,47 +4121,52 @@ func _build_horizon_ring(
 			var height := _horizon_terrain_height(
 				x, z, ridge, t, site_id, water_level
 			)
-			# Sample neighbouring heights so the ring is shaded by its true
-			# 3D relief, not a flat upward normal that turned every hill into
-			# an untextured green sheet.
-			var ridge_dx := _horizon_fbm3(x + 3.0, z, seed_value)
-			var ridge_dz := _horizon_fbm3(x, z + 3.0, seed_value)
-			var height_dx := _horizon_terrain_height(
-				x + 3.0, z, ridge_dx, t, site_id, water_level
-			)
-			var height_dz := _horizon_terrain_height(
-				x, z + 3.0, ridge_dz, t, site_id, water_level
-			)
-			if coastal and not is_sea:
+			if coastal:
 				# Ease the landward hills down beneath the water at the cut so
 				# the open ring edge is never a visible cliff.
 				var land_fade := smoothstep(0.0, 0.34, -ocean_align)
 				height = lerpf(water_level - 9.0, height, land_fade)
-				height_dx = lerpf(water_level - 9.0, height_dx, land_fade)
-				height_dz = lerpf(water_level - 9.0, height_dz, land_fade)
-			var normal := Vector3(
-				height - height_dx, 3.0, height - height_dz
-			).normalized()
 			row_points.append(Vector3(x, height, z))
-			row_normals.append(normal)
-			row_colors.append(
-				_horizon_color(ridge, height, water_level, normal, t, is_sea)
-			)
+			row_ridges.append(ridge)
 			row_sea.append(is_sea)
 		points.append(row_points)
+		ridges.append(row_ridges)
+		seaward.append(row_sea)
+
+	# Differentiate the sampled heightfield along the angular and radial axes.
+	# Each triangle shares these vertex normals, including at the angular seam.
+	var normals: Array = []
+	var colors: Array = []
+	for ring in range(HORIZON_RINGS + 1):
+		var t := float(ring) / float(HORIZON_RINGS)
+		var row_points: PackedVector3Array = points[ring]
+		var inner_points: PackedVector3Array = points[maxi(ring - 1, 0)]
+		var outer_points: PackedVector3Array = points[mini(ring + 1, HORIZON_RINGS)]
+		var row_ridges: PackedFloat32Array = ridges[ring]
+		var row_normals := PackedVector3Array()
+		var row_colors := PackedColorArray()
+		for seg in range(HORIZON_SEGMENTS):
+			var prev := (seg + HORIZON_SEGMENTS - 1) % HORIZON_SEGMENTS
+			var next := (seg + 1) % HORIZON_SEGMENTS
+			var angular := row_points[next] - row_points[prev]
+			var radial := outer_points[seg] - inner_points[seg]
+			var normal := angular.cross(radial).normalized()
+			row_normals.append(normal)
+			row_colors.append(_horizon_color(
+				row_ridges[seg], row_points[seg].y, water_level, normal, t, seaward[ring][seg]
+			))
 		normals.append(row_normals)
 		colors.append(row_colors)
-		seaward.append(row_sea)
 
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for ring in range(HORIZON_RINGS):
-		var row0_points: Array = points[ring]
-		var row1_points: Array = points[ring + 1]
-		var row0_normals: Array = normals[ring]
-		var row1_normals: Array = normals[ring + 1]
-		var row0_colors: Array = colors[ring]
-		var row1_colors: Array = colors[ring + 1]
+		var row0_points: PackedVector3Array = points[ring]
+		var row1_points: PackedVector3Array = points[ring + 1]
+		var row0_normals: PackedVector3Array = normals[ring]
+		var row1_normals: PackedVector3Array = normals[ring + 1]
+		var row0_colors: PackedColorArray = colors[ring]
+		var row1_colors: PackedColorArray = colors[ring + 1]
 		var row0_sea: Array = seaward[ring]
 		var row1_sea: Array = seaward[ring + 1]
 		for seg in range(HORIZON_SEGMENTS):
@@ -4200,6 +4195,7 @@ func _build_horizon_ring(
 
 	var instance := MeshInstance3D.new()
 	instance.name = "HorizonRing"
+	st.index()
 	instance.mesh = st.commit()
 	_horizon_season_material = _make_horizon_material()
 	instance.material_override = _horizon_season_material

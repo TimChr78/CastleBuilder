@@ -872,7 +872,7 @@ void fragment() {
 		float snow_ny = clamp(n.y, 0.0, 1.0);
 		float snow_up = smoothstep(snow_edge - 0.08, snow_edge + 0.18, snow_ny);
 		float snow_alt = smoothstep(shore_height + 0.05, shore_height + 0.30, wp.y);
-		float drift = 0.90 + 0.10 * snow_field;
+		float drift = 0.97 + 0.03 * snow_field;
 		snow_mask = clamp(snow_up * snow_alt * drift * snow_cover, 0.0, 1.0);
 		// Hard floor: above shore + 0.1 m the ground is snow-covered regardless
 		// of slope, so no terrain face — not even a near-vertical crag or the
@@ -880,7 +880,7 @@ void fragment() {
 		// bare triangle under a white plateau. Wind streaks below keep it from
 		// reading as a flat white cut-out.
 		float ground_floor = smoothstep(shore_height + 0.10, shore_height + 0.45, wp.y);
-		snow_mask = max(snow_mask, ground_floor * 0.80 * snow_cover);
+		snow_mask = max(snow_mask, ground_floor * 0.90 * snow_cover);
 		// Wind-blown streaks: along the prevailing wind snow thins on the
 		// steepest faces and gathers in the lee.
 		float streak_band = 1.0 - smoothstep(0.30, 0.60, snow_ny);
@@ -891,10 +891,10 @@ void fragment() {
 		) + vec2(9.4, 2.1));
 		snow_mask *= mix(1.0, 0.84 + 0.20 * streak, streak_band);
 		// The floor is applied AFTER the streaks, so even the wind-scoured
-		// faces still hold >= 0.72 snow_mask once snow_cover is high.
-		snow_mask = max(snow_mask, ground_floor * 0.80 * snow_cover);
+		// faces still hold >= 0.90 snow_mask once snow_cover is high.
+		snow_mask = max(snow_mask, ground_floor * 0.90 * snow_cover);
 		snow_mask = clamp(snow_mask, 0.0, 1.0);
-		albedo = mix(albedo, vec3(0.90, 0.93, 0.97), snow_mask);
+		albedo = mix(albedo, vec3(0.93, 0.95, 0.98), snow_mask);
 
 		// Winter riverbanks: un-snowed low ground goes cold wet dark earth /
 		// frosted slate so Summer green strips never survive on the banks.
@@ -926,7 +926,7 @@ void fragment() {
 		float dust = 0.42 * snow_cover * smoothstep(0.10, 0.45, snow_ny)
 			* smoothstep(shore_height + 0.55, shore_height + 4.0, wp.y)
 			* (0.55 + 0.45 * snow_field);
-		albedo = mix(albedo, vec3(0.86, 0.90, 0.95), dust);
+		albedo = mix(albedo, vec3(0.88, 0.91, 0.96), dust * (1.0 - snow_mask));
 		// Phase 44A: wind-blown rime veil on the steepest terrain faces (down to
 		// true vertical) so no crag or approach ramp can remain a glaring bare
 		// grey/brown triangle under the white plateau. Thinner than the flat
@@ -934,7 +934,7 @@ void fragment() {
 		float crag_rime = 0.60 * snow_cover
 			* smoothstep(shore_height + 0.45, shore_height + 3.0, wp.y)
 			* (0.60 + 0.40 * snow_field);
-		albedo = mix(albedo, vec3(0.86, 0.90, 0.95), crag_rime);
+		albedo = mix(albedo, vec3(0.88, 0.91, 0.96), crag_rime * (1.0 - snow_mask));
 	}
 
 	// --- Phase 38B: narrow wet darkened shoreline band --------------------

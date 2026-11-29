@@ -232,6 +232,28 @@ void fragment() {
 	// of floating as separate pale blocks.
 	albedo *= mix(0.84, 1.0, smoothstep(-0.10, 0.45, n.y));
 
+	float above_water = wp.y - water_level;
+	// A wave-washed core gives way to dry granite over the top of the band.
+	float wet = 1.0 - smoothstep(0.35, 1.10, above_water);
+	albedo *= mix(1.0, 0.55, wet);
+
+	// Pale coastal lichen clusters on exposed upper faces above the splash zone.
+	float fleck = fbm2(wp.xz * 3.4 + wp.y * vec2(2.7, -1.8));
+	float lichen_speckle = smoothstep(0.59, 0.77, fleck)
+		* smoothstep(0.15, 0.65, n.y) * smoothstep(1.10, 3.0, above_water)
+		* (1.0 - smoothstep(0.08, 0.40, length(fwidth(wp))));
+	albedo = mix(albedo, vec3(0.40, 0.45, 0.36), lichen_speckle * 0.36);
+
+	// Keep the baked shade legible where wet rock and texture crevices already
+	// lower the albedo. Forward+ shades in linear space.
+	vec3 vertex_tint = mix(vec3(1.0), COLOR.rgb, 0.58);
+#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
+	vec3 tint = vertex_tint;
+#else
+	vec3 tint = pow(max(vertex_tint, vec3(0.0)), vec3(2.2));
+#endif
+	albedo *= tint;
+
 	// Winter snow on flat cliff ledges and slab tops: thick crisp white snow
 	// shelves catch on every upward-facing ledge of the outcrop.
 	float snow_mask = 0.0;
@@ -244,25 +266,10 @@ void fragment() {
 		float snow_patch = smoothstep(0.24, 0.66, fbm2(wp.xz * 0.34 + vec2(3.7, 9.1)));
 		float snow_edge = fbm2(wp.xz * 1.15 + vec2(11.3, 4.2));
 		float snow_up = smoothstep(0.46, 0.82, n.y + (snow_edge - 0.5) * 0.20);
-		snow_mask = clamp(snow_up * mix(0.18, 1.0, snow_patch) * snow_cover * 0.90, 0.0, 1.0);
-		albedo = mix(albedo, vec3(0.90, 0.93, 0.97), snow_mask);
+		snow_mask = clamp(snow_up * mix(0.18, 1.0, snow_patch) * snow_cover * (1.0 - wet), 0.0, 1.0);
+		albedo = mix(albedo, vec3(0.93, 0.95, 0.98), snow_mask);
 	}
 
-	// Wet dark shoreline sheen: the lowest ~2.2 m of rock above the waterline
-	// darkens and glosses over as sea-lapped granite.
-	float wet_t = smoothstep(water_level - 0.3, water_level + 2.2, wp.y);
-	albedo *= mix(0.48, 1.0, wet_t);
-	float wet = 1.0 - wet_t;
-
-	// Keep the baked shade legible where wet rock and texture crevices already
-	// lower the albedo. Forward+ shades in linear space.
-	vec3 vertex_tint = mix(vec3(1.0), COLOR.rgb, 0.58);
-#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
-	vec3 tint = vertex_tint;
-#else
-	vec3 tint = pow(max(vertex_tint, vec3(0.0)), vec3(2.2));
-#endif
-	albedo = clamp(albedo * tint, vec3(0.0), vec3(1.0));
 	ALBEDO = albedo;
 
 	float roughness = mix(0.86, 0.92, top_moss);

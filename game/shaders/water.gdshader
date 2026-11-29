@@ -315,10 +315,10 @@ void fragment() {
 	if (winter_factor > 0.01) {
 		// Phase 38B: irregular, broken, feathered ice shelf. Low-frequency
 		// world-space noise swings its width between 0 m (exposed rocky points)
-		// and 3.8 m (sheltered coves); the old even-width rim is gone. A soft
+		// and 4.2 m (sheltered coves); the old even-width rim is gone. A soft
 		// blue-grey gradient feathers the outer edge into the dark winter water.
 		float shelf_field = fbm2(p * 0.055 + vec2(2.7, 8.9));
-		float shelf_w = 3.8 * smoothstep(0.32, 0.76, shelf_field);
+		float shelf_w = 4.2 * smoothstep(0.32, 0.76, shelf_field);
 		float shelf_noise = (fbm2(p * 0.24 + vec2(3.1, 7.7)) - 0.5) * 1.4;
 		float shelf_d = d_noisy + shelf_noise * 0.85;
 		float shore_ice = 1.0 - smoothstep(shelf_w * 0.30, shelf_w + 0.06, shelf_d);
@@ -329,6 +329,12 @@ void fragment() {
 			vec3(0.74, 0.80, 0.86),
 			smoothstep(0.10, 0.85, shelf_inner)
 		);
+
+		// A broken frost line sits inside the shelf along the shallow bank.
+		float frost_breaks = smoothstep(0.35, 0.66, fbm2(p * 0.42 + vec2(5.4, 2.2)));
+		float frost_rim = (1.0 - smoothstep(0.06, 0.45, water_depth))
+			* frost_breaks * shore_ice;
+		shelf_col = mix(shelf_col, vec3(0.87, 0.92, 0.96), frost_rim * 0.6);
 
 		// Phase 38B: drifting floe density cut ~65% (far higher threshold) and
 		// biased into calm water near the banks, so no scattered cow-spots dot
@@ -349,7 +355,7 @@ void fragment() {
 
 		float floe_sel = clamp(floe_ice / max(max(shore_ice, floe_ice), 1e-4), 0.0, 1.0);
 		ice_col = mix(shelf_col, floe_col, floe_sel);
-		ice_mask = clamp(max(shore_ice * 0.88, floe_ice), 0.0, 1.0) * winter_factor;
+		ice_mask = clamp(max(shore_ice * 0.93, floe_ice), 0.0, 1.0) * winter_factor;
 	}
 
 	// --- Phase 42B: open-water wind streaks --------------------------------

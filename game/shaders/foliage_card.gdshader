@@ -11,8 +11,7 @@
 //   r = baked crown-depth ambient occlusion (0 = deep interior, 1 = sunlit rim)
 //   g = tip sway weight, so only the outer leaf tips flutter
 //   b = per-card hue/value jitter seed
-// MultiMesh multiplies its per-instance tint into the same COLOR stream, so a
-// single varying still carries the whole forest palette.
+// The instance position drives the whole-tree palette independently.
 //
 // Seasonal uniforms (`season_tint`, `snow_cover`, `autumn_warmth`,
 // `wind_strength`, `alpha_scissor`) are the same names `environment_props.gd`
@@ -49,12 +48,6 @@ varying float v_card_jitter;
 float hash12(vec2 p) {
 	vec3 p3 = fract(vec3(p.xyx) * 0.1031);
 	p3 += dot(p3, p3.yzx + 33.33);
-	return fract((p3.x + p3.y) * p3.z);
-}
-
-float hash13(vec3 p) {
-	vec3 p3 = fract(p * 0.1031);
-	p3 += dot(p3, p3.zyx + 31.32);
 	return fract((p3.x + p3.y) * p3.z);
 }
 
@@ -129,15 +122,12 @@ void fragment() {
 	// palette shift below.
 	float leaf_luma = dot(tex.rgb, vec3(0.2126, 0.7152, 0.0722));
 
-	// Per-tree ±15% natural hue/value spread. Neighbouring crowns of the same
-	// species read as individuals while each tree stays perfectly stable.
+	// Whole-tree chlorophyll tint and small brightness differences between cards.
 	float tree_hash = hash12(floor(v_root_xz * 0.25));
 	float card_hash = hash12(vec2(v_card_jitter * 37.1, tree_hash * 91.7));
-	float hue = (tree_hash - 0.5) * 0.30;             // ±0.15 hue drift
-	float value = 1.0 + (tree_hash - 0.5) * 0.30       // ±15% per-tree value
-		+ (card_hash - 0.5) * 0.08;                    // subtle per-card jitter
-	// Nudge red/blue in opposition for an olive↔emerald↔bronze hue drift.
-	vec3 hue_tint = vec3(1.0 + hue * 0.55, 1.0 + hue * 0.10, 1.0 - hue * 0.55);
+	float hue = (tree_hash - 0.5) * 0.14;
+	float value = 1.0 + (tree_hash - 0.5) * 0.24 + (card_hash - 0.5) * 0.10;
+	vec3 hue_tint = vec3(1.0 + hue * 0.16, 1.0 + hue * 0.08, 1.0 - hue * 0.12);
 	albedo *= hue_tint * value;
 
 	// Phase 44B: species-true Autumn. A per-tree hash picks one of three muted
@@ -159,23 +149,20 @@ void fragment() {
 		albedo = mix(albedo, autumn_tinted, autumn_warmth * 0.88);
 	}
 
-	// Phase 44B: Nordic Winter. Cool and deepen exposed evergreen foliage, then
-	// feather crisp cool-white snow onto upward-facing cards only, so dark
-	// green/brown boughs show underneath and the crown never becomes a white
-	// cotton ball.
+	// Baked crown AO shades the leaves beneath the snow.
+	albedo *= mix(0.38, 1.0, clamp(v_ao, 0.0, 1.0));
+
+	// Use the face pitch as well as the authored crown normal so snow settles
+	// onto inclined cards on the top of the crown, clear of the underside.
+	vec3 face_normal = normalize(cross(dFdx(wp), dFdy(wp)));
 	if (snow_cover > 0.001) {
-		// Cool, slightly darker winter needles.
 		albedo = mix(albedo, albedo * vec3(0.72, 0.82, 0.90), snow_cover * 0.55);
 		float fine = fbm2(wp.xz * 6.3 + vec2(1.7, 9.1));
-		float snow_mask = smoothstep(0.15, 0.78, wn.y)
-			* (0.45 + 0.55 * fine) * snow_cover;
-		snow_mask = clamp(snow_mask, 0.0, 1.0);
-		vec3 cool_snow = vec3(0.84, 0.88, 0.93);
-		albedo = mix(albedo, cool_snow, snow_mask);
+		float snow_mask = smoothstep(0.04, 0.59, wn.y)
+			* smoothstep(0.18, 0.65, abs(face_normal.y))
+			* mix(0.64, 1.0, smoothstep(0.15, 0.57, fine)) * snow_cover;
+		albedo = mix(albedo, vec3(0.90, 0.93, 0.97), snow_mask);
 	}
-
-	// Baked crown-depth AO: deep interior shade, bright sunlit rim.
-	albedo *= mix(0.38, 1.0, clamp(v_ao, 0.0, 1.0));
 
 	ALBEDO = clamp(albedo, vec3(0.0), vec3(1.0));
 

@@ -20,11 +20,12 @@ const WATER_SHADER := preload("res://shaders/water.gdshader")
 ## Painterly cloud sky. Loaded defensively in `_setup_environment()` so a fresh
 ## checkout or a parallel edit still falls back to ProceduralSkyMaterial.
 const SKY_CLOUDS_SHADER_PATH := "res://shaders/sky_clouds.gdshader"
-# Scene-linear equator colors from generate_hdr_skies.py, shared by fog and water.
+# Scene-linear equator colors measured from our CC0 Poly Haven puresky EXR HDRIs
+# (sunflowers_puresky, kloppenheim_06_puresky, evening_road_01_puresky), shared by fog & water.
 const HDR_SKIES := {
-	"summer": ["res://assets/textures/sky_summer_golden.exr", Color(0.64, 0.56, 0.46)],
-	"autumn": ["res://assets/textures/sky_autumn_amber.exr", Color(0.71, 0.50, 0.34)],
-	"winter": ["res://assets/textures/sky_winter_nordic.exr", Color(0.74, 0.66, 0.58)],
+	"summer": ["res://assets/textures/sky_summer_golden.exr", Color(0.41, 0.46, 0.44)],
+	"autumn": ["res://assets/textures/sky_autumn_amber.exr", Color(0.76, 0.68, 0.58)],
+	"winter": ["res://assets/textures/sky_winter_nordic.exr", Color(0.74, 0.84, 0.90)],
 }
 const ORBIT_CAMERA_SCRIPT := preload("res://scripts/orbit_camera.gd")
 const DEBUG_HUD_SCRIPT := preload("res://scripts/debug_hud.gd")

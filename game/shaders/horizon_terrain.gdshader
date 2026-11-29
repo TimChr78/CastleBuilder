@@ -90,7 +90,6 @@ void vertex() {
 void fragment() {
 	vec3 wp = v_world_pos;
 	vec3 n = normalize(v_world_normal);
-	// Phase 44C: camera distance is needed early for facet-blend and haze gates.
 	float cam_dist = length(CAMERA_POSITION_WORLD - wp);
 
 	// HorizonRing vertex colors are authored in sRGB. Forward+ shades in
@@ -148,22 +147,19 @@ void fragment() {
 	vec3 vf = voronoi_fields(wp.xz * vec2(0.0065, 0.024) + field_warp * 0.55);
 	float edge_dist = vf.y;
 	float cell_id = vf.z;
-	// Phase 29A: crisp THIN dark hedgerow lines. The Phase 28A 0.025..0.115
-	// band read as a wide blurred grey seam over the parcels, which is what
-	// made the fields look like cracked mud; a tight band keeps a readable
-	// hedge without smearing the field colours together.
-	float hedge = 1.0 - smoothstep(0.012, 0.048, edge_dist);
-	// Phase 42B: a wider, organic soft dark-green hedgerow/treeline strip under
-	// the crisp hedge line, so the parcels read as hedged Nordic/European
-	// countryside instead of flat CAD polygons. A band-limited noise breaks the
-	// strip edge so it feathers like real scrubby hedgerows.
+	// A narrow parcel boundary and a broken shoulder for hedge growth.
+	float edge_px = fwidth(edge_dist);
+	float hedge_aa = clamp(edge_px * 0.5, 0.005, 0.045);
+	float hedge = 1.0 - smoothstep(0.026 - hedge_aa, 0.026 + hedge_aa, edge_dist);
+	hedge *= 1.0 - smoothstep(0.055, 0.13, edge_px);
 	float hedge_noise_vis = 1.0 - smoothstep(0.10, 0.45, px * 0.09);
 	float hedge_noise = mix(0.55, fbm2(wp.xz * 0.09 + vec2(13.7, 6.1)), hedge_noise_vis);
-	// Phase 44C: thicker, organic-width treeline strip whose edge is broken by
-	// the low-frequency hedge noise so it feathers like real scrubby hedgerows.
-	float hedge_w = 0.060 + 0.090 * hedge_noise;
-	float hedge_soft = 1.0 - smoothstep(hedge_w * 0.50, hedge_w, edge_dist);
-	hedge_soft = smoothstep(0.14, 0.84, hedge_soft);
+	float hedge_w = mix(0.045, 0.080, hedge_noise);
+	float hedge_soft = 1.0 - smoothstep(hedge_w * 0.45, hedge_w + hedge_aa, edge_dist);
+	hedge_soft *= 1.0 - smoothstep(5.0, 18.0, px);
+	// Wetter boundaries carry hedges, with occasional grey stone-wall runs.
+	float stone_wall = smoothstep(0.57, 0.70, fbm2(wp.xz * 0.018 + vec2(8.5, 3.0)));
+	vec3 hedge_col = mix(vec3(0.012, 0.030, 0.009), vec3(0.065, 0.073, 0.058), stone_wall);
 	float is_woodland = step(cell_id, 0.22);
 	float parcel_var = fract(cell_id * 17.31);
 	float slope_rock = smoothstep(0.06, 0.30, 1.0 - n.y);
@@ -202,12 +198,10 @@ void fragment() {
 		fbm2(wp.xz * 0.031 + vec2(parcel_var * 17.0, parcel_var * 9.0)), moist_vis);
 	vec3 summer_crop_var = summer_crop
 		* (1.0 + (soil_var - 0.5) * 0.30 + (moisture - 0.5) * 0.14);
-	albedo = mix(albedo, summer_crop_var, summer_w * 0.66);
+	albedo = mix(albedo, summer_crop_var, summer_w * 0.76);
 	albedo = mix(albedo, vec3(0.020, 0.052, 0.016), summer_w * 0.78 * is_woodland);
-	// Phase 29A: crisp dark-green hedgerow centre line.
-	albedo = mix(albedo, vec3(0.012, 0.032, 0.009), summer_w * 0.76 * hedge);
-	// Phase 44C: thick, soft, dark mossy-green treeline hedgerow shoulders.
-	albedo = mix(albedo, vec3(0.045, 0.075, 0.035), summer_w * 0.42 * hedge_soft);
+	albedo = mix(albedo, vec3(0.027, 0.052, 0.021), summer_w * 0.34 * hedge_soft);
+	albedo = mix(albedo, hedge_col, summer_w * 0.86 * hedge);
 
 	// --- Phase 37A: per-field ploughed/mown furrow stripes -------------------
 	// Each Voronoi parcel gets its own deterministic orientation so neighbouring
@@ -215,14 +209,20 @@ void fragment() {
 	// fine stripe is band-limited by the pixel footprint so the plan and hero
 	// views never shimmer, and it is suppressed on woodland parcels and mostly
 	// buried under Winter snow.
-	float px_f = length(fwidth(wp));
-	float furrow_fade = 1.0 - smoothstep(0.8, 3.8, px_f);
+	float furrow_fade = 1.0 - smoothstep(0.8, 3.8, px);
 	float f_ang = cell_id * 6.28318;
 	float cs = cos(f_ang);
 	float sn = sin(f_ang);
 	float furrow_coord = (cs * wp.x - sn * wp.z) * 0.85 + fbm2(wp.xz * 0.03) * 1.4;
 	float furrow = 0.5 + 0.5 * sin(furrow_coord);
 	albedo *= mix(1.0, 0.88 + 0.22 * furrow, field_open_w * furrow_fade * (1.0 - is_woodland) * (1.0 - snow_cover * 0.65));
+
+	// Directional soil clods break up the regular furrows at closer distances.
+	vec2 grain_uv = vec2(cs * wp.x - sn * wp.z, sn * wp.x + cs * wp.z);
+	float grain = fbm2(grain_uv * vec2(0.76, 0.24));
+	float grain_w = field_open_w * (1.0 - is_woodland) * (1.0 - snow_cover)
+		* (1.0 - hedge_soft) * (1.0 - smoothstep(0.22, 1.10, px));
+	albedo *= 1.0 + (grain - 0.5) * 0.18 * grain_w;
 
 	// --- Phase 42B: macro crop/meadow relief -------------------------------
 	// Gentle rolling micro-undulation plus the directional per-field furrow
@@ -390,10 +390,10 @@ void fragment() {
 	// poking through, never blotchy camouflage patches.
 	if (snow_cover > 0.001) {
 		float snow_field = fbm2(wp.xz * 0.020 + vec2(11.0, 4.0));
-		float snow_up = smoothstep(0.48, 0.84, n.y);
-		float snow_alt = smoothstep(0.8, 12.0, wp.y);
+		float snow_up = smoothstep(0.45, 0.80, n.y);
+		float snow_alt = smoothstep(0.8, 8.5, wp.y);
 		float snow = clamp(
-			snow_up * snow_alt * (0.74 + 0.26 * snow_field) * snow_cover,
+			snow_up * snow_alt * (0.94 + 0.06 * snow_field) * snow_cover,
 			0.0, 1.0
 		);
 		// Phase 19B: break the flat white plateau — dark Nordic pine belts and
@@ -403,7 +403,7 @@ void fragment() {
 		snow *= 1.0 - ridge_rock * 0.65;
 		// Phase 20B: stronger pine-belt / bare-ridge contrast so Winter reads as
 		// unmistakable dark forest belts and exposed slate instead of white wall.
-		snow *= mix(1.0, 0.45, max(woodland, macro_forest) * 0.75);
+		snow *= mix(1.0, 0.45, max(woodland * is_woodland, macro_forest) * 0.62);
 		// Phase 27A: the Voronoi woodland copses carve dark spruce blocks through
 		// the snow blanket so the Winter hills carry real landform depth instead
 		// of one flat white sheet.
@@ -419,8 +419,8 @@ void fragment() {
 		// hills read as sculptural icy drifts instead of isolated flat grey
 		// polygons or cracked dry ground.
 		vec3 snow_col = mix(
-			vec3(0.56, 0.70, 0.88),
-			vec3(0.93, 0.96, 0.99),
+			vec3(0.88, 0.91, 0.96),
+			vec3(0.94, 0.96, 0.98),
 			clamp(n.y * 0.65 + 0.35 * fbm2(wp.xz * 0.014), 0.0, 1.0)
 		);
 		albedo = mix(albedo, snow_col, snow);
@@ -462,7 +462,7 @@ void fragment() {
 			);
 			float drift_band = smoothstep(0.34, 0.74, drift);
 			vec3 drift_col = mix(
-				vec3(0.76, 0.82, 0.90),
+				vec3(0.85, 0.89, 0.94),
 				vec3(0.92, 0.94, 0.97),
 				drift_band
 			);
@@ -496,36 +496,26 @@ void fragment() {
 	}
 
 	// --- Phase 44C: drifting cloud shadows over the far countryside ----------
-	// A broad, low-frequency (~220 m) field rakes sweeping sunlit/shaded bands
-	// across the distant fields and Winter hills, darkening sunlit ground by
-	// ~28% and adding enormous photorealistic aerial depth. It is gated above
-	// the near plan view so the valley floor stays readable.
+	// Broad cloud shadows retain their blue tint over snow.
 	float cloud_sh = smoothstep(0.36, 0.66, fbm2(wp.xz * 0.0045 + vec2(3.1, 7.4)));
 	cloud_sh *= smoothstep(15.0, 80.0, cam_dist);
-	albedo *= 1.0 - cloud_sh * 0.28;
-	// Winter cloud-shadowed snow tints toward cool Nordic sky-blue instead of
-	// merely turning grey, as if reflecting the winter sky above.
-	albedo = mix(albedo, vec3(0.68, 0.76, 0.88), cloud_sh * snow_cover * 0.34);
+	albedo *= 1.0 - cloud_sh * mix(0.28, 0.08, snow_cover);
+	albedo = mix(albedo, albedo * vec3(0.92, 0.96, 1.0), cloud_sh * snow_cover);
 
-	// --- Phase 44C: stronger reference-matched cool blue-slate aerial haze ---
-	// Soft atmospheric depth fade opens at 280 m and completes by 1350 m,
-	// losing saturation and contrast gently toward a cool misty Nordic
-	// horizon so the far countryside dissolves into the sky instead of
-	// looking sharp and pasted-on.
-	float aerial = smoothstep(280.0, 1350.0, cam_dist);
-	aerial = pow(aerial, 1.05);
+	// Build cool aerial perspective across the visible ridges beyond 300 m.
+	float aerial = smoothstep(300.0, 980.0, cam_dist);
 	// Low valleys gather a little more mist than high exposed hill crests.
-	float h_weight = 1.0 - smoothstep(4.0, 48.0, wp.y) * 0.28;
+	float h_weight = 1.0 - smoothstep(4.0, 48.0, wp.y) * 0.19;
 	float aerial_mix = clamp(aerial * h_weight, 0.0, 0.86);
 	// Season-matched cool Nordic horizon tones: Summer blue-slate, muted
 	// grey-blue Autumn, pale icy Winter mist.
-	vec3 aerial_summer = vec3(0.28, 0.36, 0.48);
+	vec3 aerial_summer = vec3(0.26, 0.37, 0.53);
 	vec3 aerial_autumn = vec3(0.34, 0.36, 0.40);
-	vec3 aerial_winter = vec3(0.64, 0.70, 0.78);
+	vec3 aerial_winter = vec3(0.74, 0.81, 0.90);
 	vec3 aerial_col = mix(aerial_summer, aerial_autumn,
 		clamp(autumn_warmth, 0.0, 1.0) * (1.0 - clamp(snow_cover, 0.0, 1.0)));
 	aerial_col = mix(aerial_col, aerial_winter, clamp(snow_cover, 0.0, 1.0));
-	albedo = mix(albedo, aerial_col, aerial_mix * 0.80);
+	albedo = mix(albedo, aerial_col, aerial_mix * 0.86);
 	// A last whisper-thin mist wash on the farthest ridges so they melt fully
 	// into the horizon band.
 	float far_haze = smoothstep(900.0, 1500.0, cam_dist);
@@ -539,27 +529,6 @@ void fragment() {
 	// Phase 42B: apply the band-limited macro crop/meadow relief and hedgerow
 	// crown to the shading normal so the golden-hour sun models it.
 	n = normalize(n + relief_n);
-	// Phase 44C: kill faceted polygon shading on the large distant triangles.
-	// Build a smooth analytic rolling-hill normal from two multi-scale fbm
-	// fields and softly blend it into the interpolated mesh normal, so far
-	// fields read as continuous undulating landform, not a low-poly sheet.
-	float hill_vis_a = 1.0 - smoothstep(0.10, 0.45, px * 0.018);
-	float hill_vis_b = 1.0 - smoothstep(0.10, 0.45, px * 0.055);
-	vec2 hill_pa = wp.xz * 0.018;
-	vec2 hill_pb = wp.xz * 0.055;
-	float ha0 = mix(0.5, fbm2(hill_pa), hill_vis_a);
-	float hax = mix(0.5, fbm2(hill_pa + vec2(0.06, 0.0)), hill_vis_a);
-	float haz = mix(0.5, fbm2(hill_pa + vec2(0.0, 0.06)), hill_vis_a);
-	float hb0 = mix(0.5, fbm2(hill_pb), hill_vis_b);
-	float hbx = mix(0.5, fbm2(hill_pb + vec2(0.06, 0.0)), hill_vis_b);
-	float hbz = mix(0.5, fbm2(hill_pb + vec2(0.0, 0.06)), hill_vis_b);
-	vec3 hill_n = normalize(vec3(
-		(ha0 - hax) * 5.0 + (hb0 - hbx) * 2.4,
-		1.0,
-		(ha0 - haz) * 5.0 + (hb0 - hbz) * 2.4
-	));
-	float facet_w = smoothstep(22.0, 160.0, cam_dist) * 0.82;
-	n = normalize(mix(n, hill_n, facet_w));
 	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
 
 	// Matte landscape PBR: fully rough ground with a faint dielectric sheen.

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Keepwright deterministic botanical tree generator (Blender 5.3).
 
-Builds nine real branching trees (three Nordic oak, three Scots pine, three
+Builds nine real branching trees (three Nordic oak, two Norway spruce, one Scots pine, three
 silver birch) as single merged meshes with exactly two material slots:
 
     slot 0 "Bark"    -- tapered, root-flared branch tubes
@@ -26,12 +26,11 @@ from __future__ import annotations
 
 import math
 import os
-import sys
 
 import bpy
 from mathutils import Quaternion, Vector
 
-OUT_DIR = "/home/tim/CastleBuilder/game/assets/models/trees"
+OUT_DIR = os.path.join(os.path.dirname(__file__), "../../game/assets/models/trees")
 
 TAU = math.pi * 2.0
 MASK64 = (1 << 64) - 1
@@ -146,7 +145,6 @@ def add_tube(
     ring_ids: list[list[int]] = []
     ring_v: list[float] = []
     arc = 0.0
-    prev_t = nvec(points[1] - points[0])
 
     for i, p in enumerate(points):
         if i == 0:
@@ -257,7 +255,6 @@ def add_leaf_card(
     jitter: float,
     rng: RNG,
     tree_height: float,
-    horizontal_bias: float = 0.0,
     deep_card: bool = False,
 ) -> None:
     """Six-vertex V-folded leaf card with authored AO / sway / jitter."""
@@ -268,10 +265,6 @@ def add_leaf_card(
     q = Quaternion(n, rng.uniform(0.0, TAU))
     u = nvec(q @ u)
     v = nvec(q @ v)
-    # Horizontal-bias cards (pines) lie flatter than broadleaf cards.
-    if horizontal_bias > 0.0 and v.z < 0.0:
-        v = -v
-        u = -u
 
     hu = width * 0.5
     hv = height * 0.5
@@ -343,7 +336,6 @@ def curved_branch(
     step = length / segments
     p = start.copy()
     for i in range(segments):
-        t = (i + 0.5) / segments
         nudge = Vector(
             (
                 rng.uniform(-jitter, jitter),
@@ -398,29 +390,16 @@ def scatter_cards(
     clusters: list[tuple[Vector, float]],
     card_count: int,
     width_range: tuple[float, float],
-    height_ratio: tuple[float, float],
+    height_range: tuple[float, float],
     crown_radius: float,
     rng: RNG,
     flatness: float,
     horizontal_bias: float,
     shell_bias: float,
     tree_height: float,
-    cluster_weights: list[float] | None = None,
 ) -> None:
-    total_w = sum(cluster_weights) if cluster_weights else float(len(clusters))
-    for _ in range(card_count):
-        if cluster_weights:
-            pick = rng.rand() * total_w
-            ci = 0
-            acc = 0.0
-            for k, w in enumerate(cluster_weights):
-                acc += w
-                if pick <= acc:
-                    ci = k
-                    break
-        else:
-            ci = int(rng.rand() * len(clusters)) % len(clusters)
-        center, radius = clusters[ci]
+    for i in range(card_count):
+        center, radius = clusters[i % len(clusters)]
 
         direction = rng.unit_vector()
         # Bias cards toward the sub-crown shell so the interior stays sparse
@@ -445,7 +424,7 @@ def scatter_cards(
             )
 
         width = rng.uniform(*width_range)
-        height = width * rng.uniform(*height_ratio)
+        height = rng.uniform(*height_range)
         fold = width * rng.uniform(0.12, 0.20)
         add_leaf_card(
             mb,
@@ -460,9 +439,32 @@ def scatter_cards(
             rng.rand(),
             rng,
             tree_height,
-            horizontal_bias,
             deep_card,
         )
+
+
+def cover_tips(
+    mb: MeshBuilder,
+    tips: list[tuple[Vector, Vector]],
+    width_range: tuple[float, float],
+    height_range: tuple[float, float],
+    crown_radius: float,
+    rng: RNG,
+    tree_height: float,
+) -> int:
+    """Layer three pitched cards around every woody endpoint."""
+    for tip, direction in tips:
+        width = rng.uniform(*width_range)
+        height = rng.uniform(*height_range)
+        center = tip + direction * width * 0.13
+        for i in range(3):
+            angle = i * TAU / 3
+            normal = Vector((math.cos(angle), math.sin(angle), 0.42 if i == 0 else 0.72))
+            add_leaf_card(
+                mb, center, normal, width, height, width * 0.08,
+                center, width * 0.5, crown_radius, rng.rand(), rng, tree_height,
+            )
+    return len(tips) * 3
 
 
 # ---------------------------------------------------------------------------
@@ -472,9 +474,9 @@ def scatter_cards(
 
 def build_oak(seed: int) -> tuple[MeshBuilder, float, dict]:
     rng = RNG(seed)
-    height = rng.uniform(8.5, 11.5)
+    height = rng.uniform(8.5, 10.5)
     mb = MeshBuilder()
-    trunk_top = clamp(rng.uniform(2.4, 3.4), 2.4, 3.4)
+    trunk_top = rng.uniform(3.05, 3.65)
     root_r = rng.uniform(0.36, 0.385)
     up = Vector((0.0, 0.0, 1.0))
 
@@ -531,24 +533,22 @@ def build_oak(seed: int) -> tuple[MeshBuilder, float, dict]:
         return p, r
 
     primary_count = rng.randint(4, 6)
-    tips: list[tuple[Vector, float]] = []
-    primary_tips: list[tuple[Vector, Vector]] = []
+    tips: list[tuple[Vector, Vector]] = []
     for k in range(primary_count):
         ang = TAU * k / primary_count + rng.uniform(-0.35, 0.35)
         outward = Vector((math.cos(ang), math.sin(ang), 0.0))
         base_t = rng.uniform(0.66, 0.96)
         start, br = trunk_point(base_t)
         start = start + outward * br * 0.25
-        elev = math.radians(rng.uniform(42.0, 62.0))
+        elev = math.radians(rng.uniform(49.0, 68.0))
         d = nvec(outward * math.cos(elev) + up * math.sin(elev))
-        length = rng.uniform(0.38, 0.50) * height
+        length = rng.uniform(0.42, 0.52) * height
         bend = nvec(outward * rng.uniform(0.2, 0.8) + up * rng.uniform(-0.05, 0.35))
         pts = curved_branch(start, d, length, 4, bend, rng, 0.35)
         radii = radii_taper(br * 0.82, 0.055, len(pts), 1.15)
         add_tube(mb, pts, radii, 7, "oak", height, cap_end=True, flute_count=0)
         tip_dir = nvec(pts[-1] - pts[-2])
-        tips.append((pts[-1] + tip_dir * 0.28, 0.0))
-        primary_tips.append((pts[-1], tip_dir))
+        tips.append((pts[-1], tip_dir))
 
         # 2-3 crooked secondary limbs per primary.
         sec_count = rng.randint(2, 3)
@@ -575,7 +575,7 @@ def build_oak(seed: int) -> tuple[MeshBuilder, float, dict]:
             sr = radii_taper(s_r * 0.62, 0.028, len(spts), 1.1)
             add_tube(mb, spts, sr, 5, "oak", height, cap_end=True)
             stipdir = nvec(spts[-1] - spts[-2])
-            tips.append((spts[-1] + stipdir * 0.24, 0.0))
+            tips.append((spts[-1], stipdir))
 
             # Twig tips extend the silhouette one more order.
             twig_count = rng.randint(1, 2)
@@ -602,26 +602,41 @@ def build_oak(seed: int) -> tuple[MeshBuilder, float, dict]:
                 tr = radii_taper(max(t_r * 0.65, 0.014), 0.012, len(tpts), 1.0)
                 add_tube(mb, tpts, tr, 4, "oak", height, cap_end=False)
                 tdir = nvec(tpts[-1] - tpts[-2])
-                tips.append((tpts[-1] + tdir * 0.3, 0.0))
+                tips.append((tpts[-1], tdir))
 
-    # Billowing sub-crowns: 5-7 separated lobes around the outer tips.
+    # Billowing outer lobes surround a higher crown on the central fork.
     cluster_count = rng.randint(5, 7)
     cluster_candidates = []
-    for p, _ in tips + [(p, 0.0) for p, _ in primary_tips]:
+    for p, _ in tips:
         cluster_candidates.append((p + up * rng.uniform(0.15, 0.5), rng.uniform(1.15, 1.75)))
     clusters = pick_clusters(cluster_candidates, cluster_count, 1.25, rng)
-    # Give each centre its own radius.
-    clusters = [(p, r) for p, r in clusters]
+    leader_tip = trunk_pts[-1] + lean_dir * 0.65
+    leader_tip.z = height * 0.84
+    leader = [
+        trunk_pts[-1],
+        trunk_pts[-1].lerp(leader_tip, 0.46) - lean_dir * 0.20,
+        trunk_pts[-1].lerp(leader_tip, 0.77),
+        leader_tip,
+    ]
+    add_tube(mb, leader, [root_r * 0.22, 0.062, 0.038, 0.013], 6, "oak", height, cap_end=True)
+    tips.append((leader_tip, up))
+    clusters.extend([
+        (leader_tip + up * 0.40, 1.0),
+        (leader[-2] + up * 0.25, 1.30),
+    ])
 
     crown_max = max(math.hypot(p.x, p.y) for p, _ in clusters)
     crown_radius = crown_max + max(r for _, r in clusters) * 0.8
-    card_count = rng.randint(260, 320)
+    card_count = rng.randint(350, 380)
+    width_range = (0.85, 1.18)
+    height_range = (0.65, 0.92)
+    tip_cards = cover_tips(mb, tips, width_range, height_range, crown_radius, rng, height)
     scatter_cards(
         mb,
         clusters,
-        card_count,
-        (1.30, 1.75),
-        (0.68, 0.90),
+        card_count - tip_cards,
+        width_range,
+        height_range,
         crown_radius,
         rng,
         flatness=0.90,
@@ -641,23 +656,23 @@ def build_oak(seed: int) -> tuple[MeshBuilder, float, dict]:
     return mb, height, stats
 
 
-def build_pine(seed: int) -> tuple[MeshBuilder, float, dict]:
+def build_pine(seed: int, *, spruce: bool) -> tuple[MeshBuilder, float, dict]:
     rng = RNG(seed)
-    height = rng.uniform(11.0, 14.5)
+    height = rng.uniform(11.5, 13.5) if not spruce else rng.uniform(11.0, 14.0)
     mb = MeshBuilder()
     root_r = rng.uniform(0.285, 0.325)
     up = Vector((0.0, 0.0, 1.0))
     lean_dir = rng.horizontal_angle()
     phase = rng.uniform(0.0, TAU)
 
-    # Tall, slender, gently curved bole. The lower 45-55% stays bare.
+    # Spruce keeps a straight leader. Scots pine exposes a sinuous bole.
     n_trunk = 9
     trunk_pts: list[Vector] = []
     trunk_radii: list[float] = []
     for i in range(n_trunk):
         t = i / (n_trunk - 1)
-        z = height * t
-        bend = 0.055 * height * (t ** 1.7)
+        z = height * t * 0.96
+        bend = (0.025 if spruce else 0.063) * height * (t ** 1.7)
         wob = 0.10 * math.sin(t * 3.6 + phase) * height * 0.08
         if z <= 0.0:
             trunk_pts.append(Vector((0.0, 0.0, 0.0)))
@@ -671,8 +686,7 @@ def build_pine(seed: int) -> tuple[MeshBuilder, float, dict]:
                     )
                 )
             )
-        trunk_radii.append(root_r * (1.0 - 0.82 * (t ** 0.78)))
-    trunk_radii[-1] = max(0.045, trunk_radii[-1])
+        trunk_radii.append(root_r * (1.0 - 0.96 * (t ** 0.78)))
     add_tube(
         mb,
         trunk_pts,
@@ -693,79 +707,53 @@ def build_pine(seed: int) -> tuple[MeshBuilder, float, dict]:
             trunk_radii[i] * (1.0 - f) + trunk_radii[i + 1] * f,
         )
 
-    bare_frac = rng.uniform(0.45, 0.55)
-    tier_count = rng.randint(5, 6)
-    tier_candidates: list[tuple[Vector, float]] = []
-    tips: list[tuple[Vector, float]] = []
+    bare_frac = rng.uniform(0.22, 0.25) if spruce else rng.uniform(0.58, 0.64)
+    tier_count = 8 if spruce else 6
+    clusters: list[tuple[Vector, float]] = []
+    tips = [(trunk_pts[-1], up)]
     for tier in range(tier_count):
-        ft = (tier + 0.35) / tier_count
-        zt = bare_frac + (0.94 - bare_frac) * ft
-        start, sr = trunk_point(zt)
-        bough_count = rng.randint(3, 5)
-        base_ang = phase + tier * 1.17 + rng.uniform(-0.2, 0.2)
-        for b in range(bough_count):
-            ang = base_ang + TAU * b / bough_count + rng.uniform(-0.22, 0.22)
-            outward = Vector((math.cos(ang), math.sin(ang), 0.0))
-            # Longer lower boughs, shorter upper boughs -> umbrella silhouette.
-            length = height * (0.30 - 0.16 * ft) * rng.uniform(0.85, 1.15)
-            elev = math.radians(rng.uniform(-2.0, 10.0))
-            d = nvec(outward * math.cos(elev) + up * math.sin(elev))
-            # Arch: rise a little, then flatten / droop at the tip.
-            arch = nvec(outward * 0.25 + up * 0.85)
-            pts = curved_branch(start, d, length, 4, arch, rng, 0.22)
-            for i in range(1, len(pts)):
-                rel = i / (len(pts) - 1)
-                pts[i].z += length * (0.06 * math.sin(rel * math.pi) - 0.07 * rel * rel)
-            br = max(0.035, sr * rng.uniform(0.62, 0.78))
-            radii = radii_taper(br, 0.018, len(pts), 1.25)
-            add_tube(mb, pts, radii, 5, "pine", height, cap_end=True)
-            tipdir = nvec(pts[-1] - pts[-2])
-            tip = pts[-1] + tipdir * 0.25
-            tips.append((tip, 0.0))
-            tier_candidates.append((tip + up * rng.uniform(0.05, 0.3), rng.uniform(1.15, 1.75)))
+        fraction = tier / (tier_count - 1)
+        tier_height = bare_frac + (0.95 - bare_frac) * fraction
+        bough_count = (5 if tier < 4 else 4) if spruce else 4
+        base_angle = phase + tier * 1.17
+        for bough in range(bough_count):
+            angle = base_angle + TAU * bough / bough_count + rng.uniform(-0.23, 0.23)
+            outward = Vector((math.cos(angle), math.sin(angle), 0.0))
+            start, trunk_radius = trunk_point(tier_height + rng.uniform(-0.018, 0.018))
+            if spruce:
+                length = height * (0.025 + 0.235 * (1.0 - fraction)) * rng.uniform(0.80, 1.12)
+                rise = rng.uniform(0.02, 0.18)
+                bend = outward * 0.28 - up * 0.60
+                radius = 0.30 + 0.37 * (1.0 - fraction)
+            else:
+                # Stagger rounded bough clusters through the whole upper crown.
+                length = height * (0.05 + 0.20 * math.sin(math.pi * (0.20 + fraction * 0.75)))
+                length *= rng.uniform(0.65, 1.15)
+                rise = rng.uniform(0.20, 0.55)
+                bend = outward * 0.25 + up * rng.uniform(-0.30, 0.30)
+                radius = rng.uniform(0.53, 0.85)
+            points = curved_branch(start, outward + up * rise, length, 3, bend, rng, 0.28)
+            end = points[-1]
+            tip_direction = nvec(end - points[-2])
+            # End the wood inside the needle volume, where alpha cutouts
+            # cannot expose a long orange tip beyond the crown.
+            points[-1] = points[-2].lerp(end, 0.58)
+            radii = radii_taper(trunk_radius * 0.62, 0.008, len(points), 1.2)
+            add_tube(mb, points, radii, 5, "pine", height, cap_end=True)
+            tips.append((points[-1], tip_direction))
+            clusters.append((end, radius))
+            clusters.append((points[1].lerp(points[2], 0.35), radius * 0.88))
 
-            # One or two short sub-boughs give the tier a ragged, natural edge.
-            for sb in range(rng.randint(1, 2)):
-                st = rng.uniform(0.55, 0.82)
-                si = int(st * (len(pts) - 1))
-                sf = st * (len(pts) - 1) - si
-                sb_start = pts[si].lerp(pts[si + 1], sf)
-                sb_r = radii[si] * (1.0 - sf) + radii[si + 1] * sf
-                sa = ang + rng.uniform(-0.9, 0.9)
-                s_out = Vector((math.cos(sa), math.sin(sa), 0.0))
-                spts = curved_branch(
-                    sb_start,
-                    nvec(s_out * 0.92 + up * rng.uniform(0.0, 0.22)),
-                    length * rng.uniform(0.35, 0.55),
-                    2,
-                    nvec(s_out * 0.4 + up * 0.5),
-                    rng,
-                    0.20,
-                )
-                sradii = radii_taper(max(sb_r * 0.55, 0.016), 0.012, len(spts), 1.0)
-                add_tube(mb, spts, sradii, 4, "pine", height, cap_end=False)
-                stip = nvec(spts[-1] - spts[-2])
-                tips.append((spts[-1] + stip * 0.25, 0.0))
-
-    # Flat-topped umbrella crown: 6-8 broad, shallow sub-crowns.
-    cluster_count = rng.randint(6, 8)
-    clusters = pick_clusters(tier_candidates, cluster_count, 1.35, rng)
-    clusters = [(p, r * rng.uniform(0.9, 1.15)) for p, r in clusters]
-    crown_max = max(math.hypot(p.x, p.y) for p, _ in clusters)
-    crown_radius = crown_max + max(r for _, r in clusters) * 0.9
-    card_count = rng.randint(240, 300)
+    clusters.append((trunk_pts[-1] + up * 0.16, 0.29))
+    crown_radius = max(math.hypot(p.x, p.y) + r for p, r in clusters)
+    card_count = 435 if spruce else 405
+    width_range = (0.82, 1.22) if spruce else (0.88, 1.30)
+    height_range = (0.73, 1.06) if spruce else (0.73, 1.05)
+    tip_cards = cover_tips(mb, tips, width_range, height_range, crown_radius, rng, height)
     scatter_cards(
-        mb,
-        clusters,
-        card_count,
-        (1.60, 2.15),
-        (0.65, 0.88),
-        crown_radius,
-        rng,
-        flatness=0.40,
-        horizontal_bias=0.72,
-        shell_bias=0.24,
-        tree_height=height,
+        mb, clusters, card_count - tip_cards, width_range, height_range,
+        crown_radius, rng, flatness=0.78 if spruce else 1.08,
+        horizontal_bias=0.18, shell_bias=0.15, tree_height=height,
     )
 
     stats = {
@@ -782,7 +770,7 @@ def build_pine(seed: int) -> tuple[MeshBuilder, float, dict]:
 
 def build_birch(seed: int) -> tuple[MeshBuilder, float, dict]:
     rng = RNG(seed)
-    height = rng.uniform(8.0, 10.5)
+    height = rng.uniform(8.5, 10.5)
     mb = MeshBuilder()
     root_r = rng.uniform(0.16, 0.185)
     up = Vector((0.0, 0.0, 1.0))
@@ -836,7 +824,7 @@ def build_birch(seed: int) -> tuple[MeshBuilder, float, dict]:
         )
 
     branch_count = rng.randint(6, 9)
-    tips: list[tuple[Vector, float]] = []
+    tips = [(trunk_pts[-1], up)]
     branch_ends: list[tuple[Vector, float]] = []
     for k in range(branch_count):
         ang = TAU * k / branch_count + rng.uniform(-0.3, 0.3)
@@ -862,7 +850,7 @@ def build_birch(seed: int) -> tuple[MeshBuilder, float, dict]:
         add_tube(mb, pts, radii, 6, "birch", height, cap_end=True)
         tipdir = nvec(pts[-1] - pts[-2])
         end = pts[-1] + tipdir * 0.18
-        tips.append((end, 0.0))
+        tips.append((pts[-1], tipdir))
         branch_ends.append((end, rng.uniform(0.85, 1.25)))
 
         # Delicate drooping twiglets.
@@ -886,12 +874,12 @@ def build_birch(seed: int) -> tuple[MeshBuilder, float, dict]:
             tradii = radii_taper(max(0.012, t_r * 0.55), 0.008, len(tpts), 1.0)
             add_tube(mb, tpts, tradii, 5, "birch", height, cap_end=False)
             tdir = nvec(tpts[-1] - tpts[-2])
-            tips.append((tpts[-1] + tdir * 0.2, 0.0))
+            tips.append((tpts[-1], tdir))
 
     # Airy, feathery lobes: 7-9 small separated sub-crowns.
     cluster_count = rng.randint(7, 9)
     candidates = [(p + up * rng.uniform(-0.1, 0.22), r) for p, r in branch_ends]
-    candidates += [(p, rng.uniform(0.85, 1.2)) for p, _ in tips]
+    candidates += [(p - up * 0.32, rng.uniform(0.60, 0.94)) for p, _ in tips]
     # A small tuft at the leader hides the bare white trunk tip and gives the
     # birch its characteristic fine, tapering crown apex.
     crown_apex = (trunk_pts[-1] + up * rng.uniform(0.05, 0.18), rng.uniform(0.55, 0.78))
@@ -899,16 +887,19 @@ def build_birch(seed: int) -> tuple[MeshBuilder, float, dict]:
     clusters = [(p, min(r, 1.35)) for p, r in clusters]
     crown_max = max(math.hypot(p.x, p.y) for p, _ in clusters)
     crown_radius = crown_max + max(r for _, r in clusters) * 0.9
-    card_count = rng.randint(220, 270)
+    card_count = rng.randint(280, 310)
+    width_range = (0.78, 1.08)
+    height_range = (0.70, 1.02)
+    tip_cards = cover_tips(mb, tips, width_range, height_range, crown_radius, rng, height)
     scatter_cards(
         mb,
         clusters,
-        card_count,
-        (1.20, 1.55),
-        (0.75, 1.00),
+        card_count - tip_cards,
+        width_range,
+        height_range,
         crown_radius,
         rng,
-        flatness=0.95,
+        flatness=1.22,
         horizontal_bias=0.08,
         shell_bias=0.30,
         tree_height=height,
@@ -1061,12 +1052,15 @@ def main() -> None:
         ("birch_1", "birch", 3302),
         ("birch_2", "birch", 3303),
     ]
-    builders = {"oak": build_oak, "pine": build_pine, "birch": build_birch}
+    builders = {"oak": build_oak, "birch": build_birch}
     summary = []
 
     for name, species, seed in jobs:
         bpy.ops.wm.read_factory_settings(use_empty=True)
-        mb, target, stats = builders[species](seed)
+        if species == "pine":
+            mb, target, stats = build_pine(seed, spruce=name != "pine_2")
+        else:
+            mb, target, stats = builders[species](seed)
         obj, info = create_object("TreeMesh", mb, species, target)
         path = os.path.join(OUT_DIR, name + ".glb")
         export_glb(obj, path)
