@@ -175,6 +175,37 @@ float fbm3(vec3 p) {
 	return sum;
 }
 
+// Phase 15B: two-dimensional value-noise FBM. The Hero-distance rain wash and
+// broad stone drift are surface-aligned fields, so a cheap 2D tap is enough
+// and keeps the extra cost negligible on 200k-block scenes.
+float hash12(vec2 p) {
+	vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+	p3 += dot(p3, p3.yzx + 33.33);
+	return fract((p3.x + p3.y) * p3.z);
+}
+
+float value_noise2(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	vec2 u = f * f * (3.0 - 2.0 * f);
+	float a = hash12(i);
+	float b = hash12(i + vec2(1.0, 0.0));
+	float c = hash12(i + vec2(0.0, 1.0));
+	float d = hash12(i + vec2(1.0, 1.0));
+	return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+float fbm2(vec2 p) {
+	float sum = 0.0;
+	float amp = 0.5;
+	for (int i = 0; i < 4; i++) {
+		sum += amp * value_noise2(p);
+		p *= 2.07;
+		amp *= 0.5;
+	}
+	return sum;
+}
+
 // Fine chisel-grain micro-relief. Three octaves are plenty for a normal-only
 // perturbation, and the finite-difference gradient is projected back into the
 // surface tangent plane so it never tilts the macro normal.
@@ -233,6 +264,15 @@ vec3 weathered_stone(vec3 albedo, vec3 wp, vec3 wn, float fresh_lift, out float 
 	float cool_patch = smoothstep(0.32, 0.76, (1.0 - macro_warm) * 0.60 + med_var * 0.40);
 	albedo = mix(albedo, albedo * vec3(0.92, 0.97, 1.08), cool_patch * 0.28);
 
+	// Phase 15B: broad low-frequency warm/cool stone tonal drift (~14 m spans).
+	// At Hero distance a long Bohus curtain wall used to flatten into one
+	// uniform grey sheet; these gentle ratio tints keep the stone alive.
+	float stone_drift = fbm3(wp * 0.07 + vec3(2.7, 5.9, 1.3));
+	float drift_warm = smoothstep(0.38, 0.72, stone_drift);
+	albedo = mix(albedo, albedo * vec3(1.09, 1.03, 0.90), drift_warm * 0.30);
+	float drift_cool = smoothstep(0.38, 0.72, 1.0 - stone_drift);
+	albedo = mix(albedo, albedo * vec3(0.92, 0.97, 1.07), drift_cool * 0.26);
+
 	// Subtle warm mossy-grass bounce where the wall meets the meadow, so the
 	// base feels grounded into the turf instead of floating on it.
 	albedo = mix(albedo, albedo * vec3(1.06, 1.02, 0.86), damp * 0.22);
@@ -243,6 +283,14 @@ vec3 weathered_stone(vec3 albedo, vec3 wp, vec3 wn, float fresh_lift, out float 
 	float streak_field = fbm3(vec3(wp.x * 2.4, wp.y * 0.16, wp.z * 2.4) + 5.0);
 	float rain_streaks = smoothstep(0.54, 0.72, streak_field);
 	albedo *= 1.0 - rain_streaks * 0.30 * weather;
+
+	// Phase 15B: additional macro rain-wash on near-vertical Hero curtain
+	// walls. Fast in XZ and slow in Y, so the wash runs straight down the
+	// face instead of smearing into horizontal bands.
+	float rain = smoothstep(
+		0.45, 0.82, fbm2(vec2((wp.x + wp.z) * 0.42, wp.y * 0.08))
+	);
+	albedo *= mix(1.0, 0.88, rain * (1.0 - abs(wn.y)) * 0.65);
 
 	// Damp dirt band at the foot of the wall, strongest where the wall meets
 	// soil. This is the band that stops the base reading like a clean CAD solid.
@@ -549,6 +597,10 @@ void fragment() {
 		fresh_lift = (1.0 - smoothstep(0.0, 0.08, behind)) * step(0.0, behind);
 	}
 
+	// Phase 15B: fractional coverage of the matte paved M2 Baltic wall-walk.
+	// Set inside each LOD branch below; zero for every other palette/surface.
+	float walk_pave = 0.0;
+
 	if (lod_level >= 1) {
 		// --- World-space coursed ashlar for simplified LOD shells ---------
 		vec3 wp = v_world_pos;
@@ -558,6 +610,9 @@ void fragment() {
 		float grain_dist_fade = 1.0 - smoothstep(35.0, 75.0, cam_dist);
 		// LOD shells keep the roof-tile flag in CUSTOM0.a.
 		bool is_roof = v_custom.a < 0.0;
+		if (material_palette == 1 && !is_roof) {
+			walk_pave = smoothstep(0.72, 0.84, wn.y);
+		}
 		bool ashlar_surface = use_ashlar_textures && !is_roof;
 		// Phase 13B: LOD shells cannot resolve per-block dressed trim, so the
 		// whole Baltic brick palette gets the finer 2.35x ashlar tiling. Granite
@@ -650,7 +705,7 @@ void fragment() {
 			// Phase 14B: Baltic brick (LOD shells cannot resolve dressed trim)
 			// drops 30% of the relief so hand-laid brick never reads
 			// over-embossed with deep uniform joints.
-			float brick_relief = material_palette == 1 ? -0.46 : -0.66;
+			float brick_relief = material_palette == 1 ? -0.38 : -0.66;
 			float ashlar_n = abs(wn.y) > 0.7 ? -0.30 : brick_relief;
 			vec3 n_tex_w = triplanar_ashlar_normal(wp, wn, ashlar_uv_scale);
 			vec3 n_tex_t = n_tex_w - wn * dot(n_tex_w, wn);
@@ -758,7 +813,7 @@ void fragment() {
 			// Phase 14B: soften the deepest Baltic brick crevice darkening
 			// (~28% at d.g = 0) so joints read as sandy lime bedding, not
 			// harsh black grooves.
-			float brick_crevice = material_palette == 1 ? mix(0.72, 1.0, d.g) : 1.0;
+			float brick_crevice = material_palette == 1 ? mix(0.78, 1.0, d.g) : 1.0;
 			albedo = mix(albedo, palette_mortar() * (0.88 + 0.24 * d.b), (1.0 - d.g) * mortar_dist_fade * 0.58 * wall_mask * brick_crevice);
 			albedo *= 1.0 + (d.b - 0.5) * 0.24 * mix(0.35, 1.0, wall_mask);
 			albedo *= 0.90 + 0.16 * d.a;
@@ -824,6 +879,9 @@ void fragment() {
 	// Roof tiles carry a negative encoded height; only real wall/plinth
 	// surfaces take the mipmapped ashlar stone detail.
 	bool ashlar_surface = use_ashlar_textures && custom.a >= 0.0;
+	if (material_palette == 1 && custom.a >= 0.0) {
+		walk_pave = smoothstep(0.72, 0.84, normalize(v_world_normal).y);
+	}
 
 	// Blocks may be different sizes, so convert UV distance to metres using the
 	// per-block dimensions. Roof tiles encode their height as a negative value,
@@ -933,7 +991,7 @@ void fragment() {
 		// gentle 0.22 strength so coping stays crisp with zero speckle. Phase
 		// 14B: Baltic brick drops 30% of the vertical relief so hand-laid face
 		// brick never reads over-embossed with deep uniform joints.
-		float brick_relief = (material_palette == 1 && !dressed_trim) ? -0.46 : -0.66;
+		float brick_relief = (material_palette == 1 && !dressed_trim) ? -0.38 : -0.66;
 		float ashlar_n = abs(wn.y) > 0.7 ? -0.30 : brick_relief;
 		vec3 n_tex_w = triplanar_ashlar_normal(wp, wn, ashlar_uv_scale);
 		vec3 n_tex_t = n_tex_w - wn * dot(n_tex_w, wn);
@@ -1059,7 +1117,7 @@ void fragment() {
 		// Phase 14B: soften the deepest Baltic brick crevice darkening (~28%
 		// at d.g = 0) so joints read as sandy lime bedding, not harsh black
 		// grooves on the shaded M2 wall.
-		float brick_crevice = (material_palette == 1 && !dressed_trim) ? mix(0.72, 1.0, d.g) : 1.0;
+		float brick_crevice = (material_palette == 1 && !dressed_trim) ? mix(0.78, 1.0, d.g) : 1.0;
 		albedo = mix(albedo, palette_mortar() * (0.88 + 0.24 * d.b), (1.0 - d.g) * mortar_dist_fade * 0.58 * wall_mask * brick_crevice);
 		albedo *= 1.0 + (d.b - 0.5) * 0.24 * mix(0.35, 1.0, wall_mask);
 		albedo *= 0.90 + 0.16 * d.a;
@@ -1126,6 +1184,30 @@ void fragment() {
 #else
 	EMISSION = albedo * (fill + bounce) * 0.12;
 #endif
+	}
+
+	// --- Phase 15B: matte paved M2 Baltic wall-walk ---------------------
+	// The parapet deck between the merlons used to shade as glossy smooth
+	// orange-red brick because it is the same material seen from above. It now
+	// reads as warm weathered terracotta-stone paving flagstones with crisp
+	// joints: matte, tactile and clearly a walked surface.
+	if (walk_pave > 0.001) {
+		vec3 wpave = v_world_pos;
+		vec2 fuv = wpave.xz * ASHLAR_TEX_SCALE * 1.6;
+		vec2 fcell = floor(fuv);
+		float joint_px = max(fwidth(fuv.x), fwidth(fuv.y));
+		vec2 fedge = min(fract(fuv), 1.0 - fract(fuv));
+		float flag_joint = 1.0 - smoothstep(
+			0.0, 0.035 + joint_px, min(fedge.x, fedge.y)
+		);
+		float flag_id = hash21(fcell + vec2(7.3, 11.9));
+		float flag_grain = fbm3(vec3(wpave.x * 1.7, wpave.z * 1.7, 3.1));
+		vec3 pave = vec3(0.32, 0.24, 0.19) * (0.84 + 0.30 * flag_id);
+		pave *= 0.88 + 0.24 * flag_grain;
+		pave = mix(pave, vec3(0.16, 0.125, 0.10), flag_joint * 0.62);
+		ALBEDO = mix(ALBEDO, pave, walk_pave);
+		ROUGHNESS = mix(ROUGHNESS, 0.88, walk_pave);
+		SPECULAR = mix(SPECULAR, 0.20, walk_pave);
 	}
 
 	// --- Winter frost / snow caps (M3.2 + Phase 8A) -------------------

@@ -328,9 +328,9 @@ func _apply_site_look(site_id: String) -> void:
 	# enough that the Headland's sloped terrain no longer smears tree shadows.
 	var shadow_bias := 0.05
 	# Every site starts on the tight 185 m citadel rig with the steep splits and
-	# a softened 0.35 blur; the wide Headland view overrides the span below.
+	# a tight 0.28 blur; the wide Headland view overrides the span below.
 	_site_shadow_max_distance = 185.0
-	_site_shadow_blur = 0.35
+	_site_shadow_blur = 0.28
 	_site_shadow_normal_bias = 1.35
 	_site_shadow_split_1 = 0.08
 	_site_shadow_split_2 = 0.22
@@ -386,11 +386,11 @@ func _apply_site_look(site_id: String) -> void:
 			water_foam = Color(0.78, 0.84, 0.84)
 			# Loop 17B / Phase 11B: the Headland's wide panorama keeps a 135 m
 			# cascade so the near 0.045 / 0.14 / 0.36 splits concentrate shadow
-			# resolution right where the foreground trees are. Phase 14A rides
-			# the 8192 map with a 1.35 normal offset and 0.35 blur so the
-			# sloped terrain casts crisp, un-smeared tree shadows.
+			# resolution right where the foreground trees are. Phase 15A rides
+			# the 8192 map with a 1.35 normal offset and a tighter 0.28 blur so
+			# the sloped terrain casts crisp, un-smeared tree silhouettes.
 			_site_shadow_max_distance = 135.0
-			_site_shadow_blur = 0.35
+			_site_shadow_blur = 0.28
 			_site_shadow_normal_bias = 1.35
 			_site_shadow_split_1 = 0.045
 			_site_shadow_split_2 = 0.14
@@ -669,16 +669,15 @@ func _setup_sun() -> void:
 	_sun.directional_shadow_split_3 = 0.42
 	_sun.directional_shadow_blend_splits = true
 	# Loop 17B per-site cascade: 120 m for the citadel sites (Headland widens to
-	# 135 m in _apply_site_look). Phase 14A: the 8192 shadow map is four times
-	# sharper than the 4096 it replaced, so the bias retunes down to a 0.05
-	# depth bias / 1.35 normal offset / 0.35 blur. That clears wall and merlon
-	# acne without the smeared, stretched tree shadows the 2.05 offset produced
-	# on the Headland's sloped terrain.
+	# 135 m in _apply_site_look). Phase 15A keeps the 8192 map's 0.05 depth
+	# bias / 1.35 normal offset but tightens the blur from 0.35 to 0.28, which
+	# clears wall and merlon acne while holding tree shadows crisp instead of
+	# smearing them across the Headland's sloped terrain.
 	_sun.directional_shadow_max_distance = 120.0
 	_sun.directional_shadow_fade_start = 0.80
 	_sun.shadow_bias = 0.05
 	_sun.shadow_normal_bias = 1.35
-	_sun.shadow_blur = 0.35
+	_sun.shadow_blur = 0.28
 	# A 25 m pancake keeps tall keeps inside the shadow ortho volume without
 	# widening the cascade and losing depth precision.
 	_sun.directional_shadow_pancake_size = 25.0
@@ -774,7 +773,14 @@ func _apply_sun_time(hour: float) -> void:
 		_environment.fog_light_color = horizon
 		_environment.fog_light_energy = 0.95
 		_environment.fog_depth_begin = 320.0
-		_environment.fog_depth_end = 920.0
+		# Phase 15A: winter's snow-bleached horizon needs roughly 35% less
+		# aerial haze, otherwise the snow-blanketed Nordic hills melt into the
+		# pale winter sky. Depth fog owns the look (FOG_MODE_DEPTH), so the
+		# winter scale pushes the far edge out by the inverse factor AND
+		# lightens the density field to keep both knobs in agreement.
+		var winter_fog_scale := 0.68 if _visual_season == "winter" else 1.0
+		_environment.fog_depth_end = 920.0 / winter_fog_scale
+		_environment.fog_density = 0.01 * winter_fog_scale
 		_environment.fog_depth_curve = 1.10
 		_environment.fog_sky_affect = 0.0
 		# Sky-sourced ambient at low energy: SDFGI/SSIL supply the multi-bounce

@@ -540,11 +540,18 @@ void fragment() {
 	// its mid-slope flanks. Weave broader organic patches of dark mossy turf
 	// and heather/soil across the crag so the island slope reads as rocky
 	// Nordic crag with living grass pockets.
-	float crag_band = smoothstep(0.20, 0.30, slope) * (1.0 - smoothstep(0.60, 0.70, slope));
+	// Phase 15B: widen the organic weave across the whole crag apron. Roughly
+	// half of the exposed grey granite now carries mossy turf and earthy
+	// heather, so Bohus's island reads as a lush, lived-in Nordic crag instead
+	// of a bare dark charcoal slope.
+	float crag_band = smoothstep(0.16, 0.26, slope) * (1.0 - smoothstep(0.62, 0.72, slope));
 	if (crag_band > 0.001) {
-		float crag_weave = fbm2(wp.xz * 0.18 + vec2(4.1, 8.7));
-		float crag_patch = smoothstep(0.38, 0.72, crag_weave) * crag_band * bedrock_mask;
+		float crag_weave = fbm2(wp.xz * 0.14 + vec2(4.1, 8.7));
 		float crag_soil = fbm2(wp.xz * 0.42 + vec2(9.7, 3.4));
+		// Blend the broad drift with the finer soil field so the turf reads as
+		// irregular organic patches rather than a smooth gradient wash.
+		float crag_field = crag_weave * 0.68 + crag_soil * 0.32;
+		float crag_patch = smoothstep(0.28, 0.60, crag_field) * crag_band * bedrock_mask;
 		vec3 crag_turf = mix(
 			moss_color.rgb * rock_tint.rgb * 0.86,
 			heather_color.rgb * grass_tint.rgb * (0.86 + 0.24 * crag_soil),
@@ -553,7 +560,7 @@ void fragment() {
 		crag_turf *= 0.88 + 0.24 * crag_weave;
 		// Autumn turns these pockets into muted olive-umber stubble.
 		crag_turf = mix(crag_turf, vec3(0.16, 0.13, 0.06), autumn_warmth * 0.60);
-		albedo = mix(albedo, crag_turf, clamp(crag_patch * 0.55, 0.0, 1.0));
+		albedo = mix(albedo, crag_turf, clamp(crag_patch * 0.82, 0.0, 1.0));
 	}
 
 	// Deep fracture crevices on steep bedrock: the triplanar high-frequency
@@ -737,6 +744,18 @@ void fragment() {
 		bumped = normalize(bumped + cliff_pert * 0.85 * cliff_w);
 	}
 
+	// Phase 15B: the 2 m heightfield throws coarse triangle creases across the
+	// carved Headland foreground ditch and turf slopes. Under a low sun those
+	// creases flip away from the light and crush to near-black diagonal
+	// streaks (confirmed NOT shadows: turning shadows off changed nothing).
+	// Relax the geometric normal toward UP on grass alone, so the lawn reads
+	// smooth and painterly while every rocky cliff face keeps its full
+	// faceted, craggy relief.
+	bumped = normalize(mix(
+		bumped, vec3(0.0, 1.0, 0.0),
+		smoothstep(0.25, 0.85, grass_mask) * 0.42
+	));
+
 	NORMAL = normalize((VIEW_MATRIX * vec4(bumped, 0.0)).xyz);
 
 	// Cool Nordic sky hemisphere fill so shaded meadow slopes and north-facing
@@ -749,6 +768,8 @@ void fragment() {
 #if CURRENT_RENDERER == RENDERER_COMPATIBILITY
 	EMISSION = albedo * sky_fill;
 #else
-	EMISSION = albedo * sky_fill * 0.22;
+	// Phase 15B: lift the shadowed meadow midtones so leeward grassy ditch
+	// banks and foreground slopes never crush into dark near-black streaks.
+	EMISSION = albedo * sky_fill * mix(0.22, 0.50, smoothstep(0.20, 0.80, grass_mask));
 #endif
 }

@@ -35,7 +35,7 @@ const SWEDISH_YELLOW := Color(0.95, 0.78, 0.14)
 const STONE := Color(0.55, 0.54, 0.50)
 # Cool dressed limestone for Edwardian battlement merlons: distinct from the
 # warmer rubble wall stone so the crenellated rim reads crisply from above.
-const LIMESTONE := Color(0.58, 0.59, 0.56)
+const LIMESTONE := Color(0.56, 0.53, 0.48)
 const SMOKE := Color(0.76, 0.77, 0.74)
 
 const CLOTH_COLUMNS := 9
@@ -129,6 +129,12 @@ func _apply_stone_textures() -> void:
 		mat.uv1_triplanar = true
 		mat.uv1_world_triplanar = true
 		mat.uv1_scale = Vector3(0.20, 0.20, 0.20)
+		# Phase 15A: Godot's default sharpness of 1.0 blends all three
+		# projections almost equally, which paints a hard "+" seam straight
+		# across every merlon cap and plinth top. A sharp 12.0 snaps the
+		# blend to the dominant axis so the coursed ashlar reads as one
+		# continuous wall face.
+		mat.uv1_triplanar_sharpness = 12.0
 		mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 		mat.normal_enabled = true
 		mat.normal_texture = normal_tex
@@ -142,8 +148,24 @@ func _apply_stone_textures() -> void:
 	if _limestone_material != null:
 		# Ground the old glaring light grey-white merlons down to a weathered
 		# warm-grey limestone that sits with the sandstone rather than glowing.
-		_limestone_material.albedo_color = Color(0.66, 0.63, 0.57)
-		_limestone_material.roughness = 0.90
+		# Phase 15A: dropped from (0.66, 0.63, 0.57) to a damp, weathered
+		# warm-grey so the M2 Baltic merlon caps harmonise with the red brick
+		# instead of reading as pale concrete blocks on top of it.
+		_limestone_material.albedo_color = Color(0.56, 0.53, 0.48)
+		_limestone_material.roughness = 0.92
+		_limestone_material.metallic_specular = 0.24
+	if _coping_material != null:
+		# Phase 15A: warmer weathered grey coping so kerbs, pier caps and the
+		# basin walls sit in the same limestone family as the merlons.
+		_coping_material.albedo_color = Color(0.50, 0.48, 0.44)
+		_coping_material.roughness = 0.92
+	if _plinth_material != null:
+		# Phase 15A: tighter world-space courses and a lighter AO bite so the
+		# Headland plinth reads as the same masonry course as the tower above
+		# it, with no oversized dark joints at the base.
+		_plinth_material.uv1_scale = Vector3(0.28, 0.28, 0.28)
+		_plinth_material.ao_light_affect = 0.38
+		_plinth_material.normal_scale = 0.50
 
 
 func _process(delta: float) -> void:
@@ -3342,11 +3364,11 @@ func _ensure_materials() -> void:
 	if _stone_material == null:
 		_stone_material = _make_material(STONE, 0.95, 0.0)
 	if _coping_material == null:
-		# *Konsten*'s coping and inner basin walls: dark weathered cool-grey
-		# Bohus granite, matched to the granite fortress walls. The old pale
-		# beige kerb read as bright garden-pond stone against the dark curtain
-		# wall; this deep rough grey sits the basin into the masonry palette.
-		_coping_material = _make_material(Color(0.30, 0.31, 0.32), 0.90, 0.0)
+		# *Konsten*'s coping and inner basin walls: warm weathered grey stone.
+		# Phase 15A grounds the old dark cool-grey Bohus granite to the same
+		# limestone family as the merlon caps and kerbs, so the basin no longer
+		# reads as a cool dark patch against the warm masonry palette.
+		_coping_material = _make_material(Color(0.50, 0.48, 0.44), 0.92, 0.0)
 	if _limestone_material == null:
 		_limestone_material = _make_material(LIMESTONE, 0.92, 0.0)
 	if _cloth_material == null:
