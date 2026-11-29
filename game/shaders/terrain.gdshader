@@ -54,6 +54,7 @@ uniform float autumn_warmth : hint_range(0.0, 1.0) = 0.0;
 uniform float shore_height = -1000.0;
 uniform float wet_shore_band = 0.0;
 uniform vec4 wet_shore_color : source_color = vec4(0.15, 0.14, 0.11, 1.0);
+uniform bool damp_lake_island = false;
 uniform vec4 lakebed_color : source_color = vec4(0.29, 0.30, 0.26, 1.0);
 
 uniform float grass_slope_limit : hint_range(0.0, 1.0) = 0.30;
@@ -639,42 +640,42 @@ void fragment() {
 		// track. Both are fixed: no grass-mask gate, and the track is applied
 		// after every turf/rock layer.
 		//
-		// Distance is measured against the exact same 48-point centreline as
-		// environment_props.gd's `_coastal_footpath_distance` (22 m x-span,
-		// y-sine on z), so the shader track lines up with the blade-free tread.
+		// Measure the continuous tread between samples. Distances to the
+		// sample points alone scallop the verges and close the rut into rings.
 		float path_u = clamp((wp.x - 4.0) / 22.0, 0.0, 1.0);
 		float pd = 1e6;
-		for (int pi = 0; pi <= 12; pi++) {
+		vec2 previous = vec2(4.0, 0.0);
+		for (int pi = 1; pi <= 12; pi++) {
 			float pu = float(pi) / 12.0;
 			vec2 centre = mix(vec2(4.0, 0.0), vec2(26.0, 18.0), pu)
 				+ vec2(0.0, sin(pu * 4.2) * 2.4);
-			pd = min(pd, length(wp.xz - centre));
+			vec2 segment = centre - previous;
+			vec2 offset = wp.xz - previous;
+			float t = clamp(dot(offset, segment) / dot(segment, segment), 0.0, 1.0);
+			pd = min(pd, length(offset - segment * t));
+			previous = centre;
 		}
-		// Ragged, natural verges: the accurate centreline distance is
-		// perturbed by a 3D noise field so the track frays into the heath.
-		pd = max(pd + tri_noise(wp, n, 0.45, 2.5) * 0.55 - 0.28, 0.0);
+		float tread_distance = pd;
+		pd = max(pd + (fbm2(wp.xz * 0.74) - 0.5) * 0.70, 0.0);
 		// Crisp multi-scale pebble/grit grain: coarse gravel clumps plus fine
 		// sharp grit, so the tread reads as compacted dirt and stone rather
 		// than a smooth colour swatch, even at the close-up camera.
 		float path_grit = tri_noise(wp, n, 4.5, 3.0);
-		float path_fine = tri_noise(wp, n, 11.0, 3.0);
+		float path_fine = mix(0.5, fbm2(wp.xz * 17.3 + vec2(4.2, 18.1)), fp_fine);
 		float path_pebble = fbm2(wp.xz * 1.6 + vec2(6.3, 2.7));
 		// Warm ochre-tan compacted earth and gravel.
 		vec3 path_earth = vec3(0.32, 0.22, 0.12);
-		path_earth *= 0.80 + 0.30 * path_grit + 0.12 * path_fine;
+		path_earth *= 0.69 + 0.41 * path_grit + 0.23 * path_fine;
 		// Cool grey stone scuff scattered through the warm earth.
 		path_earth = mix(
 			path_earth,
 			vec3(0.27, 0.25, 0.21),
 			smoothstep(0.55, 0.88, path_pebble) * 0.26
 		);
-		// Darker, damper wheel/foot ruts worn along the tread, broken up so
-		// they never read as painted lines.
-		float rut_line = abs(pd - 0.40);
+		// Shade the compacted centre like a shallow worn depression.
 		float rut_field = fbm2(wp.xz * 0.85 + vec2(31.0, 7.0));
-		float rut = (1.0 - smoothstep(0.06, 0.30, rut_line))
-			* smoothstep(0.30, 0.62, rut_field + 0.18);
-		path_earth *= 1.0 - rut * 0.24;
+		float rut = (1.0 - smoothstep(0.05, 0.62, tread_distance)) * (0.4 + rut_field);
+		path_earth *= 1.0 - rut * 0.16;
 		float path_mask = (1.0 - smoothstep(0.85, 2.45, pd))
 			* smoothstep(0.0, 0.08, path_u)
 			* (1.0 - smoothstep(0.90, 1.0, path_u))
@@ -825,6 +826,17 @@ void fragment() {
 	crevice *= 1.0 - smoothstep(0.20, 0.60, grass_mask);
 	albedo *= 1.0 - crevice * 0.24;
 
+	// Low, gently sloping Baltic ground carries damp moss and exposed loam.
+	// Keep the full snow pass below, including the winter shoreline.
+	float damp_floor = 0.0;
+	if (damp_lake_island) {
+		damp_floor = (1.0 - smoothstep(5.0, 7.2, above_water))
+			* (1.0 - smoothstep(0.22, 0.49, slope)) * (1.0 - snow_cover);
+		float moss = smoothstep(0.29, 0.72, fbm2(wp.xz * 0.51 + vec2(12.0, 3.0)));
+		vec3 damp_loam = mix(vec3(0.086, 0.055, 0.032), vec3(0.095, 0.127, 0.047), moss);
+		albedo = mix(albedo, damp_loam * (0.79 + 0.38 * pebble), damp_floor * 0.78);
+	}
+
 	// --- Phase 44A: worn ochre footpath, composited LAST ------------------
 	// The track is cut through every turf, scree, bedrock, crag-turf and loam
 	// layer so it can never be repainted green-grey by them. Winter snow below
@@ -959,7 +971,7 @@ void fragment() {
 	ROUGHNESS = mix(ROUGHNESS, 0.55, submerged);
 	// Phase 43C: sandy-ochre gravel tread is matte grit, not polished turf.
 	ROUGHNESS = mix(ROUGHNESS, 0.96, path_gloss_gate);
-	SPECULAR = mix(mix(0.25, 0.48, wet), 0.66, sheen);
+	SPECULAR = mix(mix(mix(0.25, 0.48, wet), 0.66, sheen), 0.15, damp_floor);
 	// Crisp sunlit snow is smoother and more reflective than turf or rock.
 	if (snow_mask > 0.001) {
 		ROUGHNESS = mix(ROUGHNESS, 0.62, snow_mask);

@@ -509,20 +509,22 @@ void fragment() {
 	float aerial_mix = clamp(aerial * h_weight, 0.0, 0.86);
 	// Season-matched cool Nordic horizon tones: Summer blue-slate, muted
 	// grey-blue Autumn, pale icy Winter mist.
-	vec3 aerial_summer = vec3(0.26, 0.37, 0.53);
+	vec3 aerial_summer = vec3(0.12, 0.23, 0.29);
 	vec3 aerial_autumn = vec3(0.34, 0.36, 0.40);
 	vec3 aerial_winter = vec3(0.74, 0.81, 0.90);
 	vec3 aerial_col = mix(aerial_summer, aerial_autumn,
 		clamp(autumn_warmth, 0.0, 1.0) * (1.0 - clamp(snow_cover, 0.0, 1.0)));
 	aerial_col = mix(aerial_col, aerial_winter, clamp(snow_cover, 0.0, 1.0));
-	albedo = mix(albedo, aerial_col, aerial_mix * 0.86);
+	float mist_strength = max(snow_cover, autumn_warmth);
+	albedo = mix(albedo, aerial_col, aerial_mix * mix(0.40, 0.86, mist_strength));
 	// A last whisper-thin mist wash on the farthest ridges so they melt fully
 	// into the horizon band.
 	float far_haze = smoothstep(900.0, 1500.0, cam_dist);
-	albedo = mix(albedo, aerial_col, far_haze * 0.18);
+	albedo = mix(albedo, aerial_col, far_haze * mix(0.05, 0.18, mist_strength));
 	// Faint in-scattered light so far ridges genuinely dissolve into the mist
 	// rather than merely darkening toward it.
-	EMISSION = aerial_col * aerial_mix * 0.16 + aerial_col * far_haze * 0.04;
+	EMISSION = aerial_col * (aerial_mix * 0.16 + far_haze * 0.04)
+		* mix(0.25, 1.0, mist_strength);
 
 	ALBEDO = albedo;
 

@@ -46,6 +46,8 @@ uniform float min_alpha = 0.62;
 uniform float max_alpha = 0.94;
 // Phase 29A: driven directly by main.gd in Winter, so the cold slate water
 // never misses the season just because the sky's chroma heuristic misreads it.
+uniform bool summer_water = false;
+uniform bool sheltered_lake = false;
 uniform float winter_factor : hint_range(0.0, 1.0) = 0.0;
 
 // --- Track 1B: flowing Nordic water & sun glint -----------------------
@@ -237,8 +239,9 @@ void fragment() {
 	// Gently strengthen with distance: 1.0 near camera up to ~1.55 out at
 	// Plan/Headland range, so the medium swell never fades into a flat mirror.
 	float med_gain = 1.0 + smoothstep(24.0, 240.0, cam_dist) * 0.55;
-	n = normalize(n + swell * swell_fade + chop * chop_fade + ocean * ocean_fade
-		+ med_swell * med_fade * med_gain);
+	float summer = summer_water ? 1.0 : 0.0;
+	n = normalize(n + swell * swell_fade + chop * chop_fade * (1.0 + 0.42 * summer)
+		+ ocean * ocean_fade + med_swell * med_fade * med_gain * (1.0 + 0.32 * summer));
 
 	// Opaque depth under this water fragment, in metres. Clamped to the band
 	// this look is authored for: the heightfield steps and the far sea floor
@@ -397,8 +400,10 @@ void fragment() {
 	// mirror of the castle, cliffs and trees at the angles the Hero and Headland
 	// cameras actually use, while the far_sea damping below still keeps the
 	// extreme ocean horizon from turning into a white bar.
-	float fres = pow(1.0 - ndv, 2.3);
-	fres = mix(0.16, 0.86, fres);
+	float summer_lake = sheltered_lake ? summer : 0.0;
+	float fres = pow(1.0 - ndv, mix(2.3, 3.1, summer));
+	fres = mix(mix(0.16, 0.07, summer), mix(0.86, 0.80, summer), fres);
+	fres *= mix(1.0, 0.66, summer_lake);
 	// Phase 23A: crisp maritime horizon. Very far, nearly edge-on ocean pixels
 	// carry an almost saturated grazing Fresnel term, which washed the whole
 	// distant sea into a pale white bar that merged into the sky.
@@ -418,7 +423,7 @@ void fragment() {
 	// reflection ray now uses a normal only 35% perturbed toward the animated
 	// ripple field, so the distant castle, domes and cliffs mirror cleanly while
 	// the surface still reads as moving water.
-	vec3 n_refl = normalize(mix(vec3(0.0, 1.0, 0.0), n, 0.35));
+	vec3 n_refl = normalize(mix(vec3(0.0, 1.0, 0.0), n, mix(0.35, 0.46, summer)));
 	vec3 refl = reflect(-view_dir, n_refl);
 	vec3 sky_refl;
 	if (use_sky_panorama) {
@@ -577,7 +582,7 @@ void fragment() {
 	// Phase 39A: a confirmed SSR hit pulls the reflection mix up toward a true
 	// mirror, so the inverted castle, copper domes, cliffs and sunlit trees read
 	// unmistakably in the dark Nordic river instead of a faint tint.
-	float refl_mix = mix(fres, max(fres, 0.46), ssr_hit * (1.0 - ice_mask));
+	float refl_mix = mix(fres, max(fres, mix(0.46, 0.32, summer_lake)), ssr_hit * (1.0 - ice_mask));
 	vec3 col = mix(water, sky_refl, refl_mix);
 
 	// Phase 27A: under overcast winter skies, pull saturated cobalt water toward
@@ -670,7 +675,7 @@ void fragment() {
 	// Phase 32A: ~50% of the island south shore now carries ZERO pale foam rim,
 	// reading as calm dark reflective water meeting wet rock.
 	float foam_var = smoothstep(0.44, 0.82, fbm2(p * 0.055 + vec2(4.3, 9.1)));
-	foam *= foam_var;
+	foam *= foam_var * mix(1.0, 0.42, summer_lake);
 	col = mix(col, foam_color.rgb * 0.88, foam * 0.36);
 
 	// --- Phase 37A/38B: Winter ice composite --------------------------------
@@ -740,7 +745,7 @@ void fragment() {
 	METALLIC = 0.0;
 	// Opaque by 0.35 depth so the stepped underwater terrain mesh edge never
 	// shows through the surface as a hard shelf line.
-	ALPHA = clamp(mix(0.74, 1.0, smoothstep(0.0, 0.35, max(depth_t, fres * 0.50))) + foam * 0.14, 0.0, 1.0);
+	ALPHA = clamp(mix(mix(0.74, 0.90, summer_lake), 1.0, smoothstep(0.0, 0.35, max(depth_t, fres * 0.50))) + foam * 0.14, 0.0, 1.0);
 	// Ambient light is disabled below (SDFGI cascade boundaries were painting a
 	// circular dark disc around Bagaholmen), so carry the body colour emissively.
 	EMISSION = mix(col * mix(0.28, 0.18, horizon), sky_color.rgb * 0.94, horizon_mist * 0.92);

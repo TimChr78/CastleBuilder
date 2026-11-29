@@ -495,44 +495,39 @@ func _ensure_bohus_coping_material() -> void:
 func _configure_baltic_soot_stone_material() -> void:
 	if _baltic_soot_stone_material == null:
 		return
-	var albedo: Variant = _textures.get("pbr_limestone_albedo", null)
-	var normal: Variant = _textures.get("pbr_limestone_normal", null)
-	var rough: Variant = _textures.get("pbr_limestone_roughness", null)
+	# Granite has distinct pits and mineral chips at the scale of a capstone.
+	# Project the complete PBR set onto every world-space face, including
+	# procedural cap meshes with no UV or tangent buffers.
+	var family := "pbr_granite"
+	if _textures.get(family + "_albedo") == null:
+		family = "pbr_limestone"
+	var albedo: Texture2D = _textures.get(family + "_albedo")
+	var normal: Texture2D = _textures.get(family + "_normal")
+	var rough: Texture2D = _textures.get(family + "_roughness")
 	if albedo == null:
-		albedo = _textures.get("pbr_granite_albedo", null)
-		normal = _textures.get("pbr_granite_normal", null)
-		rough = _textures.get("pbr_granite_roughness", null)
-	if albedo != null:
-		_baltic_soot_stone_material.albedo_texture = albedo
-	if normal != null:
-		_baltic_soot_stone_material.normal_texture = normal
-		_baltic_soot_stone_material.normal_enabled = true
-	if rough != null:
-		_baltic_soot_stone_material.roughness_texture = rough
-	# Phase 47A: tighter 1.35 world-space courses and 1.8 relief so a 0.48 m
-	# quoin course or a 1.15 m capstone carries several chip/pit bands instead
-	# of stretching one soft tan gradient across its whole face.
-	_baltic_soot_stone_material.normal_scale = 1.8
+		albedo = _textures.get("cliff_detail")
+		normal = _textures.get("cliff_normal")
+	_baltic_soot_stone_material.albedo_texture = albedo
+	_baltic_soot_stone_material.normal_texture = normal
+	_baltic_soot_stone_material.roughness_texture = rough
 	_baltic_soot_stone_material.normal_enabled = normal != null
-	_baltic_soot_stone_material.ao_enabled = _bind_soot_ao(
-		_baltic_soot_stone_material, rough
-	)
-	_baltic_soot_stone_material.ao_light_affect = 0.65
-	_baltic_soot_stone_material.uv1_scale = Vector3(1.35, 1.35, 1.35)
+	_baltic_soot_stone_material.normal_scale = 1.25
+	_baltic_soot_stone_material.ao_enabled = false
+	_baltic_soot_stone_material.uv1_scale = Vector3(1.65, 1.65, 1.65)
 	_baltic_soot_stone_material.uv1_triplanar = true
 	_baltic_soot_stone_material.uv1_world_triplanar = true
 	_baltic_soot_stone_material.uv1_triplanar_sharpness = 12.0
 	_baltic_soot_stone_material.texture_filter = (
 		BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	)
-	_baltic_soot_stone_material.albedo_color = Color(0.46, 0.43, 0.39)
+	_baltic_soot_stone_material.albedo_color = Color(0.76, 0.74, 0.71)
 	_baltic_soot_stone_material.roughness = 0.96
 	_baltic_soot_stone_material.metallic_specular = 0.24
 
 
 func _ensure_baltic_soot_stone_material() -> StandardMaterial3D:
 	if _baltic_soot_stone_material == null:
-		_baltic_soot_stone_material = _make_material(Color(0.46, 0.43, 0.39), 0.96, 0.0)
+		_baltic_soot_stone_material = _make_material(Color(0.76, 0.74, 0.71), 0.96, 0.0)
 	_configure_baltic_soot_stone_material()
 	return _baltic_soot_stone_material
 

@@ -238,6 +238,7 @@ var _reduced_motion := false
 ## layer keeps its material reference so a season switch re-tints the whole
 ## diorama in place instead of rebuilding meshes.
 var _season := "summer"
+var _bohus_ice: MultiMeshInstance3D
 var _ivy_season_material: Material
 var _shrub_season_material: Material
 var _cliff_season_material: Material
@@ -417,14 +418,17 @@ func rebuild(
 	wall_green_rng.seed = _site_seed(site_id) + 113
 	_scatter_wall_ivy_and_shrubs(elements, terrain_mesh, site_id, wall_green_rng)
 
-	# Phase 33B: Bagaholmen's bare grey-brown south apron above the river jetty
-	# becomes lived-in Nordic heathland — low juniper/heather clusters with
-	# mossy tuft companions, kept outside the wall exclusion and above the
-	# shoreline.
+	# Keep low heath outside the ramparts while allowing it onto the
+	# exposed glacis where the separate tree exclusion is wider.
 	if site_id == "bohus_bagaholmen":
 		var heath_rng := RandomNumberGenerator.new()
 		heath_rng.seed = _site_seed(site_id) + 149
-		_scatter_bohus_heath(verts, normals, zones, water_level, heath_rng)
+		var heath_zones := _build_exclusion_zones(elements)
+		var hull := _fortress_hull(elements)
+		if hull.size() >= 3:
+			heath_zones.append({"type": "polygon", "points": hull, "r": 0.0})
+		_scatter_bohus_heath(verts, normals, heath_zones, water_level, heath_rng)
+		_scatter_bohus_ice(verts, water_level)
 
 	# Phase 12C grounding: break the hard 90-degree wall-to-turf and
 	# trunk-to-turf seams with dense living clumps instead of a crisp line.
@@ -448,8 +452,7 @@ func rebuild(
 		_scatter_horizon_trees(site_id, water_level, terrain_centre)
 	else:
 		_build_coastal_distant_isles(water_level)
-		# Phase 35B: 3 staggered low wooded peninsulas / estuary headlands far
-		# out across the water frame the sea horizon behind the castle.
+		# Staggered coastal ridges frame the sea behind the castle.
 		_build_coastal_peninsulas(water_level)
 
 	# Adopt the current live season on every freshly built layer, so a rebuild
@@ -2027,6 +2030,8 @@ func _surface_material(mesh: ArrayMesh, surface: int) -> Material:
 ## (foliage/grass shaders) and snow coverage is 0..1; StandardMaterial3D
 ## fallbacks take the same tint through albedo_color.
 func _apply_season_tints() -> void:
+	if is_instance_valid(_bohus_ice):
+		_bohus_ice.visible = _season == "winter"
 	var grass := Vector3(1.0, 1.0, 1.0)
 	var broad := Vector3(1.0, 1.0, 1.0)
 	var birch := Vector3(1.0, 1.0, 1.0)
@@ -2385,6 +2390,7 @@ func _make_horizon_material() -> Material:
 
 
 func _clear() -> void:
+	_bohus_ice = null
 	for node in _layer_nodes:
 		if is_instance_valid(node):
 			remove_child(node)
@@ -3442,11 +3448,8 @@ func _scatter_wall_ivy_and_shrubs(
 	_counts["shrubs"] = shrub_placed
 
 
-## Phase 34B: Nordic heathland clothed across the ACTUAL south-east jetty
-## apron — the sun-facing triangle from the south curtain wall (12, 22) down to
-## the wooden RiverJetty apron at (18, 44). ~50 low juniper/heather clusters and
-## ~95 mossy tufts bed into that bare gravel slope while a subtle 3.2 m winding
-## footpath is left clear from (13, 24) down to the jetty.
+## Low heath follows the island's green inclines and crag shelves, leaving
+## room for exposed granite and the walking route to the jetty.
 func _scatter_bohus_heath(
 	verts: PackedVector3Array,
 	normals: PackedVector3Array,
@@ -3456,8 +3459,8 @@ func _scatter_bohus_heath(
 ) -> void:
 	if verts.is_empty() or normals.size() != verts.size():
 		return
-	var shrub_target := 50
-	var tuft_target := 95
+	var shrub_target := 170
+	var tuft_target := 340
 	var shrub_mm := _create_layer(
 		"BohusHeath", _shrub_mesh, null, shrub_target, false
 	).multimesh
@@ -3466,113 +3469,150 @@ func _scatter_bohus_heath(
 	).multimesh
 	var shrub_placed := 0
 	var tuft_placed := 0
-	var tuft_capacity := tuft_mm.instance_count
-	# Winding footpath centreline: the straight line from the south wall gate
-	# to the jetty, bowed gently by a sine so it reads as a worn desire line.
 	var path_a := Vector2(13.0, 24.0)
 	var path_b := Vector2(18.0, 44.0)
-	var path_dir := path_b - path_a
-	var path_len_sq := maxf(path_dir.length_squared(), 1e-6)
-	var path_perp := Vector2(-path_dir.y, path_dir.x).normalized()
-	# Pre-bucket the terrain vertices that actually lie on the south-east
-	# apron (x -10..34, z 18..46) so rejection sampling stays dense instead of
-	# throwing away 98% of a whole-island heightfield.
 	var candidates := PackedInt32Array()
 	for i in range(verts.size()):
 		var v := verts[i]
-		if v.x < -10.0 or v.x > 34.0 or v.z < 18.0 or v.z > 46.0:
+		if absf(v.x) > 59.0 or absf(v.z) > 67.0:
 			continue
-		if v.y < water_level + 1.2 or v.y > water_level + 18.0:
+		if v.y < water_level + 1.3 or v.y > water_level + 23.0:
 			continue
-		if normals[i].y < 0.50:
+		if normals[i].y < 0.53:
 			continue
 		candidates.append(i)
-	if candidates.is_empty():
-		return
-	for _i in range(shrub_target * 220):
-		if shrub_placed >= shrub_target:
-			break
-		var index := candidates[rng.randi_range(0, candidates.size() - 1)]
+
+	# Draw without replacement, favouring broad heather drifts between crags.
+	var seed_value := _site_seed("bohus_bagaholmen")
+	while not candidates.is_empty() and shrub_placed < shrub_target:
+		var pick := rng.randi_range(0, candidates.size() - 1)
+		var index := candidates[pick]
+		candidates[pick] = candidates[candidates.size() - 1]
+		candidates.resize(candidates.size() - 1)
 		var ground := verts[index]
 		var planar := Vector2(ground.x, ground.z)
-		# Phase 36B: 1.8-2.4x larger lush coastal scrub so the juniper/heather
-		# cushions cascade down the crag and read at Hero distance instead of
-		# vanishing into tiny dots. The footpath check widens by the bush radius
-		# below so the enlarged shrubs still leave a clean 3.2 m corridor.
-		var scale := rng.randf_range(0.48, 0.92) * rng.randf_range(1.8, 2.4)
-		var path_clear := 1.6 + 0.65 * scale * 1.34
-		# Leave the ~3.2 m footpath bare; the sine bows its centreline so the
-		# clear band winds naturally instead of ruling a straight corridor.
-		var path_t := clampf(
-			(planar - path_a).dot(path_dir) / path_len_sq, 0.0, 1.0
+		var drift := _value_noise(planar.x * 0.14, planar.y * 0.14, seed_value)
+		if drift < rng.randf_range(0.28, 0.72):
+			continue
+		if _distance_squared_to_segment(planar, path_a, path_b) < 3.0 * 3.0:
+			continue
+		if _is_excluded_margin(planar, zones, 1.1):
+			continue
+
+		var width := rng.randf_range(0.58, 1.46)
+		var basis := Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(
+			Vector3(width * 1.12, rng.randf_range(0.24, 0.51), width)
 		)
-		var path_lateral := (planar - (path_a + path_dir * path_t)).dot(path_perp)
-		var path_bow := sin(path_t * PI * 1.5 + 0.35) * 0.85
-		if absf(path_lateral - path_bow) < path_clear:
-			continue
-		if _is_excluded(planar, zones):
-			continue
-		var spot := _jitter_position(rng, ground, 1.1)
-		if _is_excluded(Vector2(spot.x, spot.z), zones):
-			continue
-		var spot_t := clampf(
-			(Vector2(spot.x, spot.z) - path_a).dot(path_dir) / path_len_sq, 0.0, 1.0
-		)
-		var spot_lateral := (
-			Vector2(spot.x, spot.z) - (path_a + path_dir * spot_t)
-		).dot(path_perp)
-		var spot_bow := sin(spot_t * PI * 1.5 + 0.35) * 0.85
-		if absf(spot_lateral - spot_bow) < path_clear:
-			continue
-		# Low, wide, wind-pruned heath cushions rather than tall bushes.
-		var basis := Basis(Vector3.UP, rng.randf_range(0.0, TAU))
-		basis = basis.scaled(Vector3(
-			scale * rng.randf_range(1.02, 1.34),
-			scale * rng.randf_range(0.55, 0.78),
-			scale * rng.randf_range(1.02, 1.34)
-		))
 		shrub_mm.set_instance_transform(
-			shrub_placed, Transform3D(basis, spot - Vector3(0.0, 0.06, 0.0))
+			shrub_placed, Transform3D(basis, ground - Vector3(0.0, 0.05, 0.0))
 		)
-		# Windswept juniper green alternates with the muted heather brown-violet
-		# that shares the island's dry south slope.
-		if rng.randf() < 0.55:
-			shrub_mm.set_instance_color(shrub_placed, Color(
-				rng.randf_range(0.74, 0.92),
-				rng.randf_range(0.92, 1.10),
-				rng.randf_range(0.70, 0.88)
-			))
-		else:
-			shrub_mm.set_instance_color(shrub_placed, Color(
-				rng.randf_range(0.92, 1.06),
-				rng.randf_range(0.84, 0.98),
-				rng.randf_range(0.84, 1.00)
-			))
+		var tint := Color(0.80, 1.04, 0.75) if drift < 0.56 else Color(1.08, 0.83, 1.03)
+		shrub_mm.set_instance_color(shrub_placed, tint * rng.randf_range(0.84, 1.10))
 		shrub_placed += 1
-		var companions := rng.randi_range(1, 3)
-		for _c in range(companions):
-			if tuft_placed >= tuft_capacity:
-				break
-			var tuft_spot := spot + Vector3(
-				rng.randf_range(-0.85, 0.85), 0.0, rng.randf_range(-0.85, 0.85)
-			)
-			var tuft_scale := rng.randf_range(0.70, 1.25)
-			var tuft_basis := Basis(Vector3.UP, rng.randf_range(0.0, TAU))
-			tuft_basis = tuft_basis.scaled(Vector3.ONE * tuft_scale)
+		for _companion in range(2):
+			var offset := Vector2.from_angle(rng.randf_range(0.0, TAU)) * rng.randf_range(0.45, 0.72)
+			var normal := normals[index]
+			var rise := -(normal.x * offset.x + normal.z * offset.y) / normal.y
+			var tuft_spot := ground + Vector3(offset.x, rise - 0.06, offset.y)
+			var tuft_scale := rng.randf_range(0.50, 1.02)
 			tuft_mm.set_instance_transform(
-				tuft_placed,
-				Transform3D(tuft_basis, tuft_spot - Vector3(0.0, 0.05, 0.0))
+				tuft_placed, _transform_at(tuft_spot, tuft_scale, rng, 0.12)
 			)
-			tuft_mm.set_instance_color(tuft_placed, Color(
-				rng.randf_range(0.78, 0.98),
-				rng.randf_range(0.88, 1.08),
-				rng.randf_range(0.70, 0.92)
-			))
+			tuft_mm.set_instance_color(tuft_placed, _tuft_jittered_hue(_tuft_patch_hue(rng), rng))
 			tuft_placed += 1
 	shrub_mm.visible_instance_count = shrub_placed
 	tuft_mm.visible_instance_count = tuft_placed
 	_counts["bohus_heath_shrubs"] = shrub_placed
 	_counts["bohus_heath_tufts"] = tuft_placed
+
+
+## Scatter compact fragments along the actual shallow riverbed, with a separate
+## pool beside the jetty so its floes stay visible from the south apron.
+func _scatter_bohus_ice(verts: PackedVector3Array, water_level: float) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _site_seed("bohus_bagaholmen") + 197
+	var shore := PackedVector3Array()
+	var banks := PackedVector3Array()
+	var jetty := PackedVector3Array()
+	for point in verts:
+		var depth := water_level - point.y
+		var planar := Vector2(point.x, point.z)
+		if depth < 0.22:
+			continue
+		var jetty_local := (planar - Vector2(18.0, 44.0)).rotated(deg_to_rad(18.0))
+		if absf(jetty_local.x) > 1.7 and absf(jetty_local.x) < 6.0 and jetty_local.y > -1.0 and jetty_local.y < 11.0:
+			jetty.append(point)
+		elif depth < 2.4:
+			if absf(point.z) > 74.0:
+				banks.append(point)
+			elif absf(point.x) < 74.0:
+				shore.append(point)
+
+	var material := StandardMaterial3D.new()
+	material.vertex_color_use_as_albedo = true
+	material.roughness = 0.58
+	var limits := [68, 56, 20]
+	var capacity: int = limits[0] + limits[1] + limits[2]
+	_bohus_ice = _create_layer("BohusWinterIce", _build_ice_floe(rng), material, capacity, false)
+	var mm := _bohus_ice.multimesh
+	var used: Array[Vector2] = []
+	var pools := [shore, banks, jetty]
+	for group in range(pools.size()):
+		var pool: PackedVector3Array = pools[group]
+		var target: int = limits[group]
+		var placed := 0
+		for _attempt in range(target * 18):
+			if placed >= target or pool.is_empty():
+				break
+			var point := pool[rng.randi_range(0, pool.size() - 1)]
+			var planar := Vector2(point.x, point.z)
+			var width := rng.randf_range(0.42, 1.28)
+			var clear := true
+			for occupied in used:
+				if occupied.distance_squared_to(planar) < 2.25:
+					clear = false
+					break
+			if not clear:
+				continue
+			var basis := Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(
+				width * rng.randf_range(0.80, 1.30), rng.randf_range(0.70, 1.40), width
+			))
+			point.y = water_level
+			mm.set_instance_transform(used.size(), Transform3D(basis, point))
+			mm.set_instance_color(used.size(), Color(0.87, 0.97, 1.0).lerp(Color.WHITE, rng.randf()))
+			used.append(planar)
+			placed += 1
+	mm.visible_instance_count = used.size()
+	_counts["bohus_ice_floes"] = used.size()
+
+
+func _build_ice_floe(rng: RandomNumberGenerator) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rim := PackedVector3Array()
+	var segments := 7
+	for i in range(segments):
+		var angle := TAU * float(i) / float(segments) + rng.randf_range(-0.21, 0.21)
+		var radius := rng.randf_range(0.64, 1.0)
+		rim.append(Vector3(cos(angle) * radius, 0.07, sin(angle) * radius))
+	var centre := Vector3(-0.12, 0.18, 0.14)
+	var white := Color(0.84, 0.94, 0.98)
+	var edge := Color(0.30, 0.50, 0.59)
+	for i in range(segments):
+		var a := rim[i]
+		var b := rim[(i + 1) % segments]
+		var top_a := a * Vector3(0.81, 1.0, 0.81) + Vector3.UP * 0.07
+		var top_b := b * Vector3(0.81, 1.0, 0.81) + Vector3.UP * 0.07
+		var outward := Vector3(a.x + b.x, 0.0, a.z + b.z)
+		var frost := white.lerp(Color(0.62, 0.81, 0.89), rng.randf_range(0.0, 0.55))
+		_add_outward_tri(st, centre, top_a, top_b, Vector3.UP, white, frost, frost)
+		_add_outward_tri(st, top_a, a, b, outward + Vector3.UP, frost, edge, edge)
+		_add_outward_tri(st, top_a, b, top_b, outward + Vector3.UP, frost, edge, frost)
+		var bottom_a := a - Vector3.UP * 0.23
+		var bottom_b := b - Vector3.UP * 0.23
+		_add_outward_tri(st, a, bottom_a, bottom_b, outward, edge)
+		_add_outward_tri(st, a, bottom_b, b, outward, edge)
+	return st.commit()
 
 
 ## Weighted wall selection: long curtain walls receive proportionally more
@@ -4284,13 +4324,13 @@ func _build_coastal_distant_isles(water_level: float) -> void:
 			var row1_colors: Array = row_colors[ring + 1]
 			for seg in range(segments):
 				var next := (seg + 1) % segments
-				_add_isle_tri(
+				_add_horizon_tri(
 					st,
 					row0_points[seg], row0_points[next], row1_points[seg],
 					row0_normals[seg], row0_normals[next], row1_normals[seg],
 					row0_colors[seg], row0_colors[next], row1_colors[seg]
 				)
-				_add_isle_tri(
+				_add_horizon_tri(
 					st,
 					row0_points[next], row1_points[next], row1_points[seg],
 					row0_normals[next], row1_normals[next], row1_normals[seg],
@@ -4321,9 +4361,13 @@ func _build_coastal_distant_isles(water_level: float) -> void:
 func _build_coastal_peninsulas(water_level: float) -> void:
 	# Bearing (deg), distance (m), footprint radius (m), peak height above sea.
 	var peninsulas := [
-		[-44.0, 640.0, 240.0, 22.0],
-		[16.0, 990.0, 255.0, 26.0],
-		[64.0, 1390.0, 180.0, 16.0],
+		[-33.0, 450.0, 99.0, 15.0],
+		[11.0, 480.0, 112.0, 19.0],
+		[52.0, 515.0, 110.0, 17.0],
+		[-47.0, 680.0, 172.0, 33.0],
+		[0.0, 720.0, 178.0, 34.0],
+		[43.0, 770.0, 181.0, 32.0],
+		[70.0, 780.0, 147.0, 24.0],
 	]
 	var seed_value := _site_seed("coastal_headland") % 7919
 	var st := SurfaceTool.new()
@@ -4337,10 +4381,12 @@ func _build_coastal_peninsulas(water_level: float) -> void:
 		var peak := float(peninsula[3])
 		# Hard guard: never let a distant shore creep inside the playable
 		# headland's keep-out radius.
-		if distance - footprint * 0.35 < 480.0:
+		if distance - footprint < 325.0:
 			continue
 		var centre := Vector2(cos(bearing), sin(bearing)) * distance
 		var ridge_seed := seed_value + int(distance) * 13
+		var mist := smoothstep(440.0, 780.0, distance)
+		var coastal_tint := Color.WHITE.lerp(Color(1.68, 1.51, 1.86), mist)
 		var rows: Array = []
 		var row_normals: Array = []
 		var row_colors: Array = []
@@ -4375,7 +4421,7 @@ func _build_coastal_peninsulas(water_level: float) -> void:
 				color = color.lerp(Color(0.62, 0.68, 0.70), (1.0 - dome) * 0.50)
 				row_points.append(Vector3(x, height, z))
 				row_norms.append(normal)
-				row_cols.append(color)
+				row_cols.append(color * coastal_tint)
 			rows.append(row_points)
 			row_normals.append(row_norms)
 			row_colors.append(row_cols)
@@ -4389,13 +4435,13 @@ func _build_coastal_peninsulas(water_level: float) -> void:
 			var row1_colors: Array = row_colors[ring + 1]
 			for seg in range(segments):
 				var next := (seg + 1) % segments
-				_add_isle_tri(
+				_add_horizon_tri(
 					st,
 					row0_points[seg], row0_points[next], row1_points[seg],
 					row0_normals[seg], row0_normals[next], row1_normals[seg],
 					row0_colors[seg], row0_colors[next], row1_colors[seg]
 				)
-				_add_isle_tri(
+				_add_horizon_tri(
 					st,
 					row0_points[next], row1_points[next], row1_points[seg],
 					row0_normals[next], row1_normals[next], row1_normals[seg],
@@ -4443,23 +4489,6 @@ func _coastal_isle_height(
 	var crag := clampf(n1 * 0.55 + n2 * 0.30 + n3 * 0.15, 0.0, 1.0)
 	var ridge_height := peak * (0.22 + 1.08 * crag * crag)
 	return water_level - 8.0 + (ridge_height + 8.0) * envelope
-
-
-func _add_isle_tri(
-	st: SurfaceTool,
-	a: Vector3, b: Vector3, c: Vector3,
-	na: Vector3, nb: Vector3, nc: Vector3,
-	ca: Color, cb: Color, cc: Color
-) -> void:
-	st.set_normal(na)
-	st.set_color(ca)
-	st.add_vertex(a)
-	st.set_normal(nb)
-	st.set_color(cb)
-	st.add_vertex(b)
-	st.set_normal(nc)
-	st.set_color(cc)
-	st.add_vertex(c)
 
 
 ## Thousands of distant pines and broadleaf crowns scattered across the horizon

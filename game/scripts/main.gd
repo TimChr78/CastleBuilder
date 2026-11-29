@@ -21,9 +21,9 @@ const WATER_SHADER := preload("res://shaders/water.gdshader")
 ## checkout or a parallel edit still falls back to ProceduralSkyMaterial.
 const SKY_CLOUDS_SHADER_PATH := "res://shaders/sky_clouds.gdshader"
 # Scene-linear equator colors measured from our CC0 Poly Haven puresky EXR HDRIs
-# (sunflowers_puresky, kloppenheim_06_puresky, evening_road_01_puresky), shared by fog & water.
+# (citrus_orchard_puresky, kloppenheim_06_puresky, evening_road_01_puresky), shared by fog & water.
 const HDR_SKIES := {
-	"summer": ["res://assets/textures/sky_summer_golden.exr", Color(0.41, 0.46, 0.44)],
+	"summer": ["res://assets/textures/sky_summer_golden.exr", Color(0.46, 0.55, 0.67)],
 	"autumn": ["res://assets/textures/sky_autumn_amber.exr", Color(0.76, 0.68, 0.58)],
 	"winter": ["res://assets/textures/sky_winter_nordic.exr", Color(0.74, 0.84, 0.90)],
 }
@@ -464,6 +464,11 @@ func _apply_site_look(site_id: String) -> void:
 		_terrain_material.set_shader_parameter("bedrock_slope", bedrock_slope)
 		_terrain_material.set_shader_parameter("shore_height", shore_height)
 		_terrain_material.set_shader_parameter("wet_shore_band", wet_band)
+		var lake_island := site_id == "lake_island"
+		_terrain_material.set_shader_parameter("damp_lake_island", lake_island)
+		_terrain_material.set_shader_parameter(
+			"lakebed_color", Color(0.22, 0.20, 0.13) if lake_island else Color(0.29, 0.30, 0.26)
+		)
 
 	_configure_water(water_level, water_shallow, water_deep, water_foam)
 	_water_level = water_level
@@ -524,6 +529,7 @@ func _configure_water(
 		_water_material.set_shader_parameter("shallow_color", shallow)
 		_water_material.set_shader_parameter("deep_color", deep)
 		_water_material.set_shader_parameter("foam_color", foam)
+		_water_material.set_shader_parameter("sheltered_lake", _active_site_id == "lake_island")
 
 
 func _load_hdr_sky_texture(res_path: String) -> Texture2D:
@@ -946,6 +952,10 @@ func _apply_sun_time(hour: float) -> void:
 			# white bar over the 5 km sea, so 0.00035 keeps the far sapphire
 			# ocean blue all the way to the sky.
 			fog_density = 0.00035
+		if _active_site_id == "lake_island" and _visual_season == "summer":
+			fog_color = horizon.lerp(Color(0.22, 0.34, 0.40), 0.56)
+			fog_depth_begin = 430.0
+			fog_depth_end = 1550.0
 		_environment.fog_light_color = fog_color
 		_environment.fog_light_energy = 1.0 if hdr_sky else 0.95
 		# Phase 35B: a little sun scatter makes the horizon haze glow warmly
@@ -1069,6 +1079,7 @@ func _apply_sun_time(hour: float) -> void:
 		# tint its Fresnel reflection with the exact sky horizon so the distant
 		# water plane melts into the sky with no grey strip.
 		if _water_material != null:
+			_water_material.set_shader_parameter("summer_water", _visual_season == "summer")
 			_water_material.set_shader_parameter("sun_dir", sun_dir)
 			_water_material.set_shader_parameter("sun_color", sun_color)
 			_water_material.set_shader_parameter("sky_color", horizon)
