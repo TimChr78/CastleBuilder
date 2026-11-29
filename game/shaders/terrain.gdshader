@@ -535,6 +535,27 @@ void fragment() {
 	albedo = mix(albedo, scree, clamp(scree_mask, 0.0, 1.0));
 	albedo = mix(albedo, bedrock, bedrock_mask);
 
+	// --- Phase 14B: mossy turf & heather pockets on the crag mound --------
+	// The exposed Bohus bedrock mound used to read as bare dark grey dirt on
+	// its mid-slope flanks. Weave broader organic patches of dark mossy turf
+	// and heather/soil across the crag so the island slope reads as rocky
+	// Nordic crag with living grass pockets.
+	float crag_band = smoothstep(0.20, 0.30, slope) * (1.0 - smoothstep(0.60, 0.70, slope));
+	if (crag_band > 0.001) {
+		float crag_weave = fbm2(wp.xz * 0.18 + vec2(4.1, 8.7));
+		float crag_patch = smoothstep(0.38, 0.72, crag_weave) * crag_band * bedrock_mask;
+		float crag_soil = fbm2(wp.xz * 0.42 + vec2(9.7, 3.4));
+		vec3 crag_turf = mix(
+			moss_color.rgb * rock_tint.rgb * 0.86,
+			heather_color.rgb * grass_tint.rgb * (0.86 + 0.24 * crag_soil),
+			smoothstep(0.30, 0.82, crag_soil)
+		);
+		crag_turf *= 0.88 + 0.24 * crag_weave;
+		// Autumn turns these pockets into muted olive-umber stubble.
+		crag_turf = mix(crag_turf, vec3(0.16, 0.13, 0.06), autumn_warmth * 0.60);
+		albedo = mix(albedo, crag_turf, clamp(crag_patch * 0.55, 0.0, 1.0));
+	}
+
 	// Deep fracture crevices on steep bedrock: the triplanar high-frequency
 	// field cuts shadowed joints that read as real fissures in the granite.
 	float cliff_fracture = smoothstep(0.46, 0.80, tri_high) * bedrock_mask;
@@ -702,10 +723,11 @@ void fragment() {
 		grass_pert -= n * dot(grass_pert, n);
 		float meadow_near = 1.0 - smoothstep(26.0, 44.0, length(wp - CAMERA_POSITION_WORLD));
 		// Phase 12B: keep the dual-rotated turf normal crisp inside 0..22 m
-		// (0.48 strength) and ease it back to 0.36 toward its 44 m cutoff, so
-		// Headland's foreground ground reads tactile rather than smooth.
+		// and ease it back toward its 44 m cutoff. Phase 14B softens both ends
+		// (0.30 instead of 0.48 close) so grazing sun angles never amplify
+		// shadow streaks across sloped Headland turf.
 		float meadow_crisp = 1.0 - smoothstep(16.0, 22.0, length(wp - CAMERA_POSITION_WORLD));
-		float meadow_n_strength = mix(0.36, 0.48, meadow_crisp);
+		float meadow_n_strength = mix(0.22, 0.30, meadow_crisp);
 		bumped = normalize(bumped + grass_pert * meadow_n_strength * meadow_near * grass_mask);
 
 		float cliff_w = smoothstep(0.25, 0.62, bedrock_mask);

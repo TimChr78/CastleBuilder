@@ -209,6 +209,11 @@ void fragment() {
 	vec3 water = mix(shallow_color.rgb, deep_color.rgb, smoothstep(0.0, 0.78, depth_t));
 	water = mix(water, deep_color.rgb, smoothstep(0.55, 1.0, depth_t) * 0.35);
 	water *= mix(0.84, 1.0, smoothstep(0.0, 2.5, d_noisy));
+	// Phase 14B: gently restore blue-green saturation so both the near shallows
+	// and the far reaches keep an unmistakable Nordic teal instead of drifting
+	// desaturated grey-blue under the warm autumn sky.
+	float water_luma = dot(water, vec3(0.299, 0.587, 0.114));
+	water = clamp(mix(vec3(water_luma), water, 1.10), vec3(0.0), vec3(1.0));
 
 	// Fresnel sky reflection: strong at grazing angles, faint looking down.
 	// The blend is kept slightly below full so the Headland sea keeps its rich
@@ -216,14 +221,13 @@ void fragment() {
 	vec3 view_dir = normalize(CAMERA_POSITION_WORLD - v_world_pos);
 	float fresnel = pow(1.0 - clamp(dot(n, view_dir), 0.0, 1.0), fresnel_power);
 	fresnel = mix(0.04, 1.0, fresnel);
-	vec3 sky = sky_color.rgb;
-	// Phase 13B: pull the sky reflection 45% toward a cool slate-blue before the
-	// Fresnel blend. Autumn's warm golden sky (and any sepia horizon tint) can
-	// no longer turn the river murky brown-grey; the water keeps its deep
-	// blue-green Nordic body. The far-horizon melt below still uses the true
+	// Phase 14B: pull the sky reflection 62% toward a cool slate-teal before the
+	// Fresnel blend. Autumn's warm golden sky can no longer turn the river
+	// murky brown-grey, and the blue-green Nordic body contrasts against the
+	// warm orange autumn trees. The far-horizon melt below still uses the true
 	// sky colour so the waterline meets the sky exactly.
-	sky = mix(sky, vec3(0.36, 0.48, 0.62), 0.45);
-	vec3 col = mix(water, sky, fresnel * 0.28);
+	vec3 cool_sky = mix(sky_color.rgb, vec3(0.22, 0.42, 0.56), 0.62);
+	vec3 col = mix(water, cool_sky, fresnel * 0.28);
 
 	// Crisp sun glint: a tight Blinn-style highlight broken up by the fine
 	// ripple field so it reads as scattered sparkles rather than a blob.

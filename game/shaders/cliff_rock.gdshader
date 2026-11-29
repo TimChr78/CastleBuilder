@@ -123,13 +123,23 @@ void fragment() {
 	}
 
 	// Bare rock base matched in linear space to terrain.gdshader's source_color
-	// Bohus granite (sRGB 0.44..0.47 -> linear 0.16..0.18) so 3D outcrops merge
-	// seamlessly into the crag bedrock instead of popping as pale grey discs.
-	vec3 bare_rock = vec3(0.155, 0.170, 0.180);
+	// Bohus granite. Phase 14B darkens it to the weathered dark-grey crag the
+	// island is cut from, so 3D outcrops sink into the bedrock instead of
+	// popping as pale grey discs.
+	vec3 bare_rock = vec3(0.115, 0.128, 0.138);
 	float mineral_low = fbm2(wp.xz * 0.55 + wp.y * 0.11);
 	float mineral_mid = fbm2(wp.xz * 2.10 + vec2(13.7, 4.9));
 	bare_rock *= 0.84 + 0.26 * mineral_low;
 	bare_rock *= 0.90 + 0.20 * mineral_mid;
+	// Phase 14B: multi-scale dark crevice mottling. Fine mineral grain plus a
+	// mid-scale hollow field pinches the weathered Bohus crag into organic dark
+	// pockets instead of one flat grey slab.
+	float mineral_fine = fbm2(wp.xz * 5.60 + wp.y * 0.73);
+	float crevice_mottle = smoothstep(
+		0.46, 0.82, (1.0 - mineral_mid) * 0.55 + (1.0 - mineral_fine) * 0.45
+	);
+	bare_rock *= mix(0.70, 1.0, crevice_mottle);
+	bare_rock *= 0.88 + 0.24 * mineral_fine * crevice_mottle;
 	float feldspar = smoothstep(0.55, 0.86, mineral_mid * 0.6 + mineral_low * 0.4);
 	bare_rock = mix(bare_rock, vec3(0.215, 0.190, 0.155), feldspar * 0.30);
 	float slate_seam = smoothstep(0.52, 0.84, 1.0 - mineral_mid);
@@ -145,18 +155,17 @@ void fragment() {
 	albedo = mix(albedo, lichen_color.rgb * 0.86, lichen * 0.32);
 
 	// Broken, crevice-hugging dark Nordic moss on upwards-facing slab tops.
-	// Deliberately sparse and dark: the old bright green/tan blanket read as a
-	// flat "mushroom cap" disc; this retreats into the joints instead.
-	float moss_field = fbm2(wp.xz * 0.65 + vec2(5.0, 11.0));
-	float top_moss = smoothstep(0.62, 0.88, n.y)
-		* smoothstep(0.42, 0.78, moss_field) * 0.45;
-	vec3 dark_moss = vec3(0.14, 0.19, 0.09);
+	// Phase 14B: richer organic mossy/grassy tops that blend the outcrops into
+	// the island's moss and turf instead of reading as pale pebbles on dirt.
+	float top_moss = smoothstep(0.48, 0.80, n.y)
+		* smoothstep(0.25, 0.68, fbm2(wp.xz * 0.52 + vec2(5.0, 11.0))) * 0.78;
+	vec3 dark_moss = vec3(0.11, 0.18, 0.07);
 	albedo = mix(albedo, dark_moss, top_moss * mix(0.55, 1.0, crevice));
 
-	// Autumn: keep the bare granite cool grey; only the subtle mossy crevices
-	// shift toward a dark olive-umber, never bright tan slab tops.
+	// Autumn: keep the bare granite cool grey; only the mossy tops shift toward
+	// a muted olive-umber so the crag still reads as autumn Nordic rock.
 	if (autumn_warmth > 0.001) {
-		vec3 autumn_crack_moss = vec3(0.18, 0.14, 0.07);
+		vec3 autumn_crack_moss = vec3(0.16, 0.13, 0.06);
 		albedo = mix(albedo, autumn_crack_moss, top_moss * autumn_warmth * 0.65);
 	}
 

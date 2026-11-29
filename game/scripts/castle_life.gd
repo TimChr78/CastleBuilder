@@ -87,10 +87,63 @@ var _window_dark_material: StandardMaterial3D
 var _plinth_material: StandardMaterial3D
 var _chimney_material: StandardMaterial3D
 var _style_id := ""
+## Phase 14A: shared procedural masonry maps (ashlar_normal / ashlar_detail)
+## handed in by main.gd so the flat StandardMaterial3D stonework here — round
+## tower merlons, foundation plinths, walkways, coping and chimneys — carries
+## the same coursed-stone relief as the shader-driven curtain walls.
+var _textures: Dictionary = {}
 
 
 func _ready() -> void:
 	_ensure_materials()
+
+
+## Phase 14A: bind the shared procedural masonry maps, then re-texture every
+## stone material that was already built against an empty dictionary.
+func set_textures(textures: Dictionary) -> void:
+	_textures = textures
+	_apply_stone_textures()
+
+
+## Enable world-space triplanar ashlar relief on the flat stonework materials so
+## plinths, merlons, walkways, coping and chimneys read as carved coursed stone
+## with real mortar joints and zero UV stretching.
+func _apply_stone_textures() -> void:
+	if not _textures.has("ashlar_normal") or not _textures.has("ashlar_detail"):
+		return
+	var normal_tex: Texture2D = _textures["ashlar_normal"]
+	var detail_tex: Texture2D = _textures["ashlar_detail"]
+	var stone_materials: Array[StandardMaterial3D] = [
+		_limestone_material,
+		_plinth_material,
+		_stone_material,
+		_coping_material,
+		_chimney_material,
+	]
+	for mat in stone_materials:
+		if mat == null:
+			continue
+		# World-space triplanar mapping projects the coursed ashlar relief in
+		# metres, so a CurvedCylinderMesh plinth and a BoxMesh merlon both get
+		# correctly scaled masonry instead of smeared or pinched UVs.
+		mat.uv1_triplanar = true
+		mat.uv1_world_triplanar = true
+		mat.uv1_scale = Vector3(0.20, 0.20, 0.20)
+		mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+		mat.normal_enabled = true
+		mat.normal_texture = normal_tex
+		mat.normal_scale = 0.65
+		# The ashlar detail map carries its mortar joints in the green channel;
+		# feeding it through AO carves those joints dark into the stone.
+		mat.ao_enabled = true
+		mat.ao_texture = detail_tex
+		mat.ao_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_GREEN
+		mat.ao_light_affect = 0.55
+	if _limestone_material != null:
+		# Ground the old glaring light grey-white merlons down to a weathered
+		# warm-grey limestone that sits with the sandstone rather than glowing.
+		_limestone_material.albedo_color = Color(0.66, 0.63, 0.57)
+		_limestone_material.roughness = 0.90
 
 
 func _process(delta: float) -> void:
@@ -433,6 +486,26 @@ func _add_tower_floor(tower: Dictionary, index: int) -> void:
 		)
 		# Long face tangent to the drum, depth radial across the wall head.
 		merlon_instance.rotation.y = -(angle + PI * 0.5)
+		_add_battlement_cap(root, merlon_instance, merlon_size, i)
+
+
+## Phase 14A: a thin projecting stone coping cap on top of each merlon. Without
+## it the foreground crenellation ring read as a row of bare boxes; the proud
+## coping course gives every merlon a carved medieval battlement silhouette.
+func _add_battlement_cap(
+	root: Node3D, merlon: MeshInstance3D, merlon_size: Vector3, index: int
+) -> void:
+	var cap := BoxMesh.new()
+	cap.size = Vector3(merlon_size.x + 0.08, 0.08, merlon_size.z + 0.08)
+	var cap_instance := _add_mesh_instance(
+		root,
+		cap,
+		_coping_material,
+		merlon.position + Vector3(0.0, merlon_size.y * 0.5 + 0.04, 0.0),
+		"MerlonCap_%d" % index,
+		true
+	)
+	cap_instance.rotation.y = merlon.rotation.y
 
 
 ## The *Konsten* reservoir at Bohus: a crisp stone-coped basin of calm dark
@@ -1249,6 +1322,7 @@ func _ensure_chimney_material() -> void:
 			_chimney_material = _make_material(Color(0.42, 0.44, 0.46), 0.92, 0.0)
 		_:
 			_chimney_material = _make_material(STONE, 0.95, 0.0)
+	_apply_stone_textures()
 
 
 ## One dressed-stone flue: a tapering square shaft, a stepped corbelled crown
@@ -2579,6 +2653,7 @@ func _ensure_plinth_material() -> void:
 			_plinth_material = _make_material(Color(0.46, 0.44, 0.41), 0.92, 0.0)
 		_:
 			_plinth_material = _make_material(STONE, 0.95, 0.0)
+	_apply_stone_textures()
 
 
 ## Battered dressed-stone foundation plinth skirt beneath every non-Nordic keep
@@ -3312,6 +3387,8 @@ func _ensure_materials() -> void:
 		_window_dark_material.roughness = 0.18
 		_window_dark_material.metallic = 0.15
 		_window_dark_material.metallic_specular = 0.70
+	# Phase 14A: re-apply the shared ashlar relief after a fresh material build.
+	_apply_stone_textures()
 
 
 func _make_material(color: Color, roughness: float, metallic: float) -> StandardMaterial3D:

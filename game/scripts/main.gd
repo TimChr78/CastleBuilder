@@ -155,8 +155,8 @@ var _commission_was_visible := false
 # stay on the tight 120 m rig. _enforce_shadow_rig() re-applies these values
 # after every camera update so the orbit camera can never flatten them.
 var _site_shadow_max_distance := 105.0
-var _site_shadow_blur := 0.55
-var _site_shadow_normal_bias := 2.05
+var _site_shadow_blur := 0.35
+var _site_shadow_normal_bias := 1.35
 var _site_shadow_split_1 := 0.06
 var _site_shadow_split_2 := 0.18
 var _site_shadow_split_3 := 0.42
@@ -322,17 +322,16 @@ func _apply_site_look(site_id: String) -> void:
 	var grass_slope_limit := 0.30
 	var scree_slope := 0.45
 	var bedrock_slope := 0.68
-	# Phase 13A shadow acne fix: fine parallel hatching/ribbing showed on all
-	# five unrelated materials because the old 0.03 bias with a 0.45-0.50 normal
-	# offset was far below Godot 4 Forward+'s 2.0 default. A 0.07 depth bias and
-	# a full 2.05 normal offset kill the striping on walls, crags, merlons,
-	# terrain and plinths, while the terrain itself still casts no shadow.
-	var shadow_bias := 0.07
+	# Phase 14A shadow balance for the 4x sharper 8192 shadow map. The old 0.07
+	# depth bias + 2.05 normal offset was tuned for the coarser 4096 map and now
+	# over-compensates: 1.35 clears the wall/merlon acne while staying tight
+	# enough that the Headland's sloped terrain no longer smears tree shadows.
+	var shadow_bias := 0.05
 	# Every site starts on the tight 185 m citadel rig with the steep splits and
-	# a softened 0.55 blur; the wide Headland view overrides the span below.
+	# a softened 0.35 blur; the wide Headland view overrides the span below.
 	_site_shadow_max_distance = 185.0
-	_site_shadow_blur = 0.55
-	_site_shadow_normal_bias = 2.05
+	_site_shadow_blur = 0.35
+	_site_shadow_normal_bias = 1.35
 	_site_shadow_split_1 = 0.08
 	_site_shadow_split_2 = 0.22
 	_site_shadow_split_3 = 0.50
@@ -387,12 +386,12 @@ func _apply_site_look(site_id: String) -> void:
 			water_foam = Color(0.78, 0.84, 0.84)
 			# Loop 17B / Phase 11B: the Headland's wide panorama keeps a 135 m
 			# cascade so the near 0.045 / 0.14 / 0.36 splits concentrate shadow
-			# resolution right where the foreground trees are. Phase 13A lifts
-			# the normal offset to 2.05 and softens the blur to 0.55 so shadow
-			# texel stair-stepping on the terrain never reads as hatching.
+			# resolution right where the foreground trees are. Phase 14A rides
+			# the 8192 map with a 1.35 normal offset and 0.35 blur so the
+			# sloped terrain casts crisp, un-smeared tree shadows.
 			_site_shadow_max_distance = 135.0
-			_site_shadow_blur = 0.55
-			_site_shadow_normal_bias = 2.05
+			_site_shadow_blur = 0.35
+			_site_shadow_normal_bias = 1.35
 			_site_shadow_split_1 = 0.045
 			_site_shadow_split_2 = 0.14
 			_site_shadow_split_3 = 0.36
@@ -670,16 +669,16 @@ func _setup_sun() -> void:
 	_sun.directional_shadow_split_3 = 0.42
 	_sun.directional_shadow_blend_splits = true
 	# Loop 17B per-site cascade: 120 m for the citadel sites (Headland widens to
-	# 135 m in _apply_site_look). Phase 13A: the Forward+ shadow acne striping
-	# across walls, crags, merlons, terrain and plinths came from the old 0.03
-	# depth bias and a 0.50 normal offset far below Godot 4's 2.0 default. The
-	# 0.07 bias + 2.05 normal offset + softened 0.55 blur remove the hatching
-	# while keeping silhouettes attached to their casters.
+	# 135 m in _apply_site_look). Phase 14A: the 8192 shadow map is four times
+	# sharper than the 4096 it replaced, so the bias retunes down to a 0.05
+	# depth bias / 1.35 normal offset / 0.35 blur. That clears wall and merlon
+	# acne without the smeared, stretched tree shadows the 2.05 offset produced
+	# on the Headland's sloped terrain.
 	_sun.directional_shadow_max_distance = 120.0
 	_sun.directional_shadow_fade_start = 0.80
-	_sun.shadow_bias = 0.07
-	_sun.shadow_normal_bias = 2.05
-	_sun.shadow_blur = 0.55
+	_sun.shadow_bias = 0.05
+	_sun.shadow_normal_bias = 1.35
+	_sun.shadow_blur = 0.35
 	# A 25 m pancake keeps tall keeps inside the shadow ortho volume without
 	# widening the cascade and losing depth precision.
 	_sun.directional_shadow_pancake_size = 25.0
@@ -867,11 +866,13 @@ func _season_grade_colors(
 ) -> Array:
 	match _visual_season:
 		"autumn":
-			# Phase 8B: a genuinely warm, golden low-sun autumn — copper key,
-			# honey horizon and a cool slate-blue zenith for Tiny Glade depth.
-			sun_color = sun_color.lerp(Color(1.0, 0.64, 0.32), 0.52)
-			horizon = horizon.lerp(Color(0.92, 0.72, 0.48), 0.55)
-			top_color = top_color.lerp(Color(0.26, 0.34, 0.52), 0.30)
+			# Phase 14A: a crisp, clear golden October sky. The old 0.55 muddy
+			# brown horizon wash and 0.52 copper key drowned the autumn palette
+			# in haze, so the horizon blend drops to 0.28 and the key keeps a
+			# clean warm gold while the zenith holds a crisp cool blue.
+			sun_color = sun_color.lerp(Color(1.0, 0.72, 0.42), 0.42)
+			horizon = horizon.lerp(Color(0.84, 0.74, 0.62), 0.28)
+			top_color = top_color.lerp(Color(0.24, 0.40, 0.66), 0.22)
 		"winter":
 			sun_color = sun_color.lerp(Color(0.86, 0.92, 1.0), 0.42)
 			horizon = horizon.lerp(Color(0.80, 0.86, 0.93), 0.55)
@@ -896,9 +897,9 @@ func _season_energy_scale() -> float:
 ## Hold the per-site Forward+ shadow rig. The orbit camera used to retune the
 ## cascade span, splits, normal offset and blur while zooming; the span now
 ## comes from the _site_* rig that _apply_site_look() stored, and the steep
-## splits, 0.55 blur, 2.05 normal offset and 0.80 fade start are restored after
-## every camera update. Phase 13A's 0.07 depth bias + 2.05 normal offset remove
-## the shadow-map acne hatching, and the 25 m pancake keeps tall keeps covered.
+## splits, 0.35 blur, 1.35 normal offset and 0.80 fade start are restored after
+## every camera update. Phase 14A's 0.05 depth bias + 1.35 normal offset balance
+## the 8192 shadow map, and the 25 m pancake keeps tall keeps covered.
 func _enforce_shadow_rig() -> void:
 	if _sun == null:
 		return
@@ -912,8 +913,8 @@ func _enforce_shadow_rig() -> void:
 		_sun.directional_shadow_split_3 = _site_shadow_split_3
 	if not is_equal_approx(_sun.directional_shadow_fade_start, 0.80):
 		_sun.directional_shadow_fade_start = 0.80
-	if not is_equal_approx(_sun.shadow_bias, 0.07):
-		_sun.shadow_bias = 0.07
+	if not is_equal_approx(_sun.shadow_bias, 0.05):
+		_sun.shadow_bias = 0.05
 	if not is_equal_approx(_sun.shadow_normal_bias, _site_shadow_normal_bias):
 		_sun.shadow_normal_bias = _site_shadow_normal_bias
 	if not is_equal_approx(_sun.shadow_blur, _site_shadow_blur):
@@ -2114,6 +2115,11 @@ func _apply_scene(
 		)
 		_environment_props.call("set_reduced_motion", _reduced_motion)
 	if _castle_life != null:
+		# Phase 14A: hand the shared ashlar normal/detail maps to castle life too,
+		# so the M2 Baltic round-tower merlons, the Headland sandstone plinths and
+		# the stone walkways pick up real coursed-stone relief before rebuilding.
+		if _castle_life.has_method("set_textures"):
+			_castle_life.call("set_textures", _procedural_textures)
 		_castle_life.call(
 			"rebuild",
 			element_array,

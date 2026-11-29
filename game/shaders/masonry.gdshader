@@ -631,7 +631,11 @@ void fragment() {
 		if (ashlar_surface) {
 			// Real mipmapped course/bevel relief on vertical walls; upward
 			// parapet tops read as clean dressed flagstone with zero crosshatch.
-			float ashlar_n = abs(wn.y) > 0.7 ? -0.30 : -0.66;
+			// Phase 14B: Baltic brick (LOD shells cannot resolve dressed trim)
+			// drops 30% of the relief so hand-laid brick never reads
+			// over-embossed with deep uniform joints.
+			float brick_relief = material_palette == 1 ? -0.46 : -0.66;
+			float ashlar_n = abs(wn.y) > 0.7 ? -0.30 : brick_relief;
 			vec3 n_tex_w = triplanar_ashlar_normal(wp, wn, ashlar_uv_scale);
 			vec3 n_tex_t = n_tex_w - wn * dot(n_tex_w, wn);
 			NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(n_tex_t, 0.0)).xyz * ashlar_n * normal_dist_fade);
@@ -735,7 +739,11 @@ void fragment() {
 			// Gentler mip bias above plus this tighter fade: distant curtain
 			// walls and towers carry zero stipple/moire while staying sharp up close.
 			float mortar_dist_fade = 1.0 - smoothstep(20.0, 52.0, cam_dist);
-			albedo = mix(albedo, palette_mortar() * (0.88 + 0.24 * d.b), (1.0 - d.g) * mortar_dist_fade * 0.58 * wall_mask);
+			// Phase 14B: soften the deepest Baltic brick crevice darkening
+			// (~28% at d.g = 0) so joints read as sandy lime bedding, not
+			// harsh black grooves.
+			float brick_crevice = material_palette == 1 ? mix(0.72, 1.0, d.g) : 1.0;
+			albedo = mix(albedo, palette_mortar() * (0.88 + 0.24 * d.b), (1.0 - d.g) * mortar_dist_fade * 0.58 * wall_mask * brick_crevice);
 			albedo *= 1.0 + (d.b - 0.5) * 0.24 * mix(0.35, 1.0, wall_mask);
 			albedo *= 0.90 + 0.16 * d.a;
 			albedo *= mix(0.84, 1.04, patches);
@@ -907,8 +915,11 @@ void fragment() {
 	if (ashlar_surface) {
 		// Real mipmapped course/bevel relief. Upward-facing parapet tops get a
 		// much gentler 0.22 strength so coping stays crisp with zero
-		// salt-and-pepper speckle from the stone normal map.
-		float ashlar_n = abs(wn.y) > 0.7 ? -0.30 : -0.66;
+		// salt-and-pepper speckle from the stone normal map. Phase 14B: Baltic
+		// brick drops 30% of the vertical relief so hand-laid face brick never
+		// reads over-embossed with deep uniform joints.
+		float brick_relief = (material_palette == 1 && !dressed_trim) ? -0.46 : -0.66;
+		float ashlar_n = abs(wn.y) > 0.7 ? -0.30 : brick_relief;
 		vec3 n_tex_w = triplanar_ashlar_normal(wp, wn, ashlar_uv_scale);
 		vec3 n_tex_t = n_tex_w - wn * dot(n_tex_w, wn);
 		NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(n_tex_t, 0.0)).xyz * ashlar_n * normal_dist_fade);
@@ -1030,7 +1041,11 @@ void fragment() {
 		// Gentler mip bias above plus this tighter fade: distant curtain
 		// walls and towers carry zero stipple/moire while staying sharp up close.
 		float mortar_dist_fade = 1.0 - smoothstep(20.0, 52.0, cam_dist);
-		albedo = mix(albedo, palette_mortar() * (0.88 + 0.24 * d.b), (1.0 - d.g) * mortar_dist_fade * 0.58 * wall_mask);
+		// Phase 14B: soften the deepest Baltic brick crevice darkening (~28%
+		// at d.g = 0) so joints read as sandy lime bedding, not harsh black
+		// grooves on the shaded M2 wall.
+		float brick_crevice = (material_palette == 1 && !dressed_trim) ? mix(0.72, 1.0, d.g) : 1.0;
+		albedo = mix(albedo, palette_mortar() * (0.88 + 0.24 * d.b), (1.0 - d.g) * mortar_dist_fade * 0.58 * wall_mask * brick_crevice);
 		albedo *= 1.0 + (d.b - 0.5) * 0.24 * mix(0.35, 1.0, wall_mask);
 		albedo *= 0.90 + 0.16 * d.a;
 		albedo *= mix(0.84, 1.04, patches_mix);
