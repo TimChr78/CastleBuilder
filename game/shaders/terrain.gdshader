@@ -583,7 +583,9 @@ void fragment() {
 	// Phase 33A: the minimum slope was dropped from 0.16 so the broad, gently
 	// tilted rubble apron above the wooden jetty also grows living turf. Opus
 	// 5.5 and GPT 6.2 Sol both flagged that apron as a bare grey-brown scar.
-	float crag_band = smoothstep(0.06, 0.18, slope) * (1.0 - smoothstep(0.72, 0.78, slope));
+	// Phase 34A: broaden the band down to near-flat slopes so Bohus's gently
+	// tilted south-east rubble apron above the jetty greens over too.
+	float crag_band = smoothstep(0.02, 0.14, slope) * (1.0 - smoothstep(0.72, 0.80, slope));
 	// Keep the shoreline rock dark and bare: the living crag turf only starts
 	// a couple of metres above the site's water level. Phase 33A widens the
 	// band down toward the shore so the whole south apron greened over.
@@ -597,7 +599,9 @@ void fragment() {
 		// Phase 33A: lower patch threshold plus a gentler cover ramp lets the
 		// crag field itself read as a winding organic path of bare earth
 		// threading between broad mossy heath, instead of huge bald patches.
-		float crag_patch = smoothstep(0.16, 0.50, crag_field) * crag_band * bedrock_mask;
+		// Phase 34A: let the patch field run where the bedrock mask is only
+		// moderate, so the scree aprons are covered too, not just bare bedrock.
+		float crag_patch = smoothstep(0.16, 0.50, crag_field) * crag_band * max(bedrock_mask, scree_mask * 0.85);
 		// Rich Nordic moss-green against warm earthy heather rather than the old
 		// near-charcoal moss tone, so the crag ground reads unmistakably green.
 		// Phase 32A: slightly brighter, broader moss cover so the band between
@@ -609,7 +613,9 @@ void fragment() {
 		crag_turf *= 0.88 + 0.24 * crag_weave;
 		// Autumn turns these pockets into warm olive-umber stubble.
 		crag_turf = mix(crag_turf, vec3(0.16, 0.13, 0.06), autumn_warmth * 0.60);
-		float crag_cover = smoothstep(0.14, 0.48, crag_patch) * 0.90;
+		// Phase 34A: richer, broader cover so mossy heath & heather weave across
+		// the entire south apron down to the shoreline rock.
+		float crag_cover = smoothstep(0.10, 0.42, crag_patch) * 0.94;
 		albedo = mix(albedo, crag_turf, clamp(crag_cover, 0.0, 1.0));
 	}
 
@@ -683,8 +689,11 @@ void fragment() {
 		float snow_field =
 			fbm2(wp.xz * 0.26 + vec2(17.0, 5.0)) * 0.60
 			+ fbm2(wp.xz * 1.10 + vec2(3.0, 11.0)) * 0.40;
-		float snow_up = smoothstep(0.50, 0.84, n.y);
-		float snow_alt = smoothstep(shore_height + 0.5, shore_height + 3.0, wp.y);
+		// Phase 34A: widen the snow band down toward flat ground and pull the
+		// altitude gate down to the waterline so Bohus's whole island apron
+		// carries a coherent Winter blanket right down to the wet shore rock.
+		float snow_up = smoothstep(0.30, 0.70, n.y);
+		float snow_alt = smoothstep(shore_height + 0.3, shore_height + 2.2, wp.y);
 		float drift = 0.72 + 0.28 * snow_field;
 		snow_mask = clamp(snow_up * snow_alt * drift * snow_cover, 0.0, 1.0);
 		albedo = mix(albedo, vec3(0.90, 0.93, 0.97), snow_mask);

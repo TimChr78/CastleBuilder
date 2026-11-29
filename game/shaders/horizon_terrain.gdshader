@@ -328,10 +328,12 @@ void fragment() {
 		// reads as real managed Nordic countryside under snow.
 		// Phase 29A: the copses use the feathered winter_copse mask (no hard grey
 		// polygons) and the hedge line stays subtle under the snow blanket.
+		// Phase 34A: soften the distant Winter grey copse bands so they read as
+		// gentle frosted spruce drifts instead of flat grey rectangular bands.
 		albedo = mix(
 			albedo,
-			vec3(0.052, 0.088, 0.082),
-			winter_copse * field_gate * snow_cover * 0.68
+			vec3(0.14, 0.20, 0.22),
+			winter_copse * field_gate * snow_cover * 0.38
 		);
 		albedo = mix(
 			albedo,

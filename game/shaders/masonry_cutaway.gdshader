@@ -1400,7 +1400,7 @@ void fragment() {
 			vec3(1.14, 1.06, 0.90),
 			smoothstep(0.30, 0.70, sand_var)
 		);
-		albedo = mix(albedo, albedo * sand_tint, 0.55);
+		albedo = mix(albedo, albedo * sand_tint, 0.72);
 		float base_damp = 1.0 - smoothstep(wet_base_y - 0.5, wet_base_y + 3.8, wp.y);
 		albedo = mix(albedo, albedo * vec3(0.70, 0.74, 0.70), base_damp * 0.36);
 	}
@@ -1589,5 +1589,13 @@ void fragment() {
 		ROUGHNESS = mix(ROUGHNESS, 0.96, core);
 		SPECULAR = mix(SPECULAR, 0.10, core);
 		EMISSION = mix(EMISSION, rubble * 0.10, core);
+	}
+
+	// Phase 34A: gentle cool sky-bounce floor on the Edwardian Welsh sandstone
+	// only, so the shaded Headland curtain-wall foot and tower junctions stay
+	// legible (masonry, ivy and ground separable) without flattening the warm
+	// sunlit faces. Bohus granite and Baltic brick are untouched.
+	if (material_palette == 0) {
+		EMISSION += ALBEDO * vec3(0.09, 0.11, 0.13);
 	}
 }
