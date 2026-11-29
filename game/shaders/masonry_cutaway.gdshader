@@ -561,9 +561,13 @@ vec3 pbr_wall_albedo_tri(vec3 wp, vec3 wn) {
 vec3 pbr_wall_albedo_for_palette(vec3 wp, vec3 wn) {
 	vec3 a = pbr_wall_albedo_tri(wp, wn);
 	if (material_palette == 0) {
+		// Phase 25A: keep natural weathered warm-grey Welsh limestone/sandstone.
+		// A 48% desaturation toward luminance removes the orange-cardboard cast,
+		// while the warm neutral (0.90, 0.88, 0.83) tint keeps a living sunlit
+		// warmth in the stone so it never flattens to cold grey.
 		float lum = dot(a, vec3(0.299, 0.587, 0.114));
-		a = mix(a, vec3(lum), 0.62);
-		a *= vec3(0.84, 0.85, 0.84);
+		a = mix(a, vec3(lum), 0.48);
+		a *= vec3(0.90, 0.88, 0.83);
 	}
 	return a;
 }
@@ -753,7 +757,10 @@ void fragment() {
 		if (!is_roof) {
 			walk_pave = smoothstep(0.72, 0.84, wn.y);
 		}
-		bool ashlar_surface = use_ashlar_textures && !is_roof;
+		// Phase 25A: when the crisp 1024x1024 PBR set is active, the old
+		// low-res procedural ashlar normal/detail must not stamp a second,
+		// 1.5 m block grid over it: let the PBR maps own 100% of the coursing.
+		bool ashlar_surface = use_ashlar_textures && !is_roof && !use_pbr_albedo;
 		// Phase 13B: LOD shells cannot resolve per-block dressed trim, so the
 		// whole Baltic brick palette gets the finer 2.35x ashlar tiling. Granite
 		// and sandstone shells stay at their monumental 1.0x block scale.
@@ -1065,7 +1072,9 @@ void fragment() {
 	vec4 custom = v_custom;
 	// Roof tiles carry a negative encoded height; only real wall/plinth
 	// surfaces take the mipmapped ashlar stone detail.
-	bool ashlar_surface = use_ashlar_textures && custom.a >= 0.0;
+	// Phase 25A: gated off under PBR so the old procedural ashlar normal/detail
+	// never double-stamps Headland's crisp 1024x1024 coursed stone.
+	bool ashlar_surface = use_ashlar_textures && custom.a >= 0.0 && !use_pbr_albedo;
 	// Phase 20B: every stone palette paves its wall-walks; roofs keep tiles.
 	if (custom.a >= 0.0) {
 		walk_pave = smoothstep(0.72, 0.84, normalize(v_world_normal).y);
@@ -1130,14 +1139,14 @@ void fragment() {
 	);
 	float bevel = 1.0 - smoothstep(0.0, max(bevel_width, aa_edge), edge_distance);
 	bevel *= bevel_visible;
-	// Phase 24A: the 1024x1024 pbr_sandstone albedo already carries crisp
+	// Phase 25A: the 1024x1024 pbr_sandstone albedo already carries crisp
 	// coursed ashlar mortar joints, so Headland's oversized per-block
 	// procedural grooves fought it: giant grooved curtain blocks sat beside
-	// finely coursed drum towers. Cut the procedural block-edge darkening by
-	// 88% on PBR sandstone walls so the 1.5 m curtain-wall grid disappears and
-	// the curtain wall and curved drum towers share ONE seamless, finely
-	// coursed Welsh sandstone scale.
-	float pbr_edge_soften = (use_pbr_albedo && material_palette == 0) ? 0.12 : 1.0;
+	// finely coursed drum towers. With PBR active on Edwardian Welsh walls the
+	// oversized procedural block-bevel grid is removed completely, so the
+	// curtain wall and curved drum towers share ONE unified, authentic
+	// medieval stone coursing.
+	float pbr_edge_soften = (use_pbr_albedo && material_palette == 0) ? 0.0 : 1.0;
 	mortar *= pbr_edge_soften;
 	bevel *= pbr_edge_soften;
 

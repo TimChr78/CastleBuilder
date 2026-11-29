@@ -13,11 +13,11 @@ shader_type sky;
 uniform vec4 sky_top_color : source_color = vec4(0.32, 0.56, 0.88, 1.0);
 uniform vec4 sky_horizon_color : source_color = vec4(0.84, 0.88, 0.92, 1.0);
 uniform vec4 sun_color : source_color = vec4(1.0, 0.90, 0.72, 1.0);
-// Phase 24A: 36% coverage and a tighter 0.16 softness edge mean individual
-// billowing cumulus clouds stand out cleanly against deep sky blue instead of
-// merging into one soft knitted sheet.
+// Phase 25A: coverage stays at 36%, but a softer 0.21 edge gives Autumn's
+// cumulus soft, natural feathery margins instead of hard-edged "Swiss-cheese"
+// blue holes, while the warm sunlit crowns and cool slate-blue bases remain.
 uniform float cloud_coverage : hint_range(0.0, 1.0) = 0.36;
-uniform float cloud_softness : hint_range(0.02, 0.50) = 0.16;
+uniform float cloud_softness : hint_range(0.02, 0.50) = 0.21;
 uniform float cloud_shadow_strength : hint_range(0.0, 1.0) = 0.78;
 uniform float atmosphere_glow : hint_range(0.0, 1.0) = 0.78;
 // Phase 24A: shifts the whole cloud field in the dome projection so Summer,

@@ -821,9 +821,12 @@ func _apply_sun_time(hour: float) -> void:
 		# blue and halving the density lets the sea melt into the coastal sky.
 		if _active_site_id == "coastal_headland":
 			fog_color = horizon.lerp(Color(0.46, 0.56, 0.68), 0.52)
-			# Phase 23B: halve the haze again (0.0045 -> 0.0024) so the 3.6 km
-			# sea stays deep blue and crisp out to a clean natural horizon.
-			fog_density = 0.0024
+			# Phase 25B: 0.0024 over the 2.6 km ocean plane still turned the
+			# far sea ~94% solid fog colour and, with sky affect at zero, left a
+			# razor-sharp white horizon wall. Drop the density to 0.00055 so the
+			# deep sapphire ocean stays rich blue all the way out; the sky
+			# affect below then melts that far sea smoothly into the sky.
+			fog_density = 0.00055
 		_environment.fog_light_color = fog_color
 		_environment.fog_light_energy = 0.95
 		_environment.fog_depth_begin = 320.0
@@ -836,7 +839,13 @@ func _apply_sun_time(hour: float) -> void:
 		_environment.fog_depth_end = 920.0 / winter_fog_scale
 		_environment.fog_density = fog_density * winter_fog_scale
 		_environment.fog_depth_curve = 1.10
-		_environment.fog_sky_affect = 0.0
+		# Phase 25B: the coastal sea horizon no longer needs a zero sky affect.
+		# A soft 0.32 lets the far sea dissolve into the coastal sky instead of
+		# ending on a hard horizontal white wall; all other sites keep 0.0 so
+		# their ridgelines stay crisp against an unfogged sky.
+		_environment.fog_sky_affect = (
+			0.32 if _active_site_id == "coastal_headland" else 0.0
+		)
 		# Sky-sourced ambient at low energy: SDFGI/SSIL supply the multi-bounce
 		# depth, so the fill only needs to keep shade readable while the raking
 		# golden key owns the sunlit faces.

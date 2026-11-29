@@ -34,8 +34,8 @@ const SWEDISH_BLUE := Color(0.06, 0.28, 0.56)
 const SWEDISH_YELLOW := Color(0.95, 0.78, 0.14)
 # Phase 20A: crisp period heraldry for the Edwardian and Baltic banners. These
 # are painted as flat woven pixels, never as a blurry purple-to-orange gradient.
-const EDWARDIAN_CRIMSON := Color(0.76, 0.09, 0.11)  # vivid medieval crimson
-const EDWARDIAN_GOLD := Color(0.95, 0.72, 0.14)  # bright royal gold
+const EDWARDIAN_CRIMSON := Color(0.56, 0.07, 0.09)  # deep medieval crimson
+const EDWARDIAN_GOLD := Color(0.84, 0.56, 0.10)  # royal gold
 const EDWARDIAN_TRIM := Color(0.18, 0.08, 0.07)
 const BALTIC_CREAM := Color(0.875, 0.855, 0.804)  # #DFDACD
 const BALTIC_CRIMSON := Color(0.541, 0.137, 0.137)  # #8A2323
@@ -293,11 +293,11 @@ func _apply_pbr_textures() -> void:
 				# Phase 22B: Headland's flared plinths sit under desaturated
 				# weathered grey-buff sandstone walls, so match them instead of
 				# glowing pale cream, with finer courses to suit the flare.
-				# Phase 24B: cool the dress to weathered grey-buff and tighten
-				# the courses (0.38 -> 0.48) so the plinth reads as the same
-				# cool Welsh sandstone as the walls above it.
-				_plinth_material.uv1_scale = Vector3(0.48, 0.48, 0.48)
-				_plinth_material.albedo_color = Color(0.60, 0.62, 0.63)
+				# Phase 25B: match the weathered grey-buff sandstone towers
+				# exactly (0.66, 0.65, 0.62) and open the courses to 0.50 so
+				# the flared plinth reads as the same stone as the wall above.
+				_plinth_material.uv1_scale = Vector3(0.50, 0.50, 0.50)
+				_plinth_material.albedo_color = Color(0.66, 0.65, 0.62)
 			else:
 				_plinth_material.uv1_scale = Vector3(0.30, 0.30, 0.30)
 				_plinth_material.albedo_color = Color(0.86, 0.86, 0.86)
@@ -458,6 +458,7 @@ func rebuild(elements: Array, style_id: String, terrain_mesh: ArrayMesh = null) 
 	_add_roof_dormers(towers, style_id)
 	_add_wall_buttresses(elements)
 	_add_curtain_wall_coping(elements)
+	_add_edwardian_wall_merlons(elements)
 	_add_keep_plinths(keeps, style_id, terrain_mesh, elements)
 	_add_courtyard_props(elements, towers, keeps, style_id, terrain_mesh)
 	# Phase 12C lived-in architecture: warm wrought-iron torches flanking the
@@ -1368,17 +1369,12 @@ func _add_banner(candidate: Dictionary, index: int, style_id: String = "") -> vo
 		flag_material.cull_mode = BaseMaterial3D.CULL_DISABLED
 		flag_material.roughness = 0.84
 		flag_material.metallic = 0.0
-		# Phase 21B: the Edwardian quarterly crimson-and-gold heraldry is the
-		# most saturated cloth in the game and was reading muddy against a
-		# bright sky. A whisper of self-emission (the flag texture itself) keeps
-		# the tinctures vivid without turning the cloth into a glowing panel.
+		# Phase 25B: emission pushed the crimson and gold emissive terms into
+		# AgX's highlight desaturation, bleaching the quartering to pastel
+		# pink/cream. The painted texture's deep crimson and royal gold are
+		# saturated enough on their own, so fly the cloth unlit.
 		if style_id == "edwardian_welsh":
-			flag_material.emission_enabled = true
-			flag_material.emission = Color.WHITE
-			flag_material.emission_texture = flag_texture
-			# Phase 24B: 0.14 -> 0.24 so the crimson-and-gold quarterly heraldry
-			# reads unmistakably as heraldry rather than pale grey/beige checks.
-			flag_material.emission_energy_multiplier = 0.24
+			flag_material.emission_enabled = false
 		cloth_material = flag_material
 		cloth = _build_cloth(2.35, 1.35, Color.WHITE, Color.WHITE, Color.WHITE)
 	else:
@@ -3029,6 +3025,83 @@ func _add_curtain_wall_coping(elements: Array) -> void:
 				Vector3(0.0, base_y + height * 0.68, 0.075), "StringCourse", true
 			)
 		coping_index += 1
+
+
+## Phase 25B: authentic Edwardian curtain-wall crenellations. Along the exterior
+## top rim of every thick outer curtain-wall segment, a clean deterministic run
+## of weathered sandstone merlons (0.90 m wide x 0.85 m tall x 0.48 m thick,
+## spaced every 1.75 m) gives the Headland the crenellated medieval silhouette of
+## IMG_0441.jpeg. Each run is inset from the segment ends so no merlon clips the
+## corner towers, and the whole detail is cutaway-hidden via `_detail_nodes`.
+func _add_edwardian_wall_merlons(elements: Array) -> void:
+	if _style_id != "edwardian_welsh":
+		return
+	var walls := _collect_walls(elements)
+	if walls.is_empty():
+		return
+	_ensure_plinth_material()
+	# Same weathered grey-buff sandstone as the flared plinths and towers above.
+	var merlon_material: Material = _plinth_material
+	if merlon_material == null:
+		merlon_material = _limestone_material
+	if merlon_material == null:
+		return
+	# A ring centroid gives every segment a stable outward direction.
+	var centroid := Vector2.ZERO
+	for wall in walls:
+		centroid += wall["centre"]
+	centroid /= float(walls.size())
+
+	var merlon_mesh := BoxMesh.new()
+	merlon_mesh.size = Vector3(0.90, 0.85, 0.48)
+	var segment_index := 0
+	for wall in walls:
+		var length := float(wall["length"])
+		var thickness := float(wall["thickness"])
+		var height := float(wall["height"])
+		# Outer curtain walls are the thick, tall runs; the 0.6 m domestic
+		# ranges stay uncrenellated so only the perimeter gets a castellated
+		# skyline.
+		if thickness < 0.70 or length < 3.0 or height < 3.0:
+			continue
+		var start: Vector2 = wall["start"]
+		var end: Vector2 = wall["end"]
+		var centre: Vector2 = wall["centre"]
+		var dir := (end - start).normalized()
+		if dir.length_squared() < 1e-6:
+			continue
+		var outward := Vector2(-dir.y, dir.x)
+		if outward.dot(centre - centroid) < 0.0:
+			outward = -outward
+		# Inset both ends by 6% (clamped 0.45..1.20 m) so the merlon runs clear
+		# of the corner towers they abut.
+		var inset := clampf(length * 0.06, 0.45, 1.20)
+		var usable := length - inset * 2.0
+		if usable < 0.45:
+			continue
+		var count := maxi(1, int(usable / 1.75) + 1)
+		# Exactly 1.75 m centre-to-centre; any shortfall beyond the clamped end
+		# inset is split evenly so the run stays symmetric in the segment.
+		var span := 1.75 * float(count - 1)
+		var base_y := float(wall["base_y"])
+		var root := Node3D.new()
+		root.name = "WallMerlons_%d" % segment_index
+		root.position = Vector3(centre.x, 0.0, centre.y)
+		# Local +Z is outward and local +X runs along the wall, so the merlons
+		# sit flush on the outer parapet face with no per-segment ambiguity.
+		root.rotation.y = atan2(outward.x, outward.y)
+		add_child(root)
+		_detail_nodes.append(root)
+		# Outer face flush with the curtain-wall face.
+		var z_offset := thickness * 0.5 - 0.24
+		var y_offset := base_y + height + 0.425
+		for i in range(count):
+			var along := 0.0 if count == 1 else -span * 0.5 + 1.75 * float(i)
+			_add_mesh_instance(
+				root, merlon_mesh, merlon_material,
+				Vector3(along, y_offset, z_offset), "Merlon", true
+			)
+		segment_index += 1
 
 
 ## Phase 13A: site-matched foundation stone. The old pale near-white collar read

@@ -615,6 +615,7 @@ func _scatter_tufts(
 	var target := _tuft_target(site_id)
 	var mmi := _create_layer("Tufts", _tuft_mesh, _make_tuft_material(), target, false)
 	var mm := mmi.multimesh
+	var coastal := site_id == "coastal_headland"
 	var placed := 0
 	for _i in range(target * 120):
 		if placed >= target:
@@ -639,16 +640,34 @@ func _scatter_tufts(
 		# Compact meadow tufts: never taller than ~0.45 m nor wider than
 		# ~0.35 m, so no tuft can read as a pale-green vertical card.
 		var scale := rng.randf_range(0.55, 0.90)
-		# Bury the blade roots 6 cm so no tuft card floats off a slope.
-		mm.set_instance_transform(
-			placed, _transform_at(spot - Vector3(0.0, 0.06, 0.0), scale, rng, 0.12)
-		)
-		var heather := rng.randf() < 0.28
 		var tint := Color(
 			rng.randf_range(0.86, 1.12),
 			rng.randf_range(0.88, 1.10),
 			rng.randf_range(0.82, 1.06)
 		)
+		if coastal:
+			# Phase 25B: windswept coastal meadow. A two-wave clump mask carves
+			# broad organic tussock stands separated by short grazed turf, and a
+			# wider 0.65..1.55 scale spread makes tall sunlit tussocks alternate
+			# with low dark tufts instead of evenly stamped identical dots.
+			var clump := sin(ground.x * 0.23 + cos(ground.z * 0.17) * 2.1) * cos(
+				ground.z * 0.19 - sin(ground.x * 0.13) * 1.7
+			)
+			if clump < -0.12 and rng.randf() < 0.70:
+				continue
+			scale = rng.randf_range(0.65, 1.55) if clump > 0.05 else rng.randf_range(0.65, 1.05)
+			# Darker emerald in the shaded clump cores, warmer olive on the
+			# sunlit crests.
+			tint = Color(
+				rng.randf_range(0.76, 1.04),
+				rng.randf_range(0.86, 1.12),
+				rng.randf_range(0.72, 0.98)
+			)
+		# Bury the blade roots 6 cm so no tuft card floats off a slope.
+		mm.set_instance_transform(
+			placed, _transform_at(spot - Vector3(0.0, 0.06, 0.0), scale, rng, 0.12)
+		)
+		var heather := rng.randf() < 0.28
 		if heather:
 			tint = Color(1.05, 0.78, 0.92)
 		mm.set_instance_color(placed, tint)
@@ -684,6 +703,7 @@ func _scatter_grass_carpet(
 	var flower_placed := 0
 	var target_total := GRASS_CLUMP_TARGET + FLOWER_CLUMP_TARGET
 	var bohus := site_id == "bohus_bagaholmen"
+	var coastal := site_id == "coastal_headland"
 	# 60% of each clump budget is reserved for the Bohus island / courtyard
 	# radius; once both inner quotas fill, the remainder spills onto the wider
 	# riverbanks and headland meadows as before.
@@ -760,6 +780,25 @@ func _scatter_grass_carpet(
 			var grass_scale := rng.randf_range(1.35, 2.05) if lush else rng.randf_range(0.82, 1.24)
 			if tufted and not lush:
 				grass_scale = rng.randf_range(1.0, 1.50)
+			if coastal:
+				# Phase 25B: windswept Headland meadow. A finer two-wave mask
+				# clusters clumps into organic tussocks with grazed gaps, and a
+				# broad 0.65..1.55 spread replaces the even stamped dots.
+				var tussock := sin(spot.x * 0.27 + cos(spot.z * 0.21) * 2.4) * cos(
+					spot.z * 0.31 - sin(spot.x * 0.19) * 1.9
+				)
+				if not lush and not hugged and tussock < -0.25 and rng.randf() < 0.55:
+					continue
+				if lush:
+					grass_scale = rng.randf_range(1.22, 1.98)
+				elif tufted:
+					grass_scale = rng.randf_range(0.95, 1.55)
+				else:
+					grass_scale = (
+						rng.randf_range(1.05, 1.55)
+						if tussock > 0.10
+						else rng.randf_range(0.65, 1.15)
+					)
 			var grass_transform := _transform_at(
 				spot - Vector3(0.0, 0.02, 0.0), grass_scale, rng, 0.12
 			)
@@ -1725,7 +1764,9 @@ func _scatter_wall_ivy_and_shrubs(
 		false
 	)
 	var ivy_mm := ivy_layer.multimesh
-	var shrub_layer := _create_layer("WallShrubs", _shrub_mesh, null, 90, false)
+	# Phase 25B: 260 slots leave room for the lush Headland foreground; every
+	# other site keeps its old 75-bush target inside the larger buffer.
+	var shrub_layer := _create_layer("WallShrubs", _shrub_mesh, null, 260, false)
 	var shrub_mm := shrub_layer.multimesh
 	var castle_centre: Variant = _castle_centre(elements)
 	var ivy_placed := 0
@@ -1853,15 +1894,21 @@ func _scatter_wall_ivy_and_shrubs(
 	# 75 shrubs lands inside the 60..90 target band: most hug wall feet and
 	# tower corners, and any remainder settle on the steep rocky rims where
 	# turf meets crag, hiding the seam between stone and ground.
-	var shrub_target := 75
+	# Phase 25B: the coastal Headland packs a much denser 230-bush budget so its
+	# flared tower plinth bases, wall footings and foreground ditch root into
+	# lush coastal scrub instead of bare grass.
+	var coastal := site_id == "coastal_headland"
+	var shrub_target := 230 if coastal else 75
+	var shrub_scale_min := 0.75 if coastal else 0.82
+	var shrub_scale_max := 1.65 if coastal else 1.20
 	var shrub_placed := 0
 	var zones := _build_grass_exclusion_zones(elements)
 	if not walls.is_empty() or not towers.is_empty():
-		for _attempt in range(900):
+		for _attempt in range(1400 if coastal else 900):
 			if shrub_placed >= shrub_target:
 				break
 			var on_wall := not walls.is_empty() and (
-				towers.is_empty() or rng.randf() < 0.58
+				towers.is_empty() or rng.randf() < (0.42 if coastal else 0.58)
 			)
 			var position := Vector3.ZERO
 			if on_wall:
@@ -1905,8 +1952,44 @@ func _scatter_wall_ivy_and_shrubs(
 					centre.y + outward.y * offset
 				)
 			shrub_placed = _place_wall_shrub(
-				shrub_mm, shrub_placed, position, rng
+				shrub_mm, shrub_placed, position, rng,
+				shrub_scale_min, shrub_scale_max, coastal
 			)
+
+	# Phase 25B: Headland-specific lush grounding. The flared plinths widen each
+	# tower foot by up to ~0.55 m, so a dedicated coastal pass packs big dark-
+	# emerald and sunlit-olive bushes tightly against every drum base, wall
+	# footing and the foreground shoulder, rooting the towers organically into
+	# coastal scrub and breaking up the bare seaward slope.
+	if coastal:
+		for tower in towers:
+			if shrub_placed >= shrub_target:
+				break
+			var tower_centre: Vector2 = tower.get(
+				"center", tower.get("centre", Vector2.ZERO)
+			)
+			var tower_radius := float(tower.get("radius", 1.0))
+			var tower_y := float(tower.get("base_y", 0.0))
+			var per_tower := rng.randi_range(6, 10)
+			for _j in range(per_tower):
+				if shrub_placed >= shrub_target:
+					break
+				# Bias the ring slightly toward the camera-facing half.
+				var angle := rng.randf_range(-1.35, 1.35) + 0.65
+				var outward := Vector2(cos(angle), sin(angle))
+				# Clear of the flared plinth skirt, hugging the footing seam.
+				var offset := tower_radius + rng.randf_range(0.62, 2.20)
+				var bush := Vector3(
+					tower_centre.x + outward.x * offset,
+					tower_y + rng.randf_range(-0.12, 0.06),
+					tower_centre.y + outward.y * offset
+				)
+				if _is_excluded(Vector2(bush.x, bush.z), zones):
+					continue
+				shrub_placed = _place_wall_shrub(
+					shrub_mm, shrub_placed, bush, rng,
+					shrub_scale_min, shrub_scale_max, true
+				)
 
 	# Rocky cliff rims: a sparse pass over the steep heightfield shoulder fills
 	# any remaining shrub budget with mossy bushes tucked into the crag itself.
@@ -1939,8 +2022,47 @@ func _scatter_wall_ivy_and_shrubs(
 								continue
 							var spot := _jitter_position(rng, vertex, 0.6)
 							shrub_placed = _place_wall_shrub(
-								shrub_mm, shrub_placed, spot - Vector3(0.0, 0.08, 0.0), rng
+								shrub_mm, shrub_placed, spot - Vector3(0.0, 0.08, 0.0), rng,
+								shrub_scale_min, shrub_scale_max, coastal
 							)
+
+	# Phase 25B: any remaining coastal budget thickens the foreground hillside
+	# ditch on the camera-facing (+x/+z) shoulder below the Headland, so the
+	# slope reads as windswept coastal scrub rather than a bare green sheet.
+	if coastal and shrub_placed < shrub_target and terrain_mesh != null:
+		if terrain_mesh.get_surface_count() > 0:
+			var ditch_arrays: Array = terrain_mesh.surface_get_arrays(0)
+			if ditch_arrays.size() > Mesh.ARRAY_NORMAL:
+				var ditch_verts: PackedVector3Array = ditch_arrays[Mesh.ARRAY_VERTEX]
+				var ditch_normals: PackedVector3Array = ditch_arrays[Mesh.ARRAY_NORMAL]
+				if ditch_normals.size() == ditch_verts.size() and not ditch_verts.is_empty():
+					var forward := Vector2(0.605, 0.796)
+					var origin: Vector2 = (
+						castle_centre if castle_centre is Vector2 else Vector2.ZERO
+					)
+					var ditch_stride := maxi(1, int(ditch_verts.size() / 1600))
+					for index in range(0, ditch_verts.size(), ditch_stride):
+						if shrub_placed >= shrub_target:
+							break
+						var normal := ditch_normals[index]
+						if normal.y < 0.34 or normal.y > 0.86:
+							continue
+						var vertex: Vector3 = ditch_verts[index]
+						var planar := Vector2(vertex.x, vertex.z) - origin
+						if planar.dot(forward) < 6.0:
+							continue
+						var dist := planar.length()
+						if dist < 14.0 or dist > 92.0:
+							continue
+						if rng.randf() > 0.55:
+							continue
+						if _is_excluded(Vector2(vertex.x, vertex.z), zones):
+							continue
+						var spot := _jitter_position(rng, vertex, 0.9)
+						shrub_placed = _place_wall_shrub(
+							shrub_mm, shrub_placed, spot - Vector3(0.0, 0.08, 0.0), rng,
+							shrub_scale_min, shrub_scale_max, true
+						)
 	shrub_mm.visible_instance_count = shrub_placed
 	_counts["shrubs"] = shrub_placed
 
@@ -1972,25 +2094,46 @@ func _wall_length(wall: Dictionary) -> float:
 
 ## Place one wall shrub (upright, gently scaled and tinted) at `position`.
 ## Returns the incremented instance slot so the callers can chain placements.
+## Phase 25B: `scale_min`/`scale_max` widen the coastal bushes to 0.75..1.65,
+## and `coastal` swaps the muted tint for dark emerald and sunlit olive so the
+## Headland scrub reads as rich coastal vegetation.
 func _place_wall_shrub(
 	mm: MultiMesh,
 	slot: int,
 	position: Vector3,
-	rng: RandomNumberGenerator
+	rng: RandomNumberGenerator,
+	scale_min: float = 0.82,
+	scale_max: float = 1.20,
+	coastal: bool = false
 ) -> int:
 	var basis := Basis(Vector3.UP, rng.randf_range(0.0, TAU))
-	var scale := rng.randf_range(0.82, 1.20)
+	var scale := rng.randf_range(scale_min, scale_max)
 	basis = basis.scaled(Vector3(
 		scale * rng.randf_range(0.92, 1.10),
 		scale * rng.randf_range(0.88, 1.08),
 		scale * rng.randf_range(0.92, 1.10)
 	))
 	mm.set_instance_transform(slot, Transform3D(basis, position))
-	mm.set_instance_color(slot, Color(
-		rng.randf_range(0.90, 1.06),
-		rng.randf_range(0.94, 1.06),
-		rng.randf_range(0.88, 1.04)
-	))
+	if coastal:
+		# Dark emerald bushes alternate with sunlit olive-green ones.
+		if rng.randf() < 0.55:
+			mm.set_instance_color(slot, Color(
+				rng.randf_range(0.72, 0.92),
+				rng.randf_range(0.94, 1.12),
+				rng.randf_range(0.74, 0.92)
+			))
+		else:
+			mm.set_instance_color(slot, Color(
+				rng.randf_range(0.92, 1.10),
+				rng.randf_range(0.98, 1.14),
+				rng.randf_range(0.68, 0.86)
+			))
+	else:
+		mm.set_instance_color(slot, Color(
+			rng.randf_range(0.90, 1.06),
+			rng.randf_range(0.94, 1.06),
+			rng.randf_range(0.88, 1.04)
+		))
 	return slot + 1
 
 
