@@ -140,12 +140,16 @@ void fragment() {
 		albedo = mix(albedo, russet_moss, moss * autumn_warmth * 0.78);
 	}
 
+	// Underside overhang shadow: every jutting stepped granite ledge casts a
+	// crisp dark line underneath, which is what makes the slabs read as stacked
+	// overhangs rather than a smooth painted cone.
+	albedo *= mix(0.62, 1.0, smoothstep(-0.35, 0.20, n.y));
+
 	// Winter snow on flat cliff ledges and slab tops: thick crisp white snow
 	// shelves catch on every upward-facing ledge of the outcrop.
 	float snow_mask = 0.0;
 	if (snow_cover > 0.001) {
-		float ledge = smoothstep(0.42, 0.76, n.y);
-		snow_mask = clamp(ledge * snow_cover * 0.92, 0.0, 1.0);
+		snow_mask = clamp(smoothstep(0.32, 0.68, n.y) * snow_cover * 0.96, 0.0, 1.0);
 		albedo = mix(albedo, vec3(0.90, 0.93, 0.97), snow_mask);
 	}
 

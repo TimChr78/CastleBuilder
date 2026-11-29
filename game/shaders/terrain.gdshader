@@ -477,12 +477,19 @@ void fragment() {
 	// so the fortress stone contrasts richly against the autumn grass.
 	if (autumn_warmth > 0.001) {
 		float autumn_field = fbm2(wp.xz * 0.035 + vec2(19.3, 7.1));
+		// Earthy Nordic stubble, not desert sand: desaturated olive-brown and
+		// muted golden straw, with leftover cool olive-green patches surviving.
 		vec3 autumn_meadow = mix(
-			vec3(0.44, 0.30, 0.10),
-			vec3(0.36, 0.17, 0.08),
+			vec3(0.30, 0.25, 0.12),
+			vec3(0.24, 0.18, 0.10),
 			smoothstep(0.35, 0.75, autumn_field)
 		);
-		grass = mix(grass, autumn_meadow, autumn_warmth * 0.78);
+		float autumn_olive = smoothstep(0.55, 0.82, autumn_field);
+		autumn_meadow = mix(autumn_meadow, vec3(0.18, 0.24, 0.11), autumn_olive * 0.45);
+		// Never warm the waterline: a bright brown/orange bank traced the
+		// heightfield as a jagged shoreline triangle ring.
+		float autumn_shore = smoothstep(shore_height + 1.0, shore_height + 2.6, wp.y);
+		grass = mix(grass, autumn_meadow, autumn_warmth * 0.72 * autumn_shore);
 	}
 
 	vec3 albedo = grass;
@@ -569,6 +576,28 @@ void fragment() {
 		float drift = 0.72 + 0.28 * snow_field;
 		snow_mask = clamp(snow_up * snow_alt * drift * snow_cover, 0.0, 1.0);
 		albedo = mix(albedo, vec3(0.90, 0.93, 0.97), snow_mask);
+
+		// Winter riverbanks: un-snowed low ground goes cold wet dark earth /
+		// frosted slate so Summer green strips never survive on the banks.
+		float bank_low = (1.0 - smoothstep(2.6, 4.0, wp.y)) * (1.0 - snow_mask);
+		float bank_field = fbm2(wp.xz * 0.90 + vec2(5.7, 13.1));
+		albedo = mix(
+			albedo,
+			vec3(0.16, 0.17, 0.16),
+			bank_low * snow_cover * (0.52 + 0.26 * bank_field)
+		);
+		// Thin patchy frost catches the exposed damp earth.
+		albedo = mix(
+			albedo,
+			vec3(0.78, 0.82, 0.86),
+			bank_low * 0.30 * snow_cover * smoothstep(0.45, 0.75, bank_field)
+		);
+
+		// Wind-blown snow dusting on the steep crag flank so the island crag is
+		// not a bare grey cone beneath the white plateau.
+		float dust = 0.26 * snow_cover * smoothstep(0.22, 0.60, n.y)
+			* smoothstep(shore_height + 1.5, shore_height + 5.0, wp.y);
+		albedo = mix(albedo, vec3(0.86, 0.90, 0.95), dust);
 	}
 
 	ALBEDO = albedo;

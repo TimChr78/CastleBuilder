@@ -120,12 +120,16 @@ void fragment() {
 	// so the distant countryside reads unmistakably as Tiny Glade autumn.
 	if (autumn_warmth > 0.001) {
 		float autumn_field = fbm2(wp.xz * 0.030 + vec2(8.7, 15.4));
+		// Earthy Nordic stubble, not desert sand: desaturated olive-brown and
+		// muted golden straw, with leftover cool olive-green patches surviving.
 		vec3 autumn_meadow = mix(
-			vec3(0.44, 0.30, 0.10),
-			vec3(0.36, 0.17, 0.08),
+			vec3(0.30, 0.25, 0.12),
+			vec3(0.24, 0.18, 0.10),
 			smoothstep(0.35, 0.75, autumn_field)
 		);
-		albedo = mix(albedo, autumn_meadow, autumn_warmth * 0.78);
+		float autumn_olive = smoothstep(0.55, 0.82, autumn_field);
+		autumn_meadow = mix(autumn_meadow, vec3(0.18, 0.24, 0.11), autumn_olive * 0.45);
+		albedo = mix(albedo, autumn_meadow, autumn_warmth * 0.72);
 	}
 
 	// Winter snow: slope + elevation-driven, so distant hills read as coherent
@@ -140,6 +144,22 @@ void fragment() {
 			0.0, 1.0
 		);
 		albedo = mix(albedo, vec3(0.90, 0.93, 0.97), snow);
+
+		// Winter riverbanks: un-snowed low ground goes cold wet dark earth /
+		// frosted slate so Summer green strips never survive on the banks.
+		float bank_low = (1.0 - smoothstep(2.6, 4.0, wp.y)) * (1.0 - snow);
+		float bank_field = fbm2(wp.xz * 0.90 + vec2(5.7, 13.1));
+		albedo = mix(
+			albedo,
+			vec3(0.16, 0.17, 0.16),
+			bank_low * snow_cover * (0.52 + 0.26 * bank_field)
+		);
+		// Thin patchy frost catches the exposed damp earth.
+		albedo = mix(
+			albedo,
+			vec3(0.78, 0.82, 0.86),
+			bank_low * 0.30 * snow_cover * smoothstep(0.45, 0.75, bank_field)
+		);
 	}
 
 	ALBEDO = albedo;

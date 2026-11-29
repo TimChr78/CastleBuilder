@@ -2328,7 +2328,15 @@ fn elements_array(document: &CastleDocument, terrain: &SiteTerrain) -> Array<Var
                 let cz = t.centre_mm[1] as f32 / 1000.0;
                 let mut entry = VarDictionary::new();
                 let kind = GString::from("tower");
+                let plan_key = GString::from(match t.plan {
+                    TowerPlan::Round => "round",
+                    TowerPlan::Square => "square",
+                    TowerPlan::DShaped => "d_shaped",
+                });
                 entry.set("kind", &kind);
+                entry.set("plan", &plan_key);
+                entry.set("orientation_deg", t.orientation_deg as f32);
+                entry.set("batter", t.batter_mm as f32 / 1000.0);
                 entry.set("center", Vector2::new(cx, cz));
                 entry.set("radius", t.radius_mm as f32 / 1000.0);
                 entry.set("base_y", terrain.height_m(cx, cz));

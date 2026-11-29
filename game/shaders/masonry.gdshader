@@ -343,9 +343,9 @@ vec3 ashlar_triplanar_weights(vec3 wn) {
 
 vec4 triplanar_ashlar_detail(vec3 wp, vec3 wn) {
 	vec3 w = ashlar_triplanar_weights(wn);
-	vec4 dx = texture(ashlar_detail_tex, wp.zy * ASHLAR_TEX_SCALE);
-	vec4 dy = texture(ashlar_detail_tex, wp.xz * ASHLAR_TEX_SCALE);
-	vec4 dz = texture(ashlar_detail_tex, wp.xy * ASHLAR_TEX_SCALE);
+	vec4 dx = texture(ashlar_detail_tex, wp.zy * ASHLAR_TEX_SCALE, 0.55);
+	vec4 dy = texture(ashlar_detail_tex, wp.xz * ASHLAR_TEX_SCALE, 0.55);
+	vec4 dz = texture(ashlar_detail_tex, wp.xy * ASHLAR_TEX_SCALE, 0.55);
 	return dx * w.x + dy * w.y + dz * w.z;
 }
 
@@ -354,9 +354,9 @@ vec4 triplanar_ashlar_detail(vec3 wp, vec3 wn) {
 // normal, so every stone course and beveled block edge carries real relief.
 vec3 triplanar_ashlar_normal(vec3 wp, vec3 wn) {
 	vec3 w = ashlar_triplanar_weights(wn);
-	vec3 nx = texture(ashlar_normal_tex, wp.zy * ASHLAR_TEX_SCALE).xyz * 2.0 - 1.0;
-	vec3 ny = texture(ashlar_normal_tex, wp.xz * ASHLAR_TEX_SCALE).xyz * 2.0 - 1.0;
-	vec3 nz = texture(ashlar_normal_tex, wp.xy * ASHLAR_TEX_SCALE).xyz * 2.0 - 1.0;
+	vec3 nx = texture(ashlar_normal_tex, wp.zy * ASHLAR_TEX_SCALE, 0.65).xyz * 2.0 - 1.0;
+	vec3 ny = texture(ashlar_normal_tex, wp.xz * ASHLAR_TEX_SCALE, 0.65).xyz * 2.0 - 1.0;
+	vec3 nz = texture(ashlar_normal_tex, wp.xy * ASHLAR_TEX_SCALE, 0.65).xyz * 2.0 - 1.0;
 	nx = vec3(nx.xy + wn.zy, abs(nx.z) * wn.x);
 	ny = vec3(ny.xy + wn.xz, abs(ny.z) * wn.y);
 	nz = vec3(nz.xy + wn.xy, abs(nz.z) * wn.z);
@@ -627,9 +627,9 @@ void fragment() {
 			float wall_mask = 1.0 - smoothstep(0.65, 0.85, abs(wn.y));
 			// Fade mortar contrast with camera distance so hero-distance curtain
 			// walls read as smooth, cohesive weathered stone with zero moiré.
-			float mortar_dist_fade = 1.0 - smoothstep(
-				32.0, 78.0, length(wp - CAMERA_POSITION_WORLD)
-			);
+			// Gentler mip bias above plus this tighter fade: distant curtain
+			// walls and towers carry zero stipple/moire while staying sharp up close.
+			float mortar_dist_fade = 1.0 - smoothstep(20.0, 52.0, cam_dist);
 			albedo = mix(albedo, palette_mortar() * (0.88 + 0.24 * d.b), (1.0 - d.g) * mortar_dist_fade * 0.58 * wall_mask);
 			albedo *= 1.0 + (d.b - 0.5) * 0.24 * mix(0.35, 1.0, wall_mask);
 			albedo *= mix(1.0, 0.94 + 0.12 * d.a, 0.40);
@@ -854,9 +854,9 @@ void fragment() {
 		float wall_mask = 1.0 - smoothstep(0.65, 0.85, abs(wn.y));
 		// Fade mortar contrast with camera distance so hero-distance curtain
 		// walls read as smooth, cohesive weathered stone with zero moiré.
-		float mortar_dist_fade = 1.0 - smoothstep(
-			32.0, 78.0, length(wp - CAMERA_POSITION_WORLD)
-		);
+		// Gentler mip bias above plus this tighter fade: distant curtain
+		// walls and towers carry zero stipple/moire while staying sharp up close.
+		float mortar_dist_fade = 1.0 - smoothstep(20.0, 52.0, cam_dist);
 		albedo = mix(albedo, palette_mortar() * (0.88 + 0.24 * d.b), (1.0 - d.g) * mortar_dist_fade * 0.58 * wall_mask);
 		albedo *= 1.0 + (d.b - 0.5) * 0.24 * mix(0.35, 1.0, wall_mask);
 		albedo *= mix(1.0, 0.94 + 0.12 * d.a, 0.40);

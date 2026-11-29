@@ -1289,6 +1289,9 @@ func _collect_towers(elements: Array) -> Array:
 			"height": height,
 			"top": base_y + height,
 			"kind": "tower",
+			"plan": str(element.get("plan", "round")),
+			"orientation_deg": float(element.get("orientation_deg", 0.0)),
+			"batter": maxf(float(element.get("batter", 0.0)), 0.0),
 		})
 	return towers
 
@@ -1674,7 +1677,11 @@ func _add_architectural_windows(towers: Array, keeps: Array, elements: Array) ->
 		var centre: Vector2 = tower["centre"]
 		var radius := maxf(float(tower["radius"]), 1.2)
 		var base_y := float(tower["base_y"])
-		var top_y := base_y + maxf(float(tower["height"]), 2.0)
+		var height := maxf(float(tower["height"]), 2.0)
+		var top_y := base_y + height
+		var plan := str(tower.get("plan", "round"))
+		var orient_rad := deg_to_rad(float(tower.get("orientation_deg", 0.0)))
+		var batter := float(tower.get("batter", 0.0))
 		# Upper two storeys only: windows must never sit at turf level.
 		var levels: Array[float] = []
 		if top_y - 2.6 > base_y + 2.0:
@@ -1682,17 +1689,41 @@ func _add_architectural_windows(towers: Array, keeps: Array, elements: Array) ->
 		if top_y - 5.8 > base_y + 2.0:
 			levels.append(top_y - 5.8)
 		for li in range(levels.size()):
+			var level_t := clampf((levels[li] - base_y) / height, 0.0, 1.0)
+			# Exact match to keep-core's tower_face_radii(): r_out = radius - (batter * t) / 2.
+			var r_out := maxf(radius - batter * level_t * 0.5, 0.7)
+			if plan == "square":
+				# Square towers have 4 flat cardinal faces at +/-U, +/-V rotated
+				# by orientation_deg; place one centered window per face, flush
+				# against the battered flat face (never at random circle angles).
+				var face_dist := maxf(r_out - 0.01, 0.7)
+				for fi in range(4):
+					var angle := orient_rad + float(fi) * (PI * 0.5)
+					var dir := Vector2(cos(angle), sin(angle))
+					var position := Vector3(
+						centre.x + dir.x * face_dist,
+						levels[li],
+						centre.y + dir.y * face_dist
+					)
+					var lit := ((ti * 7 + li * 5 + fi * 3) % 10) < 6
+					_add_window_assembly(kit, position, atan2(dir.x, dir.y), lit, false, index)
+					index += 1
+				continue
 			var count := 4 + (ti + li) % 3
 			# Deterministic bearing so neighbouring drums never align their
 			# window columns.
 			var phase := fmod(float(ti) * 1.13 + float(li) * 2.17, TAU)
+			# Seat at exact battered outer radius minus half the cylinder sagitta
+			# so jambs embed seamlessly into the curve while the pane stays proud.
+			var sagitta := (0.86 * 0.86) / maxf(8.0 * r_out, 1.0)
+			var seat_r := maxf(r_out - sagitta * 0.5, 0.7)
 			for wi in range(count):
 				var angle := phase + TAU * float(wi) / float(count)
 				var dir := Vector2(cos(angle), sin(angle))
 				var position := Vector3(
-					centre.x + dir.x * (radius + 0.06),
+					centre.x + dir.x * seat_r,
 					levels[li],
-					centre.y + dir.y * (radius + 0.06)
+					centre.y + dir.y * seat_r
 				)
 				var lit := ((ti * 7 + li * 5 + wi * 3) % 10) < 6
 				_add_window_assembly(kit, position, atan2(dir.x, dir.y), lit, false, index)
@@ -1739,7 +1770,7 @@ func _add_architectural_windows(towers: Array, keeps: Array, elements: Array) ->
 			var count := clampi(int(face_half_len * 2.0 / 2.7), 1, 3)
 			for i in range(count):
 				var t := (float(i) + 0.5) / float(count) - 0.5
-				var offset := normal * (face_depth + 0.06) + along * t * face_half_len * 1.25
+				var offset := normal * (face_depth - 0.04) + along * t * face_half_len * 1.25
 				var position := Vector3(centre.x + offset.x, window_y, centre.y + offset.y)
 				var lit := ((ki * 5 + fi * 3 + i) % 10) < 6
 				_add_window_assembly(
@@ -1766,7 +1797,7 @@ func _add_architectural_windows(towers: Array, keeps: Array, elements: Array) ->
 		var count := clampi(int(length / 2.9), 1, 4)
 		for i in range(count):
 			var t := (float(i) + 0.5) / float(count) - 0.5
-			var offset := dir * (t * length * 0.82) + outward * (thickness * 0.5 + 0.05)
+			var offset := dir * (t * length * 0.82) + outward * (thickness * 0.5 - 0.03)
 			var position := Vector3(centre.x + offset.x, window_y, centre.y + offset.y)
 			var lit := ((i * 3 + int(absf(centre.x))) % 10) < 6
 			_add_window_assembly(kit, position, atan2(outward.x, outward.y), lit, true, index)
@@ -1815,27 +1846,33 @@ func _add_window_assembly(
 				root,
 				kit["shutter"],
 				_timber_material,
-				Vector3(side * 0.62, 0.0, 0.15),
+				Vector3(side * 0.56, 0.0, 0.07),
 				"Shutter",
 				true
 			)
-			panel.rotation.y = side * deg_to_rad(25.0)
+			panel.rotation.y = side * deg_to_rad(18.0)
 
 
 ## Dressed stone surround for one arched window: shared by every window.
+## Rear embedment is capped at 0.24 m (-Z) so windows embed cleanly into curved
+## and battered masonry without ever punching through 0.60 m domestic walls.
 func _build_window_frame_mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	_append_box(st, Vector3(0.0, -0.605, 0.06), Vector3(0.85, 0.16, 0.28))
-	_append_box(st, Vector3(-0.38, 0.0, 0.02), Vector3(0.12, 1.30, 0.24))
-	_append_box(st, Vector3(0.38, 0.0, 0.02), Vector3(0.12, 1.30, 0.24))
-	# Semicircular arch of five dressed voussoirs over the pane head.
+	# Projecting stone sill embedded cleanly into the wall (-0.24..+0.12).
+	_append_box(st, Vector3(0.0, -0.605, -0.06), Vector3(0.86, 0.16, 0.36))
+	# Left/right stone jambs (-0.24..+0.08).
+	_append_box(st, Vector3(-0.38, 0.0, -0.08), Vector3(0.14, 1.32, 0.32))
+	_append_box(st, Vector3(0.38, 0.0, -0.08), Vector3(0.14, 1.32, 0.32))
+	# Thin recessed reveal backing directly behind the glass pane (-0.10..-0.01).
+	_append_box(st, Vector3(0.0, 0.05, -0.055), Vector3(0.72, 1.30, 0.09))
+	# Semicircular arch of five dressed voussoirs over the pane head (-0.24..+0.08).
 	for i in range(5):
 		var a := PI * float(i) / 4.0
 		_append_box(
 			st,
-			Vector3(cos(a) * 0.40, 0.55 + sin(a) * 0.36, 0.03),
-			Vector3(0.21, 0.19, 0.24),
+			Vector3(cos(a) * 0.40, 0.55 + sin(a) * 0.36, -0.08),
+			Vector3(0.22, 0.20, 0.32),
 			a - PI * 0.5
 		)
 	return st.commit()
@@ -2145,7 +2182,7 @@ func _add_keep_plinths(
 		_detail_nodes.append(root)
 		_add_mesh_instance(
 			root,
-			_build_round_plinth_mesh(radius, 2.6, 2.2, 1.05),
+			_build_round_plinth_mesh(radius, 3.2, 2.4, 1.0),
 			_stone_material,
 			Vector3.ZERO,
 			"DrumPlinth",
@@ -2190,39 +2227,80 @@ func _build_round_plinth_mesh(
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var sides := 24
-	var top_radius := radius + 0.35
-	var bottom_radius := radius + 1.40 * maxf(flare, 0.1)
+	# Monumental Edwardian spur: the plinth rises 3.2 m up the tower shaft and
+	# sinks 2.4 m into the turf, battering from radius + 1.90 m at the ground to
+	# radius + 0.55 m at the coping, so every Headland drum visibly flares into
+	# a massive dressed-stone medieval footing.
+	var top_radius := radius + 0.55
+	var bottom_radius := radius + 1.90 * maxf(flare, 0.1)
 	var top_y := maxf(above_y, 0.4)
 	var bottom_y := -maxf(below_y, 0.2)
-	var top: Array = []
+	var batter_top_y := top_y - 0.36
+	# Crisp sloped coping collar: the batter runs up to a 0.26 m proud ring,
+	# then a short vertical fascia caps it with a dressed-stone lip.
+	var collar_radius := top_radius + 0.26
+	var collar_y := top_y - 0.12
 	var bottom: Array = []
+	var batter_top: Array = []
+	var collar: Array = []
 	for s in range(sides):
 		var angle := TAU * float(s) / float(sides)
 		var dir := Vector2(cos(angle), sin(angle))
-		top.append(Vector3(dir.x * top_radius, top_y, dir.y * top_radius))
 		bottom.append(Vector3(dir.x * bottom_radius, bottom_y, dir.y * bottom_radius))
+		batter_top.append(Vector3(dir.x * top_radius, batter_top_y, dir.y * top_radius))
+		collar.append(Vector3(dir.x * collar_radius, collar_y, dir.y * collar_radius))
 	# Battered side wall, one quad per facet. The outward normal leans out by the
-	# batter angle so the flare catches raking sun.
+	# batter angle so the wide flare catches raking sun.
 	for s in range(sides):
 		var nxt := (s + 1) % sides
-		var a: Vector3 = bottom[s]
-		var b: Vector3 = bottom[nxt]
-		var c: Vector3 = top[s]
-		var d: Vector3 = top[nxt]
 		var mid_angle := TAU * (float(s) + 0.5) / float(sides)
 		var outward := Vector3(cos(mid_angle), 0.0, sin(mid_angle))
-		var batter := (bottom_radius - top_radius) / maxf(top_y - bottom_y, 0.1)
+		var batter := (bottom_radius - top_radius) / maxf(batter_top_y - bottom_y, 0.1)
 		var normal := (outward + Vector3.UP * batter).normalized()
 		var shade := 0.96 if s % 2 == 0 else 1.0
 		var colour := Color(shade, shade, shade)
-		_add_outward_tri(st, a, c, b, normal, colour, colour, colour)
-		_add_outward_tri(st, b, c, d, normal, colour, colour, colour)
-	# Flat coping ring caps the spur so the batter reads as dressed stonework.
+		var b0: Vector3 = bottom[s]
+		var b1: Vector3 = bottom[nxt]
+		var t0: Vector3 = batter_top[s]
+		var t1: Vector3 = batter_top[nxt]
+		_add_outward_tri(st, b0, t0, b1, normal, colour, colour, colour)
+		_add_outward_tri(st, b1, t0, t1, normal, colour, colour, colour)
+	# Sloped coping underside: flares out from the batter crown to the proud
+	# collar lip, catching a bright stone highlight.
+	for s in range(sides):
+		var nxt := (s + 1) % sides
+		var mid_angle := TAU * (float(s) + 0.5) / float(sides)
+		var outward := Vector3(cos(mid_angle), 0.0, sin(mid_angle))
+		var coping_normal := (outward + Vector3.UP * 0.55).normalized()
+		var shade := 1.04 if s % 2 == 0 else 1.08
+		var colour := Color(shade, shade, shade)
+		var bt0: Vector3 = batter_top[s]
+		var bt1: Vector3 = batter_top[nxt]
+		var col0: Vector3 = collar[s]
+		var col1: Vector3 = collar[nxt]
+		_add_outward_tri(st, bt0, col0, bt1, coping_normal, colour, colour, colour)
+		_add_outward_tri(st, bt1, col0, col1, coping_normal, colour, colour, colour)
+	# Short vertical coping fascia from the collar lip to the top surface.
+	for s in range(sides):
+		var nxt := (s + 1) % sides
+		var mid_angle := TAU * (float(s) + 0.5) / float(sides)
+		var outward := Vector3(cos(mid_angle), 0.0, sin(mid_angle))
+		var shade := 0.99 if s % 2 == 0 else 1.02
+		var colour := Color(shade, shade, shade)
+		var fas0: Vector3 = collar[s]
+		var fas1: Vector3 = collar[nxt]
+		var cap_top: Vector3 = fas0 + Vector3(0.0, top_y - collar_y, 0.0)
+		var cap_next: Vector3 = fas1 + Vector3(0.0, top_y - collar_y, 0.0)
+		_add_outward_tri(st, fas0, cap_top, fas1, outward, colour, colour, colour)
+		_add_outward_tri(st, fas1, cap_top, cap_next, outward, colour, colour, colour)
+	# Flat dressed coping surface caps the spur round the tower foot.
 	var top_centre := Vector3(0.0, top_y, 0.0)
 	for s in range(sides):
 		var nxt := (s + 1) % sides
+		var cap_s: Vector3 = collar[s] + Vector3(0.0, top_y - collar_y, 0.0)
+		var cap_n: Vector3 = collar[nxt] + Vector3(0.0, top_y - collar_y, 0.0)
 		_add_outward_tri(
-			st, top_centre, top[s], top[nxt], Vector3.UP,
+			st, top_centre, cap_s, cap_n, Vector3.UP,
 			Color(1.0, 1.0, 1.0), Color(1.0, 1.0, 1.0), Color(1.0, 1.0, 1.0)
 		)
 	# Buried bottom cap closes the shell.

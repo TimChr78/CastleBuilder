@@ -210,11 +210,15 @@ void fragment() {
 		float snow_wind = smoothstep(
 			0.22, 0.68, fbm3(wp * 0.45 + vec3(3.0, 0.0, 7.0))
 		);
-		float snow = clamp(smoothstep(0.30, 0.72, wn.y) * snow_wind * snow_cover, 0.0, 1.0);
-		albedo = mix(albedo, vec3(0.90, 0.93, 0.97), snow);
-		roughness = mix(roughness, 0.58, snow);
-		metallic = mix(metallic, 0.0, snow);
-		specular = mix(specular, 0.36, snow);
+		// Lower upward threshold + strong 0.94 blend: the copper domes wear bold
+		// crisp white caps with patinated copper only peeking around the steep
+		// lower eaves.
+		float snow = clamp(smoothstep(0.16, 0.58, wn.y) * snow_wind * snow_cover, 0.0, 1.0);
+		float snow_blend = clamp(snow * 0.94, 0.0, 0.94);
+		albedo = mix(albedo, vec3(0.90, 0.93, 0.97), snow_blend);
+		roughness = mix(roughness, 0.58, snow_blend);
+		metallic = mix(metallic, 0.0, snow_blend);
+		specular = mix(specular, 0.36, snow_blend);
 	}
 
 	ALBEDO = clamp(albedo * vertex_tint, vec3(0.0), vec3(1.0));

@@ -16,7 +16,7 @@
 // keep their rich deep Nordic sapphire-teal instead of washing out to grey.
 
 shader_type spatial;
-render_mode blend_mix, cull_back, depth_draw_never, diffuse_burley, specular_schlick_ggx;
+render_mode blend_mix, cull_back, depth_draw_never, ambient_light_disabled, diffuse_burley, specular_schlick_ggx;
 
 uniform vec4 shallow_color : source_color = vec4(0.10, 0.28, 0.32, 1.0);
 uniform vec4 deep_color : source_color = vec4(0.05, 0.14, 0.20, 1.0);
@@ -31,7 +31,7 @@ uniform float ripple_strength = 0.30;
 // Depth response. `deep_distance` is the water depth (metres) at which the
 // deep colour fully takes over; `foam_distance` is the shallow band that
 // carries the shore foam.
-uniform float deep_distance = 4.2;
+uniform float deep_distance = 2.8;
 uniform float foam_distance = 0.95;
 uniform float fresnel_power = 4.2;
 uniform float min_alpha = 0.62;
@@ -217,7 +217,7 @@ void fragment() {
 	float fresnel = pow(1.0 - clamp(dot(n, view_dir), 0.0, 1.0), fresnel_power);
 	fresnel = mix(0.04, 1.0, fresnel);
 	vec3 sky = sky_color.rgb;
-	vec3 col = mix(water, sky, fresnel * 0.42);
+	vec3 col = mix(water, sky, fresnel * 0.28);
 
 	// Crisp sun glint: a tight Blinn-style highlight broken up by the fine
 	// ripple field so it reads as scattered sparkles rather than a blob.
@@ -283,7 +283,12 @@ void fragment() {
 	ROUGHNESS = mix(ROUGHNESS, 0.85, top_down * 0.96);
 	SPECULAR = mix(0.32, 0.03, top_down);
 	METALLIC = 0.0;
-	ALPHA = clamp(mix(min_alpha, 0.98, smoothstep(0.0, 0.45, max(depth_t, fresnel * 0.55))) + foam * 0.14, 0.0, 0.98);
+	// Opaque by 0.35 depth so the stepped underwater terrain mesh edge never
+	// shows through the surface as a hard shelf line.
+	ALPHA = clamp(mix(0.74, 1.0, smoothstep(0.0, 0.35, max(depth_t, fresnel * 0.50))) + foam * 0.14, 0.0, 1.0);
+	// Ambient light is disabled below (SDFGI cascade boundaries were painting a
+	// circular dark disc around Bagaholmen), so carry the body colour emissively.
+	EMISSION = col * 0.28;
 
 	vec3 final_n = normalize(mix(n, v_world_normal, top_down * 0.58));
 	NORMAL = normalize((VIEW_MATRIX * vec4(final_n, 0.0)).xyz);

@@ -343,6 +343,17 @@ func _scatter_pines(
 			continue
 		if ground.y < water_level + 1.0:
 			continue
+		# Coastal headland: keep the whole tree line back off the sculpted sea
+		# cliffs (low elevation OR steep rim) so the grey coastal rock along the
+		# right shore is clearly visible instead of hidden behind foreground
+		# pines.
+		if site_id == "coastal_headland":
+			var rim_slope := (
+				sqrt(normal.x * normal.x + normal.z * normal.z)
+				/ maxf(normal.y, 0.08)
+			)
+			if ground.y < water_level + 5.2 or rim_slope > 0.24:
+				continue
 		var spot := _jitter_position(rng, ground, 1.5)
 		if _is_excluded(Vector2(spot.x, spot.z), zones):
 			continue
@@ -390,6 +401,15 @@ func _scatter_birches(
 			continue
 		if ground.y < water_level + 1.0:
 			continue
+		# Coastal headland: birches must also stand back from the sea-cliff rim
+		# so the sculpted grey rock stays exposed along the shore.
+		if site_id == "coastal_headland":
+			var rim_slope := (
+				sqrt(normal.x * normal.x + normal.z * normal.z)
+				/ maxf(normal.y, 0.08)
+			)
+			if ground.y < water_level + 5.2 or rim_slope > 0.24:
+				continue
 		# Birches favour riverbanks and sunny island terraces near the water;
 		# only occasional birches climb into the pine-dominated uplands.
 		var height_above := ground.y - water_level
@@ -445,6 +465,15 @@ func _scatter_broadleaf(
 			continue
 		if ground.y < water_level + 1.0:
 			continue
+		# Coastal headland: hold the broadleaf wood back from the sea-cliff rim
+		# so the rocky headland shore reads unmistakably.
+		if site_id == "coastal_headland":
+			var rim_slope := (
+				sqrt(normal.x * normal.x + normal.z * normal.z)
+				/ maxf(normal.y, 0.08)
+			)
+			if ground.y < water_level + 5.2 or rim_slope > 0.24:
+				continue
 		# Low riverbanks and terraces carry the deepest broadleaf wood; the
 		# higher slopes thin out into the conifers without ever emptying.
 		var height_above := ground.y - water_level
@@ -656,22 +685,25 @@ func _scatter_grass_carpet(
 		if _is_excluded(Vector2(spot.x, spot.z), zones):
 			continue
 		var point := Vector2(spot.x, spot.z)
-		# Deterministic multi-frequency density mask: grass packs into dense,
-		# taller lush clumps in the bright patches and thins to worn clearings
-		# between them, so the meadow reads hand-planted rather than uniform.
+		# True low-frequency cluster mask: sin/cos waves roughly 50-60 m long
+		# carve the meadow into broad dense stands separated by real grazed
+		# clearings, instead of a busy high-frequency speckle that reads as a
+		# uniform dusting of grass.
 		var patch := clampf(
 			0.5
-			+ 0.5 * sin(spot.x * 0.19 + cos(spot.z * 0.17) * 1.4)
-			* cos(spot.z * 0.21 - sin(spot.x * 0.15) * 1.2),
+			+ 0.5
+			* sin(spot.x * 0.11 + cos(spot.z * 0.09) * 1.8)
+			* cos(spot.z * 0.12 - sin(spot.x * 0.10) * 1.6),
 			0.0, 1.0
 		)
 		var near_wall := _near_zone(point, zones, 5.0)
 		var near_tree := _near_tree(point, 5.0)
 		var tufted := near_wall or near_tree
-		var hugged := _near_zone(point, zones, 3.5) or _near_tree(point, 3.5)
+		# Only the immediate wall / tower foot overrides a sparse patch: 2.8 m.
+		var hugged := _near_zone(point, zones, 2.8)
 		# Sparse mask zones are rejected outright unless they sit right against
-		# a wall foot or tree trunk, where grass always grows lush.
-		if patch < 0.34 and not hugged:
+		# a wall foot or tower base, where grass always grows lush.
+		if patch < 0.50 and not hugged:
 			continue
 		var lush := patch > 0.55
 		var make_flower := (
@@ -701,9 +733,10 @@ func _scatter_grass_carpet(
 			)
 			flower_placed += 1
 		elif grass_placed < GRASS_CLUMP_TARGET:
-			# Dense lush clumps in the bright mask patches, shorter tufts in the
-			# thinner margins; wall-foot and tree-base clumps grow taller again.
-			var grass_scale := rng.randf_range(1.20, 1.85) if lush else rng.randf_range(0.82, 1.24)
+			# Dense lush clumps in the bright mask patches grow 1.35-2.05x for a
+			# bold meadow silhouette; thinner margins and wall/tree feet keep
+			# shorter tufts.
+			var grass_scale := rng.randf_range(1.35, 2.05) if lush else rng.randf_range(0.82, 1.24)
 			if tufted and not lush:
 				grass_scale = rng.randf_range(1.0, 1.50)
 			var grass_transform := _transform_at(
@@ -1371,7 +1404,9 @@ func _scatter_cliff_outcrops(
 	var coastal := site_id == "coastal_headland"
 	match site_id:
 		"bohus_bagaholmen":
-			slab_target = rng.randi_range(338, 372)
+			# 440 ledges blanket the ENTIRE visible Hero crag, waterline to the
+			# curtain-wall foot, instead of only its lower third.
+			slab_target = 440
 		"coastal_headland":
 			slab_target = rng.randi_range(168, 196)
 		"lake_island":
@@ -1412,7 +1447,10 @@ func _scatter_cliff_outcrops(
 			# ledges, instead of only near-vertical rim fragments.
 			if normal_y < 0.20 or normal_y > 0.88:
 				continue
-			if ground.y < water_level + 0.8 or ground.y > water_level + 13.0:
+			# The Hero crag runs from the waterline all the way up to the
+			# curtain-wall foot at ~24.5 m. Cover that full slope, not just the
+			# bottom 13 m, so stepped granite ledges climb the whole mound.
+			if ground.y < water_level + 1.0 or ground.y > water_level + 24.5:
 				continue
 			if slope < 0.20:
 				continue
@@ -1466,29 +1504,49 @@ func _scatter_cliff_outcrops(
 			var profile := _cliff_slab_profile(variant)
 			var mesh_height: float = float((profile["heights"] as Array)[-1])
 			var mesh_width: float = float(profile["half_x"]) * 2.0
-			# Target size in metres, independent of the silhouette's own scale:
-			# 2.4-5.0 m wide x 1.3-2.8 m tall stepped granite ledges.
+			# Target size in metres, independent of the silhouette's own scale.
+			# Bohus slabs are deliberately bold (3.2-6.2 m wide x 1.6-3.2 m
+			# tall) so stratified granite shelves read at 108 m Hero and 155 m
+			# Plan distance; the Headland shore gets 2.8-5.0 x 1.6-2.8 m blocks.
 			var target_width := rng.randf_range(2.4, 5.0)
 			var target_height := rng.randf_range(1.3, 2.8)
+			if bohus:
+				target_width = rng.randf_range(3.2, 6.2)
+				target_height = rng.randf_range(1.6, 3.2)
+			elif coastal:
+				target_width = rng.randf_range(2.8, 5.0)
+				target_height = rng.randf_range(1.6, 2.8)
 			var sx := target_width / maxf(mesh_width, 0.1)
 			var sy := target_height / maxf(mesh_height, 0.1)
 			var slab_scale := Vector3(sx, sy, sx * rng.randf_range(0.85, 1.15))
-			# Tilt most of the way into the slope so ledges bed down rather than
-			# standing bolt upright like monoliths.
-			var up := normal.lerp(Vector3.UP, 0.35).normalized()
+			# Keep the ledges horizontally terraced, like real Bohuslän granite
+			# strata: the flat top faces up, only a slight 14% tilt beds it into
+			# the slope, and the yaw is applied AFTER the tilt so the deliberately
+			# oriented slope never rotates away from the crag face.
+			var up := Vector3.UP.lerp(normal, 0.14).normalized()
 			var align := Basis.IDENTITY
 			var tilt_axis := Vector3.UP.cross(up)
 			if tilt_axis.length_squared() > 1e-8:
 				align = Basis(tilt_axis.normalized(), Vector3.UP.angle_to(up))
 			var yaw := atan2(normal.x, normal.z) + rng.randf_range(-0.35, 0.35)
-			var basis := (Basis(Vector3.UP, yaw) * align).scaled(slab_scale)
-			# Bury 30-46% of the scaled height so every ledge is bedded in turf
-			# and only its stratified top and front face are exposed.
-			var sink := target_height * rng.randf_range(0.30, 0.46) + 0.18
+			var basis := (align * Basis(Vector3.UP, yaw)).scaled(slab_scale)
+			# Shallow sink (18-28% of height) leaves most of each ledge proud of
+			# the turf, and every Bohus / Headland ledge is pushed OUTWARD along
+			# the downslope so its flat mossy top and sheer granite face jut
+			# boldly out of the crag instead of hiding flush in it.
+			var sink := target_height * rng.randf_range(0.18, 0.28)
+			var outward_push := 0.0
+			if bohus:
+				outward_push = rng.randf_range(1.3, 2.1)
+			elif coastal:
+				outward_push = rng.randf_range(0.8, 1.4)
+			var slab_position := position + Vector3(
+				down.x, 0.0, down.y
+			) * outward_push
 			var mm: MultiMesh = mms[variant]
 			var slot: int = int(placed_per[variant])
 			mm.set_instance_transform(
-				slot, Transform3D(basis, position - Vector3(0.0, sink, 0.0))
+				slot, Transform3D(basis, slab_position - Vector3(0.0, sink, 0.0))
 			)
 			var tint := rng.randf_range(0.95, 1.07)
 			mm.set_instance_color(slot, Color(
@@ -1544,7 +1602,11 @@ func _scatter_wall_ivy_and_shrubs(
 			ivy_target = 60
 		"coastal_headland":
 			ivy_target = 36
-	# Spare slots guarantee 2-4 dedicated climbing trails on every round tower.
+	# The showcase cameras orbit from HOME_YAW = 0.65 rad, so the camera sits on
+	# the +x/+z side of the castle. Round-tower trails are therefore biased to
+	# that facing half instead of scattered uniformly round the drum.
+	var front_angle := PI * 0.5 - 0.65
+	# Spare slots guarantee 3-4 dedicated climbing trails on every round tower.
 	var ivy_layer := _create_layer(
 		"WallIvy",
 		_ivy_patch_mesh,
@@ -1585,9 +1647,10 @@ func _scatter_wall_ivy_and_shrubs(
 				var side := 1.0 if rng.randf() < 0.84 else -1.0
 				var outward := perp * side
 				var thickness := float(wall.get("thickness", 1.0))
-				# Cling just proud of the face; the tapering cards lean back so
-				# the tendrils return to the stone as they climb.
-				var offset := thickness * 0.5 + 0.34
+				# Cling just proud of the face (0.26 m) so the tapering cards
+				# never clip inside the battered stone; they lean back so the
+				# tendrils return to the wall as they climb.
+				var offset := thickness * 0.5 + 0.26
 				var base_y := lerpf(
 					float(wall.get("start_y", wall.get("base_y", 0.0))),
 					float(wall.get("end_y", wall.get("base_y", 0.0))),
@@ -1606,7 +1669,7 @@ func _scatter_wall_ivy_and_shrubs(
 				var angle := rng.randf_range(0.0, TAU)
 				var outward := Vector2(cos(angle), sin(angle))
 				var base_y := float(tower.get("base_y", 0.0))
-				var offset := radius + 0.14
+				var offset := radius + 0.28
 				position = Vector3(
 					centre.x + outward.x * offset,
 					base_y + 0.12,
@@ -1616,9 +1679,10 @@ func _scatter_wall_ivy_and_shrubs(
 
 			var basis := Basis(Vector3.UP, yaw + rng.randf_range(-0.06, 0.06))
 			basis = basis * Basis(Vector3.RIGHT, -0.095)
-			# Non-uniform taper: 4.0-9.5 m of climb out of the ~9.2 m mesh.
-			var across_scale := rng.randf_range(0.55, 0.95)
-			var climb_scale := rng.randf_range(0.44, 1.03)
+			# Bold 6.5-12.5 m climb out of the ~9.2 m mesh, and a 2.4-3.8 m
+			# wide base tapering raggedly toward the crown.
+			var across_scale := rng.randf_range(0.52, 0.80)
+			var climb_scale := rng.randf_range(0.71, 1.36)
 			basis = basis.scaled(Vector3(across_scale, climb_scale, across_scale))
 			ivy_mm.set_instance_transform(
 				ivy_placed, Transform3D(basis, position)
@@ -1630,20 +1694,26 @@ func _scatter_wall_ivy_and_shrubs(
 			))
 			ivy_placed += 1
 
-	# Dedicated round-tower pass: 2-4 vertical/diagonal climbing trails per drum,
-	# hugging radius + 0.14 m and rolled to follow the curved stone face cleanly.
+	# Dedicated round-tower pass: 3-4 bold climbing trails per drum, spread
+	# across the CAMERA-FACING half so Fars Hatt, the Bohus front towers and the
+	# Headland front drums all wear unmistakable green vine columns. Each trail
+	# hugs radius + 0.28 m, outside the battered spur, and is rolled to follow
+	# the curved stone face cleanly.
 	var ivy_capacity := ivy_mm.instance_count
 	for tower in towers:
 		var tower_centre: Vector2 = tower.get("center", tower.get("centre", Vector2.ZERO))
 		var radius := float(tower.get("radius", 1.0))
 		var base_y := float(tower.get("base_y", 0.0))
-		var trails := rng.randi_range(2, 4)
-		for _trail in range(trails):
+		var trails := rng.randi_range(3, 4)
+		for trail in range(trails):
 			if ivy_placed >= ivy_capacity:
 				break
-			var angle := rng.randf_range(0.0, TAU)
+			var spread := lerpf(
+				-1.05, 1.05, (float(trail) + rng.randf_range(0.15, 0.85)) / float(trails)
+			)
+			var angle := front_angle + spread
 			var outward := Vector2(cos(angle), sin(angle))
-			var offset := radius + 0.14
+			var offset := radius + 0.28
 			var position := Vector3(
 				tower_centre.x + outward.x * offset,
 				base_y + 0.12,
@@ -1654,10 +1724,10 @@ func _scatter_wall_ivy_and_shrubs(
 			# A slight roll tilts the trail diagonally up the drum so it hugs
 			# the curvature instead of standing as a flat billboard.
 			basis = basis * Basis(Vector3.RIGHT, rng.randf_range(-0.16, -0.04))
-			var across_scale := rng.randf_range(0.52, 0.78)
+			var across_scale := rng.randf_range(0.52, 0.80)
 			basis = basis.scaled(Vector3(
 				across_scale,
-				rng.randf_range(0.48, 1.02),
+				rng.randf_range(0.71, 1.36),
 				across_scale
 			))
 			ivy_mm.set_instance_transform(ivy_placed, Transform3D(basis, position))
@@ -2696,11 +2766,29 @@ func _build_pine_mesh() -> ArrayMesh:
 func _build_birch_mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	_add_cylinder(st, 0.0, 4.10, 0.20, 0.10, 7, BIRCH_BARK_SHADE, BIRCH_BARK)
-	# Dark horizontal birch bark scars; a few thin bands are enough to read.
-	for y in [1.10, 2.05, 2.95, 3.55]:
-		var band_y := float(y)
-		_add_cylinder(st, band_y, band_y + 0.10, 0.215, 0.205, 7, BIRCH_MARK, BIRCH_MARK)
+	# Trunk baked as stacked tapered segments so the dark horizontal birch bark
+	# rings live in the trunk's own vertex colours, flush with the bark instead
+	# of protruding as false hoops. Each [start, end] pair is a band; the odd
+	# entries are the dark scars that break up the pale white pipe.
+	var trunk_height := 4.10
+	var trunk_base_radius := 0.20
+	var trunk_top_radius := 0.10
+	var bark_segments: Array = [
+		[0.00, 1.04, false], [1.04, 1.16, true],
+		[1.16, 2.00, false], [2.00, 2.12, true],
+		[2.12, 2.82, false], [2.82, 2.94, true],
+		[2.94, 3.42, false], [3.42, 3.54, true],
+		[3.54, 4.10, false],
+	]
+	for segment in bark_segments:
+		var y0: float = segment[0]
+		var y1: float = segment[1]
+		var scar: bool = segment[2]
+		var r0 := lerpf(trunk_base_radius, trunk_top_radius, y0 / trunk_height)
+		var r1 := lerpf(trunk_base_radius, trunk_top_radius, y1 / trunk_height)
+		var c0 := BIRCH_MARK if scar else BIRCH_BARK_SHADE
+		var c1 := BIRCH_MARK if scar else BIRCH_BARK
+		_add_cylinder(st, y0, y1, r0, r1, 7, c0, c1)
 	_add_branch(
 		st, Vector3(0.0, 3.00, 0.0), Vector3(0.62, 4.25, 0.24),
 		0.06, 0.030, 5, BIRCH_BARK_SHADE, BIRCH_BARK
