@@ -13,6 +13,9 @@ signal sun_time_changed(hour: float)
 signal fov_changed(fov: float)
 signal capture_requested
 signal exit_requested
+## Opt-in diorama depth of field (miniature tilt-shift look). Off by default so
+## the hero shots stay razor sharp unless the photographer asks for it.
+signal dof_toggled(enabled: bool)
 
 const DEFAULT_SUN_TIME := 16.5
 const MIN_SUN_TIME := 6.0
@@ -33,6 +36,7 @@ var _sun_label: Label
 var _fov_slider: HSlider
 var _fov_label: Label
 var _capture_button: Button
+var _dof_toggle: CheckButton
 var _capture_status: Label
 var _last_capture_path := ""
 var _sun_time := DEFAULT_SUN_TIME
@@ -62,8 +66,8 @@ func _build() -> void:
 	_bar = PanelContainer.new()
 	_bar.name = "PhotoBar"
 	_bar.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	_bar.offset_left = -318.0
-	_bar.offset_right = 318.0
+	_bar.offset_left = -360.0
+	_bar.offset_right = 360.0
 	_bar.offset_top = -78.0
 	_bar.offset_bottom = -18.0
 	_bar.grow_horizontal = Control.GROW_DIRECTION_BOTH
@@ -98,6 +102,14 @@ func _build() -> void:
 	_fov_slider = _make_slider(MIN_FOV, MAX_FOV, 1.0, DEFAULT_FOV, 112.0)
 	_fov_slider.value_changed.connect(_on_fov_slider_changed)
 	row.add_child(_fov_slider)
+
+	# Opt-in diorama DOF: a compact toggle that keeps the bar from wrapping.
+	_dof_toggle = CheckButton.new()
+	_dof_toggle.text = "DOF"
+	_dof_toggle.button_pressed = false
+	_dof_toggle.focus_mode = Control.FOCUS_NONE
+	_dof_toggle.toggled.connect(_on_dof_toggled)
+	row.add_child(_dof_toggle)
 
 	_capture_button = Button.new()
 	_capture_button.text = "Capture PNG"
@@ -190,6 +202,17 @@ func is_visible_mode() -> bool:
 	return visible
 
 
+## Sync the DOF toggle without emitting (host-driven, e.g. when photo mode
+## closes and the host forced the miniature DOF off).
+func set_dof_enabled(enabled: bool) -> void:
+	if _dof_toggle != null:
+		_dof_toggle.set_pressed_no_signal(enabled)
+
+
+func is_dof_enabled() -> bool:
+	return _dof_toggle != null and _dof_toggle.button_pressed
+
+
 ## Save one clean PNG of the current viewport. The photo bar is hidden for the
 ## frame that is read, and restored afterwards. Returns the path, or "" when the
 ## viewport cannot be captured (e.g. headless).
@@ -228,6 +251,10 @@ func _on_capture_pressed() -> void:
 	# The host owns capture so it can hide the whole photo overlay for a full
 	# frame before reading the viewport (M3.1 M8).
 	capture_requested.emit()
+
+
+func _on_dof_toggled(pressed: bool) -> void:
+	dof_toggled.emit(pressed)
 
 
 func _apply_sun_to_host() -> void:

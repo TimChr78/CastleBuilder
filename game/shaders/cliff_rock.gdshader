@@ -1,0 +1,169 @@
+// Keepwright — true 3D sculpted fractured granite cliff slabs.
+//
+// The terrain heightfield can only ever approximate Bohus's crag with 1 m
+// stair-steps. These chunky MultiMesh outcrops are real 3D slabs sunk into the
+// slope, shaded here with the same procedural cliff normal/detail maps the
+// terrain uses so the island rim reads as massive interlocking Nordic granite.
+//
+// World-space triplanar sampling keeps vertical fractured faces, overhangs and
+// flat shelves equally detailed with no UV stretching. Upward slab tops blend
+// into a lush moss cap so the outcrops tie seamlessly into the grassy plateau,
+// and the lowest band above the waterline darkens and glosses over as wet,
+// water-lapped coastal granite.
+//
+// UV contract: this shader reads world position only; mesh vertex COLOR and the
+// MultiMesh instance COLOR are both treated as sRGB encodings of a granite
+// tint, decoded per renderer so per-instance rock variation works on Forward+.
+
+shader_type spatial;
+render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
+
+uniform bool use_cliff_textures = false;
+uniform sampler2D cliff_normal_tex : hint_normal, repeat_enable, filter_linear_mipmap_anisotropic;
+uniform sampler2D cliff_detail_tex : repeat_enable, filter_linear_mipmap_anisotropic;
+uniform float water_level = 0.0;
+uniform vec4 rock_base : source_color = vec4(0.36, 0.37, 0.38, 1.0);
+uniform vec4 rock_warm : source_color = vec4(0.45, 0.43, 0.39, 1.0);
+uniform vec4 moss_cap : source_color = vec4(0.24, 0.34, 0.16, 1.0);
+uniform vec4 lichen_color : source_color = vec4(0.44, 0.47, 0.36, 1.0);
+
+// One world-space projection scale for every slab: 0.18 keeps the fracture
+// texture reading at metre scale across a 5 m outcrop.
+const float TRI_SCALE = 0.18;
+
+varying vec3 v_world_pos;
+varying vec3 v_world_normal;
+
+float hash21(vec2 p) {
+	vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+	p3 += dot(p3, p3.yzx + 33.33);
+	return fract((p3.x + p3.y) * p3.z);
+}
+
+float value_noise2(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	vec2 u = f * f * (3.0 - 2.0 * f);
+	float a = hash21(i);
+	float b = hash21(i + vec2(1.0, 0.0));
+	float c = hash21(i + vec2(0.0, 1.0));
+	float d = hash21(i + vec2(1.0, 1.0));
+	return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+float fbm2(vec2 p) {
+	float sum = 0.0;
+	float amp = 0.5;
+	for (int i = 0; i < 4; i++) {
+		sum += amp * value_noise2(p);
+		p *= 2.07;
+		amp *= 0.5;
+	}
+	return sum;
+}
+
+vec3 triplanar_weights(vec3 n) {
+	vec3 w = pow(abs(n), vec3(6.0));
+	return w / max(w.x + w.y + w.z, 1e-5);
+}
+
+vec3 triplanar_cliff_normal(vec3 wp, vec3 n) {
+	vec3 w = triplanar_weights(n);
+	vec3 nx = texture(cliff_normal_tex, wp.zy * TRI_SCALE).xyz * 2.0 - 1.0;
+	vec3 ny = texture(cliff_normal_tex, wp.xz * TRI_SCALE).xyz * 2.0 - 1.0;
+	vec3 nz = texture(cliff_normal_tex, wp.xy * TRI_SCALE).xyz * 2.0 - 1.0;
+	nx = vec3(nx.xy + n.zy, abs(nx.z) * n.x);
+	ny = vec3(ny.xy + n.xz, abs(ny.z) * n.y);
+	nz = vec3(nz.xy + n.xy, abs(nz.z) * n.z);
+	return normalize(nx * w.x + ny * w.y + nz * w.z);
+}
+
+vec4 triplanar_cliff_detail(vec3 wp, vec3 n) {
+	vec3 w = triplanar_weights(n);
+	vec4 dx = texture(cliff_detail_tex, wp.zy * TRI_SCALE);
+	vec4 dy = texture(cliff_detail_tex, wp.xz * TRI_SCALE);
+	vec4 dz = texture(cliff_detail_tex, wp.xy * TRI_SCALE);
+	return dx * w.x + dy * w.y + dz * w.z;
+}
+
+void vertex() {
+	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	v_world_normal = normalize(MODEL_NORMAL_MATRIX * NORMAL);
+}
+
+void fragment() {
+	vec3 wp = v_world_pos;
+	vec3 n = normalize(v_world_normal);
+
+	// Triplanar fracture detail. G = crevice AO, B = warm feldspar vs cool
+	// slate, A = lichen flecks. Without the maps, fall back to a procedural
+	// fracture field so a fresh checkout still reads as layered granite.
+	float crevice = 0.62;
+	float warm = 0.5;
+	float lichen = 0.0;
+	vec3 cn = n;
+	if (use_cliff_textures) {
+		vec4 cd = triplanar_cliff_detail(wp, n);
+		crevice = cd.g;
+		warm = cd.b;
+		lichen = cd.a;
+		cn = triplanar_cliff_normal(wp, n);
+	} else {
+		float broad = fbm2(wp.xz * 0.55 + wp.y * 0.31);
+		float fracture = 1.0 - smoothstep(0.0, 0.06, abs(fbm2(wp.xz * 0.9 + wp.y * 0.5) - 0.5));
+		crevice = clamp(0.58 + broad * 0.18 - fracture * 0.32, 0.0, 1.0);
+		warm = smoothstep(0.36, 0.78, broad);
+	}
+
+	vec3 albedo = mix(rock_base.rgb, rock_warm.rgb, smoothstep(0.30, 0.78, warm));
+	// Crisp dark joints between stratified blocks.
+	albedo *= mix(0.52, 1.0, crevice);
+	albedo = mix(albedo, lichen_color.rgb, lichen * 0.48);
+
+	// Mossy top shelves: upwards-facing slab tops gather a lush Nordic moss cap
+	// so the 3D outcrops melt into the grassy island plateau.
+	float moss_field = fbm2(wp.xz * 0.13 + wp.y * 0.09);
+	float top = smoothstep(0.55, 0.85, n.y);
+	float moss = top * smoothstep(0.34, 0.72, moss_field);
+	moss = clamp(moss, 0.0, 1.0);
+	albedo = mix(albedo, moss_cap.rgb * (0.86 + 0.28 * moss_field), moss);
+
+	// Wet dark shoreline sheen: the lowest ~2.2 m of rock above the waterline
+	// darkens and glosses over as sea-lapped granite.
+	float wet_t = smoothstep(water_level - 0.3, water_level + 2.2, wp.y);
+	albedo *= mix(0.48, 1.0, wet_t);
+	float wet = 1.0 - wet_t;
+
+	// Per-instance / per-vertex granite tint. Authored sRGB on both renderers;
+	// Forward+ shades in linear space so decode the multiplier there.
+#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
+	vec3 tint = COLOR.rgb;
+#else
+	vec3 tint = pow(max(COLOR.rgb, vec3(0.0)), vec3(2.2));
+#endif
+	albedo = clamp(albedo * tint, vec3(0.0), vec3(1.0));
+	ALBEDO = albedo;
+
+	float roughness = mix(0.86, 0.92, moss);
+	roughness = mix(roughness, 0.24, wet);
+	ROUGHNESS = roughness;
+	SPECULAR = mix(0.28, 0.62, wet);
+	METALLIC = 0.0;
+
+	// Crevice occlusion survives the direct-light pass so joints stay shadowed.
+	AO = clamp(0.62 + 0.38 * crevice, 0.0, 1.0);
+	AO_LIGHT_AFFECT = 0.4;
+
+	// Relief: perturb the geometric normal with the triplanar fracture map.
+	vec3 pert = cn - n * dot(cn, n);
+	vec3 bumped = normalize(n + pert * 0.80);
+	NORMAL = normalize((VIEW_MATRIX * vec4(bumped, 0.0)).xyz);
+
+	// Cool sky fill so shaded north faces never crush to black.
+	vec3 sky_fill = vec3(0.32, 0.36, 0.42) * mix(0.30, 0.80, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
+#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
+	EMISSION = albedo * sky_fill * 0.55 * AO;
+#else
+	EMISSION = albedo * sky_fill * 0.12 * AO;
+#endif
+}

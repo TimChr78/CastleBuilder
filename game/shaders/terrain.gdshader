@@ -591,5 +591,11 @@ void fragment() {
 	// black-green pools under trees or on north slopes.
 	float sky_up = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
 	vec3 sky_fill = vec3(0.34, 0.38, 0.43) * mix(0.35, 0.85, sky_up) * AO;
+	// Compatibility has no GI, so the emissive fill carries the lighting.
+	// Forward+ runs real SDFGI + SSIL sky bounce, so emission is a faint base.
+#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
 	EMISSION = albedo * sky_fill;
+#else
+	EMISSION = albedo * sky_fill * 0.22;
+#endif
 }

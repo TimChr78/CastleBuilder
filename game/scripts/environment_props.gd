@@ -21,6 +21,15 @@ const EXCLUSION_PADDING := 3.5
 ## Cleared glacis outside an intact fortress enceinte: no tree may stand within
 ## this distance of the outer rampart foot, and none inside the wards at all.
 const FORTRESS_GLACIS := 10.0
+## The 3D grass carpet hugs the masonry instead of respecting the fortress
+## glacis, so Bohus's wards and courtyards are lushly carpeted. Only the actual
+## wall/tower/keep footprints (plus this hair of padding) stay bare.
+const GRASS_EXCLUSION_PADDING := 1.2
+## 14,000 clumps x 9 blades + 1,400 flower clumps x 5 blades ≈ 133,000 blades.
+const GRASS_CLUMP_TARGET := 14000
+const FLOWER_CLUMP_TARGET := 1400
+const GRASS_BLADES_PER_CLUMP := 9
+const GRASS_BLADES_PER_FLOWER := 5
 
 # Far-ground horizon ring: starts just inside the 240 m playable site border,
 # overlaps the heightfield smoothly, and carries the eye out to 920 m where
@@ -74,9 +83,19 @@ const GRANITE_MID := Color(0.30, 0.31, 0.31)
 const GRANITE_LIGHT := Color(0.37, 0.38, 0.37)
 const GRANITE_MOSS := Color(0.24, 0.30, 0.21)
 
+# Clinging wall ivy: deep rich emerald shading from a shadowed root to a
+# sunlit leafy crown. Flowering wall shrubs use a slightly brighter, mossier
+# green so the two greens read as separate plants, never one flat paint dab.
+const IVY_BOTTOM := Color(0.10, 0.24, 0.11)
+const IVY_TOP := Color(0.30, 0.52, 0.24)
+const SHRUB_LEAF_BOTTOM := Color(0.09, 0.20, 0.09)
+const SHRUB_LEAF_TOP := Color(0.26, 0.44, 0.19)
+
 # Meadow-green grass/heather blades: a deep shaded root rising to a sunlit
 # olive-green tip. The old yellow-brown card colours read as scattered cubes.
 const FOLIAGE_SHADER_PATH := "res://shaders/foliage.gdshader"
+const GRASS_SHADER_PATH := "res://shaders/grass_blade.gdshader"
+const CLIFF_ROCK_SHADER_PATH := "res://shaders/cliff_rock.gdshader"
 
 const TUFT_BASE := Color(0.18, 0.30, 0.14)
 const TUFT_MID := Color(0.23, 0.36, 0.16)
@@ -84,7 +103,8 @@ const TUFT_TIP := Color(0.28, 0.42, 0.18)
 const HEATHER_TIP := Color(0.42, 0.30, 0.34)
 
 var _counts: Dictionary = {
-	"pines": 0, "birches": 0, "broadleaf": 0, "boulders": 0, "tufts": 0
+	"pines": 0, "birches": 0, "broadleaf": 0, "boulders": 0, "tufts": 0,
+	"cliff_slabs": 0, "ivy": 0, "shrubs": 0
 }
 var _layer_nodes: Array[Node3D] = []
 var _pine_mesh: ArrayMesh
@@ -92,6 +112,38 @@ var _birch_mesh: ArrayMesh
 var _broadleaf_mesh: ArrayMesh
 var _boulder_mesh: ArrayMesh
 var _tuft_mesh: ArrayMesh
+var _grass_clump_mesh: ArrayMesh
+var _flower_clump_mesh: ArrayMesh
+var _ivy_patch_mesh: ArrayMesh
+var _shrub_mesh: ArrayMesh
+var _cliff_slab_meshes: Array[ArrayMesh] = []
+var _grass_material: Material
+var _reduced_motion := false
+## Painterly leaf/pine-bough textures handed in by `main.gd`. When absent the
+## canopy material falls back to opaque vertex-coloured cards.
+var _textures: Dictionary = {}
+
+
+## Hand in the procedural texture set built by `main.gd` (`leaf_cluster` and
+## `pine_bough`). Cached tree meshes are invalidated so the fluffy canopy
+## material is rebuilt with the real alpha-cut leaf textures.
+func set_textures(textures: Dictionary) -> void:
+	_textures = textures.duplicate()
+	_pine_mesh = null
+	_birch_mesh = null
+	_broadleaf_mesh = null
+	_ivy_patch_mesh = null
+	_shrub_mesh = null
+
+
+## Reduced motion stills the 3D grass carpet: the shader wind drops to zero
+## while every blade keeps its authored lean, so the meadow reads calm, not flat.
+func set_reduced_motion(enabled: bool) -> void:
+	_reduced_motion = enabled
+	if _grass_material is ShaderMaterial:
+		(_grass_material as ShaderMaterial).set_shader_parameter(
+			"wind_strength", 0.0 if enabled else 0.08
+		)
 
 
 ## Rebuild every procedural layer for a new scene. Safe to call repeatedly.
@@ -99,7 +151,10 @@ func rebuild(
 	terrain_mesh: ArrayMesh, elements: Array, site_id: String, water_level: float
 ) -> void:
 	_clear()
-	_counts = {"pines": 0, "birches": 0, "broadleaf": 0, "boulders": 0, "tufts": 0}
+	_counts = {
+		"pines": 0, "birches": 0, "broadleaf": 0, "boulders": 0, "tufts": 0,
+		"grass_blades": 0, "cliff_slabs": 0, "ivy": 0, "shrubs": 0
+	}
 
 	if terrain_mesh == null or terrain_mesh.get_surface_count() == 0:
 		return
@@ -139,12 +194,33 @@ func rebuild(
 	rock_rng.seed = _site_seed(site_id) + 37
 	var tuft_rng := RandomNumberGenerator.new()
 	tuft_rng.seed = _site_seed(site_id) + 41
+	var grass_rng := RandomNumberGenerator.new()
+	grass_rng.seed = _site_seed(site_id) + 67
+	var cliff_rng := RandomNumberGenerator.new()
+	cliff_rng.seed = _site_seed(site_id) + 91
 
 	_scatter_pines(verts, normals, zones, site_id, water_level, pine_rng)
 	_scatter_birches(verts, normals, zones, site_id, water_level, birch_rng)
 	_scatter_broadleaf(verts, normals, zones, site_id, water_level, broadleaf_rng)
 	_scatter_boulders(verts, normals, zones, site_id, water_level, rock_rng)
 	_scatter_tufts(verts, normals, zones, castle_centre, site_id, water_level, tuft_rng)
+	_scatter_grass_carpet(
+		verts, normals, _build_grass_exclusion_zones(elements), site_id, water_level, grass_rng
+	)
+	# True 3D fractured granite slabs replace the stair-stepped heightfield rim
+	# around Bohus's crag, the coastal headland and the lake island.
+	if site_id in ["bohus_bagaholmen", "coastal_headland", "lake_island"]:
+		_scatter_cliff_outcrops(
+			verts, normals, _build_cliff_exclusion_zones(elements), site_id, water_level, cliff_rng
+		)
+
+	# Tiny Glade wall dressing: climbing ivy clings to the lower outer faces of
+	# every curtain wall and round tower while flowering mossy shrubs nestle
+	# along wall feet, tower corners and rocky cliff rims, hiding the seam where
+	# stone meets turf.
+	var wall_green_rng := RandomNumberGenerator.new()
+	wall_green_rng.seed = _site_seed(site_id) + 113
+	_scatter_wall_ivy_and_shrubs(elements, terrain_mesh, site_id, wall_green_rng)
 
 	var terrain_centre := Vector2.ZERO
 	for vertex in verts:
@@ -164,7 +240,7 @@ func rebuild(
 
 
 ## Instance counts for HUDs and tests: { "pines", "birches", "broadleaf",
-## "boulders", "tufts" }.
+## "boulders", "tufts", "grass_blades", "cliff_slabs", "ivy", "shrubs" }.
 func get_instance_counts() -> Dictionary:
 	return _counts.duplicate()
 
@@ -214,7 +290,9 @@ func _scatter_pines(
 ) -> void:
 	var target := _pine_target(site_id)
 	var min_normal_y := 0.44 if site_id == "bohus_bagaholmen" else 0.52
-	var mmi := _create_layer("Pines", _pine_mesh, _make_foliage_material(), target, true)
+	# Each tree mesh carries its own bark + leaf-card surface materials, so the
+	# layer must not override them.
+	var mmi := _create_layer("Pines", _pine_mesh, null, target, true)
 	var mm := mmi.multimesh
 	var placed := 0
 	var attempts := target * 90
@@ -261,7 +339,7 @@ func _scatter_birches(
 ) -> void:
 	var target := _birch_target(site_id)
 	var min_normal_y := 0.50 if site_id == "bohus_bagaholmen" else 0.56
-	var mmi := _create_layer("Birches", _birch_mesh, _make_foliage_material(), target, true)
+	var mmi := _create_layer("Birches", _birch_mesh, null, target, true)
 	var mm := mmi.multimesh
 	var placed := 0
 	for _i in range(target * 80):
@@ -315,7 +393,7 @@ func _scatter_broadleaf(
 ) -> void:
 	var target := _broadleaf_target(site_id)
 	var min_normal_y := 0.46 if site_id == "bohus_bagaholmen" else 0.54
-	var mmi := _create_layer("Broadleaf", _broadleaf_mesh, _make_foliage_material(), target, true)
+	var mmi := _create_layer("Broadleaf", _broadleaf_mesh, null, target, true)
 	var mm := mmi.multimesh
 	var placed := 0
 	for _i in range(target * 90):
@@ -486,6 +564,108 @@ func _scatter_tufts(
 	_counts["tufts"] = placed
 
 
+## Dense 3D meadow carpet: ~14,000 clumps of nine tapered 3D blades plus 1,400
+## wildflower clumps across every walkable slope, including Bohus's walled
+## courtyards and rampart turf. Only true masonry footprints are cleared, never
+## the wide fortress glacis, so the wards are carpeted right up to the stone.
+## On Bohus, 60% of every clump is biased onto the island and courtyards
+## (r < 68 m) so the fortress glacis reads as one lush, velvety meadow.
+func _scatter_grass_carpet(
+	verts: PackedVector3Array,
+	normals: PackedVector3Array,
+	zones: Array,
+	site_id: String,
+	water_level: float,
+	rng: RandomNumberGenerator
+) -> void:
+	var material := _make_grass_material()
+	var grass_layer := _create_layer(
+		"GrassCarpet", _grass_clump_mesh, material, GRASS_CLUMP_TARGET, false
+	)
+	var flower_layer := _create_layer(
+		"Wildflowers", _flower_clump_mesh, material, FLOWER_CLUMP_TARGET, false
+	)
+	var grass_mm := grass_layer.multimesh
+	var flower_mm := flower_layer.multimesh
+	var grass_placed := 0
+	var flower_placed := 0
+	var target_total := GRASS_CLUMP_TARGET + FLOWER_CLUMP_TARGET
+	var bohus := site_id == "bohus_bagaholmen"
+	# 60% of each clump budget is reserved for the Bohus island / courtyard
+	# radius; once both inner quotas fill, the remainder spills onto the wider
+	# riverbanks and headland meadows as before.
+	var island_grass_quota := int(GRASS_CLUMP_TARGET * 6 / 10)
+	var island_flower_quota := int(FLOWER_CLUMP_TARGET * 6 / 10)
+	# Bohus uses a much deeper attempt budget: the 60% island quota has to be
+	# filled from a comparatively small, partly-sloped and masonry-cleared
+	# inner radius before the outer riverbank clumps are accepted.
+	var attempts := target_total * (24 if bohus else 5)
+	for _i in range(attempts):
+		if grass_placed >= GRASS_CLUMP_TARGET and flower_placed >= FLOWER_CLUMP_TARGET:
+			break
+		var index := rng.randi_range(0, verts.size() - 1)
+		var ground := verts[index]
+		if normals[index].y < 0.72:
+			continue
+		if ground.y < water_level + 1.1:
+			continue
+		var spot := _jitter_position(rng, ground, 0.9)
+		if _is_excluded(Vector2(spot.x, spot.z), zones):
+			continue
+		var make_flower := (
+			flower_placed < FLOWER_CLUMP_TARGET
+			and (grass_placed >= GRASS_CLUMP_TARGET or rng.randf() < 0.09)
+		)
+		if bohus:
+			var on_island := Vector2(spot.x, spot.z).length_squared() <= 68.0 * 68.0
+			# Per-type quotas: 60% of the grass clumps and 60% of the flower
+			# clumps land inside the Bohus island radius, the rest spill onto
+			# the wider riverbanks and headland meadows.
+			if make_flower:
+				if on_island != (flower_placed < island_flower_quota):
+					continue
+			elif on_island != (grass_placed < island_grass_quota):
+				continue
+		if make_flower:
+			var flower_scale := rng.randf_range(0.85, 1.25)
+			flower_mm.set_instance_transform(
+				flower_placed,
+				_transform_at(spot - Vector3(0.0, 0.02, 0.0), flower_scale, rng, 0.10)
+			)
+			var petal := rng.randf_range(0.94, 1.10)
+			flower_mm.set_instance_color(
+				flower_placed,
+				Color(petal, petal * rng.randf_range(0.94, 1.0), petal * rng.randf_range(0.90, 1.0))
+			)
+			flower_placed += 1
+		elif grass_placed < GRASS_CLUMP_TARGET:
+			var grass_scale := rng.randf_range(0.78, 1.28)
+			grass_mm.set_instance_transform(
+				grass_placed,
+				_transform_at(spot - Vector3(0.0, 0.02, 0.0), grass_scale, rng, 0.12)
+			)
+			# Brighter sunlit meadow greens that harmonise with the AgX meadow:
+			# no dark flecks against the turf.
+			var meadow := Color(0.32, 0.48, 0.21).lerp(
+				Color(0.44, 0.56, 0.26), rng.randf()
+			)
+			grass_mm.set_instance_color(
+				grass_placed,
+				Color(
+					meadow.r * rng.randf_range(0.86, 1.12),
+					meadow.g * rng.randf_range(0.90, 1.10),
+					meadow.b * rng.randf_range(0.82, 1.08)
+				)
+			)
+			grass_placed += 1
+	grass_mm.visible_instance_count = grass_placed
+	flower_mm.visible_instance_count = flower_placed
+	_counts["grass_blades"] = (
+		grass_placed * GRASS_BLADES_PER_CLUMP
+		+ flower_placed * GRASS_BLADES_PER_FLOWER
+	)
+
+
 # ---------------------------------------------------------------------------
 # Layer + material plumbing
 # ---------------------------------------------------------------------------
@@ -547,8 +727,109 @@ func _make_foliage_material() -> Material:
 	return _make_material()
 
 
-func _make_tuft_material() -> StandardMaterial3D:
-	# Crossed grass-blade cards are genuinely open, double-sided geometry, so
+## Alpha-scissor leaf-card material for the fluffy canopy surface. Uses the
+## painterly foliage shader in leaf-card mode with the procedural leaf-cluster /
+## pine-bough texture; without a texture it falls back to the opaque card mode so
+## a fresh checkout still renders every crown.
+func _make_leaf_card_material(is_pine: bool) -> Material:
+	if ResourceLoader.exists(FOLIAGE_SHADER_PATH):
+		var shader := load(FOLIAGE_SHADER_PATH) as Shader
+		if shader != null:
+			var material := ShaderMaterial.new()
+			material.shader = shader
+			var texture: Variant = _textures.get(
+				"pine_bough" if is_pine else "leaf_cluster", null
+			)
+			material.set_shader_parameter("use_leaf_cards", texture != null)
+			material.set_shader_parameter("leaf_alpha_tex", texture)
+			material.set_shader_parameter("alpha_scissor", 0.42)
+			material.set_shader_parameter("backlight_strength", 0.36)
+			return material
+	return _make_material()
+
+
+## Clinging wall ivy: the painterly foliage shader in leaf-card mode with a
+## slightly crisper alpha scissor and softer backlight than the tree canopies,
+## so the flat vine tapestry reads as dense overlapping leaves.
+func _make_ivy_material() -> Material:
+	if ResourceLoader.exists(FOLIAGE_SHADER_PATH):
+		var shader := load(FOLIAGE_SHADER_PATH) as Shader
+		if shader != null:
+			var material := ShaderMaterial.new()
+			material.shader = shader
+			var texture: Variant = _textures.get("leaf_cluster", null)
+			material.set_shader_parameter("use_leaf_cards", texture != null)
+			material.set_shader_parameter("leaf_alpha_tex", texture)
+			material.set_shader_parameter("alpha_scissor", 0.40)
+			material.set_shader_parameter("backlight_strength", 0.28)
+			return material
+	var fallback := _make_material()
+	fallback.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return fallback
+
+
+## Bright blossom material for the flower clusters tucked into every wall
+## shrub. Vertex colours carry lavender / pink / cream and the material stays
+## matte so the tiny blooms read as painted dabs, not plastic beads.
+func _make_blossom_material() -> StandardMaterial3D:
+	var material := StandardMaterial3D.new()
+	material.vertex_color_use_as_albedo = true
+	material.vertex_color_is_srgb = true
+	material.roughness = 0.72
+	material.metallic = 0.0
+	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	material.emission_enabled = true
+	material.emission = Color(0.16, 0.12, 0.14)
+	material.emission_energy_multiplier = 0.10
+	return material
+
+
+## Wind-swaying 3D grass material. The dedicated blade shader is preferred; the
+## fallback keeps double-sided vertex-coloured blades visible during a parallel
+## edit or on a fresh checkout.
+func _make_grass_material() -> Material:
+	var material: Material = null
+	if ResourceLoader.exists(GRASS_SHADER_PATH):
+		var shader := load(GRASS_SHADER_PATH) as Shader
+		if shader != null:
+			var shader_material := ShaderMaterial.new()
+			shader_material.shader = shader
+			shader_material.set_shader_parameter(
+				"wind_strength", 0.0 if _reduced_motion else 0.08
+			)
+			material = shader_material
+	if material == null:
+		var fallback := _make_material()
+		fallback.cull_mode = BaseMaterial3D.CULL_DISABLED
+		fallback.roughness = 0.98
+		material = fallback
+	_grass_material = material
+	return material
+
+
+## True 3D fractured granite slab material. Binds the same procedural cliff
+## normal/detail maps the terrain uses, plus the site's water level for the wet
+## shoreline sheen. Falls back to the plain prop material when the shader is
+## unavailable (fresh checkout / parallel edit).
+func _make_cliff_rock_material(water_level: float) -> Material:
+	if ResourceLoader.exists(CLIFF_ROCK_SHADER_PATH):
+		var shader := load(CLIFF_ROCK_SHADER_PATH) as Shader
+		if shader != null:
+			var material := ShaderMaterial.new()
+			material.shader = shader
+			var normal_tex: Variant = _textures.get("cliff_normal", null)
+			var detail_tex: Variant = _textures.get("cliff_detail", null)
+			material.set_shader_parameter(
+				"use_cliff_textures", normal_tex != null and detail_tex != null
+			)
+			material.set_shader_parameter("cliff_normal_tex", normal_tex)
+			material.set_shader_parameter("cliff_detail_tex", detail_tex)
+			material.set_shader_parameter("water_level", water_level)
+			return material
+	return _make_material()
+
+
+func _make_tuft_material() -> StandardMaterial3D:	# Crossed grass-blade cards are genuinely open, double-sided geometry, so
 	# this is the one layer that must keep culling disabled.
 	var material := _make_material()
 	material.cull_mode = BaseMaterial3D.CULL_DISABLED
@@ -776,7 +1057,425 @@ func _build_exclusion_zones(elements: Array, site_id: String = "") -> Array:
 	return zones
 
 
-## Convex hull (monotone chain) of every fortress control point: element
+## Tight grass-only exclusions: wall / ditch segments and the masonry footprints
+## of towers, keeps, gatehouses and ranges, each padded just 1.2 m. Deliberately
+## leaves out the 10 m fortress glacis so Bohus's wards and courtyards stay
+## carpeted in 3D meadow and wildflowers right up to the stone.
+func _build_grass_exclusion_zones(elements: Array) -> Array:
+	var zones: Array = []
+	for entry in elements:
+		if not (entry is Dictionary):
+			continue
+		var element: Dictionary = entry
+		var kind := str(element.get("kind", ""))
+		if kind == "wall" or kind == "ditch":
+			var start: Variant = element.get("start", null)
+			var end: Variant = element.get("end", null)
+			if start is Vector2 and end is Vector2:
+				var half_width := 0.5
+				if kind == "wall":
+					half_width = float(element.get("thickness", 1.0)) * 0.5
+				else:
+					half_width = float(
+						element.get("width", element.get("width_m", 2.0))
+					) * 0.5
+				zones.append({
+					"type": "segment",
+					"a": start,
+					"b": end,
+					"r": half_width + GRASS_EXCLUSION_PADDING,
+				})
+			continue
+		if kind in ["tower", "round_tower", "gatehouse", "keep", "range"]:
+			var centre: Variant = _element_centre(element)
+			if centre is Vector2:
+				zones.append({
+					"type": "circle",
+					"c": centre,
+					"r": _element_radius(element) + GRASS_EXCLUSION_PADDING,
+				})
+	return zones
+
+
+## Tight cliff-slab exclusions: walls, towers, keeps, gatehouses and ranges
+## padded just 2.2 m so a 5 m granite slab can lie right up against the crag
+## foot without ever clipping through masonry or a courtyard.
+func _build_cliff_exclusion_zones(elements: Array) -> Array:
+	var zones: Array = []
+	for entry in elements:
+		if not (entry is Dictionary):
+			continue
+		var element: Dictionary = entry
+		var kind := str(element.get("kind", ""))
+		if kind == "wall":
+			var start: Variant = element.get("start", null)
+			var end: Variant = element.get("end", null)
+			if start is Vector2 and end is Vector2:
+				var half_width := float(element.get("thickness", 1.0)) * 0.5
+				zones.append({
+					"type": "segment",
+					"a": start,
+					"b": end,
+					"r": half_width + 2.2,
+				})
+			continue
+		if kind in ["tower", "round_tower", "gatehouse", "keep", "range"]:
+			var centre: Variant = _element_centre(element)
+			if centre is Vector2:
+				zones.append({
+					"type": "circle",
+					"c": centre,
+					"r": _element_radius(element) + 2.2,
+				})
+	return zones
+
+
+## True 3D fractured granite cliff slabs along the crag rim and steep faces.
+## Two MultiMesh layers (one per slab variant) replace the stair-stepped 1 m
+## heightfield rim with massive interlocking Nordic bedrock outcrops.
+func _scatter_cliff_outcrops(
+	verts: PackedVector3Array,
+	normals: PackedVector3Array,
+	zones: Array,
+	site_id: String,
+	water_level: float,
+	rng: RandomNumberGenerator
+) -> void:
+	var target := 0
+	match site_id:
+		"bohus_bagaholmen":
+			target = 220
+		"coastal_headland":
+			target = 140
+		"lake_island":
+			target = 120
+	if target <= 0 or _cliff_slab_meshes.is_empty():
+		return
+	var material := _make_cliff_rock_material(water_level)
+	var layer_a := _create_layer(
+		"CliffSlabsA", _cliff_slab_meshes[0], material, target, true
+	)
+	var layer_b := _create_layer(
+		"CliffSlabsB", _cliff_slab_meshes[1 % _cliff_slab_meshes.size()],
+		material, target, true
+	)
+	# Outcrops are static GI contributors: they ground the crag in ambient light
+	# and cast real shadows across the turf.
+	layer_a.gi_mode = GeometryInstance3D.GI_MODE_STATIC
+	layer_b.gi_mode = GeometryInstance3D.GI_MODE_STATIC
+	var mm_a := layer_a.multimesh
+	var mm_b := layer_b.multimesh
+	var placed_a := 0
+	var placed_b := 0
+	var placed := 0
+	for _i in range(target * 90):
+		if placed >= target:
+			break
+		var index := rng.randi_range(0, verts.size() - 1)
+		var ground := verts[index]
+		var normal := normals[index]
+		# Steep cliff faces and the rim shoulder only — never flat meadow.
+		if normal.y >= 0.78 or normal.y <= 0.12:
+			continue
+		if ground.y < water_level - 0.8 or ground.y > water_level + 17.0:
+			continue
+		var spot := _jitter_position(rng, ground, 0.7)
+		if _is_excluded(Vector2(spot.x, spot.z), zones):
+			continue
+		var variant := rng.randi_range(0, 1)
+		var mm := mm_a if variant == 0 else mm_b
+		var slot := placed_a if variant == 0 else placed_b
+		var yaw := atan2(normal.x, normal.z) + rng.randf_range(-0.35, 0.35)
+		var basis := Basis(Vector3.UP, yaw)
+		basis = basis.scaled(Vector3(
+			rng.randf_range(0.75, 1.45),
+			rng.randf_range(0.70, 1.35),
+			rng.randf_range(0.75, 1.35)
+		))
+		# Sink each slab 0.8 m into the slope so it never floats above the
+		# heightfield, and let it lean slightly with the crag.
+		var tilt := Basis(
+			Vector3(normal.z, 0.0, -normal.x).normalized(),
+			clampf(-normal.y + 0.5, -0.30, 0.30)
+		) if Vector2(normal.x, normal.z).length_squared() > 1e-5 else Basis.IDENTITY
+		var transform := Transform3D(basis * tilt, spot - Vector3(0.0, 0.8, 0.0))
+		mm.set_instance_transform(slot, transform)
+		var tint := rng.randf_range(0.95, 1.07)
+		mm.set_instance_color(slot, Color(
+			tint * rng.randf_range(0.96, 1.02),
+			tint,
+			tint * rng.randf_range(0.96, 1.02)
+		))
+		if variant == 0:
+			placed_a += 1
+		else:
+			placed_b += 1
+		placed += 1
+	mm_a.visible_instance_count = placed_a
+	mm_b.visible_instance_count = placed_b
+	_counts["cliff_slabs"] = placed
+
+
+## Tiny Glade wall dressing. Climbing ivy patches cling flush to the lower
+## outer faces (0.3..3.5 m above the base) of curtain walls and round towers,
+## while flowering mossy shrubs nestle along wall feet, tower corners and rocky
+## cliff rims. Everything is seeded from the per-site RNG so a reload shows the
+## identical dressing and no vine ever z-fights with the masonry: each patch is
+## pushed out by half the wall thickness plus a plinth-clearing gap at the foot
+## (0.12 m leaf relief at the crown), leaning back to cling flush to the stone.
+func _scatter_wall_ivy_and_shrubs(
+	elements: Array,
+	terrain_mesh: ArrayMesh,
+	site_id: String,
+	rng: RandomNumberGenerator
+) -> void:
+	var walls: Array = []
+	var towers: Array = []
+	for entry in elements:
+		if not (entry is Dictionary):
+			continue
+		var element: Dictionary = entry
+		var kind := str(element.get("kind", ""))
+		if kind == "wall":
+			var start: Variant = element.get("start", null)
+			var end: Variant = element.get("end", null)
+			if start is Vector2 and end is Vector2:
+				if (end as Vector2).distance_to(start as Vector2) > 0.9:
+					walls.append(element)
+		elif kind in ["tower", "round_tower"]:
+			var centre: Variant = element.get("center", null)
+			if centre is Vector2:
+				towers.append(element)
+
+	var ivy_layer := _create_layer("WallIvy", _ivy_patch_mesh, null, 55, false)
+	var shrub_layer := _create_layer("WallShrubs", _shrub_mesh, null, 90, false)
+	var ivy_mm := ivy_layer.multimesh
+	var shrub_mm := shrub_layer.multimesh
+	var castle_centre: Variant = _castle_centre(elements)
+
+	# 45 patches sits inside the 35..55 target band on every walled site, while
+	# towers and long curtain walls share the dressing deterministically.
+	var ivy_target := 45
+	var ivy_placed := 0
+	if not walls.is_empty() or not towers.is_empty():
+		for _attempt in range(900):
+			if ivy_placed >= ivy_target:
+				break
+			var on_wall := not walls.is_empty() and (
+				towers.is_empty() or rng.randf() < 0.62
+			)
+			var position := Vector3.ZERO
+			var yaw := 0.0
+			if on_wall:
+				var wall: Dictionary = _pick_wall_by_length(walls, rng)
+				var a: Vector2 = wall.get("start", Vector2.ZERO)
+				var b: Vector2 = wall.get("end", Vector2.ZERO)
+				var direction := (b - a).normalized()
+				if direction.length_squared() < 1e-6:
+					continue
+				var t := rng.randf_range(0.06, 0.94)
+				var along := a.lerp(b, t)
+				var perp := Vector2(-direction.y, direction.x)
+				# Curtain walls are dressed on their outward-facing face, with
+				# the occasional patch on the courtyard side for depth.
+				if castle_centre is Vector2:
+					var away := (a.lerp(b, 0.5) - (castle_centre as Vector2))
+					if perp.dot(away) < 0.0:
+						perp = -perp
+				var side := 1.0 if rng.randf() < 0.84 else -1.0
+				var outward := perp * side
+				var thickness := float(wall.get("thickness", 1.0))
+				# 0.12 m clinging gap plus 0.30 m of plinth clearance at the
+				# patch foot; the card plane leans back so the crown returns to
+				# the 0.12 m face and the whole 3.2 m tapestry stays visible.
+				var offset := thickness * 0.5 + 0.42
+				var base_y := lerpf(
+					float(wall.get("start_y", wall.get("base_y", 0.0))),
+					float(wall.get("end_y", wall.get("base_y", 0.0))),
+					t
+				)
+				position = Vector3(
+					along.x + outward.x * offset,
+					base_y + 0.30,
+					along.y + outward.y * offset
+				)
+				yaw = atan2(outward.x, outward.y)
+			else:
+				var tower: Dictionary = towers[rng.randi_range(0, towers.size() - 1)]
+				var centre: Vector2 = tower.get("center", Vector2.ZERO)
+				var radius := float(tower.get("radius", 1.0))
+				var angle := rng.randf_range(0.0, TAU)
+				var outward := Vector2(cos(angle), sin(angle))
+				var base_y := float(tower.get("base_y", 0.0))
+				var offset := radius + 0.42
+				position = Vector3(
+					centre.x + outward.x * offset,
+					base_y + 0.30,
+					centre.y + outward.y * offset
+				)
+				yaw = atan2(outward.x, outward.y)
+
+			var basis := Basis(Vector3.UP, yaw + rng.randf_range(-0.06, 0.06))
+			basis = basis * Basis(Vector3.RIGHT, -0.095)
+			var scale := rng.randf_range(0.88, 1.18)
+			basis = basis.scaled(Vector3(scale, scale, scale))
+			ivy_mm.set_instance_transform(
+				ivy_placed, Transform3D(basis, position)
+			)
+			ivy_mm.set_instance_color(ivy_placed, Color(
+				rng.randf_range(0.86, 1.04),
+				rng.randf_range(0.92, 1.08),
+				rng.randf_range(0.84, 1.02)
+			))
+			ivy_placed += 1
+	ivy_mm.visible_instance_count = ivy_placed
+	_counts["ivy"] = ivy_placed
+
+	# 75 shrubs lands inside the 60..90 target band: most hug wall feet and
+	# tower corners, and any remainder settle on the steep rocky rims where
+	# turf meets crag, hiding the seam between stone and ground.
+	var shrub_target := 75
+	var shrub_placed := 0
+	var zones := _build_grass_exclusion_zones(elements)
+	if not walls.is_empty() or not towers.is_empty():
+		for _attempt in range(900):
+			if shrub_placed >= shrub_target:
+				break
+			var on_wall := not walls.is_empty() and (
+				towers.is_empty() or rng.randf() < 0.58
+			)
+			var position := Vector3.ZERO
+			if on_wall:
+				var wall: Dictionary = _pick_wall_by_length(walls, rng)
+				var a: Vector2 = wall.get("start", Vector2.ZERO)
+				var b: Vector2 = wall.get("end", Vector2.ZERO)
+				var direction := (b - a).normalized()
+				if direction.length_squared() < 1e-6:
+					continue
+				var t := rng.randf_range(0.04, 0.96)
+				var along := a.lerp(b, t)
+				var perp := Vector2(-direction.y, direction.x)
+				if castle_centre is Vector2:
+					var away := (a.lerp(b, 0.5) - (castle_centre as Vector2))
+					if perp.dot(away) < 0.0:
+						perp = -perp
+				var side := 1.0 if rng.randf() < 0.86 else -1.0
+				var outward := perp * side
+				var thickness := float(wall.get("thickness", 1.0))
+				var offset := thickness * 0.5 + rng.randf_range(0.16, 0.74)
+				var base_y := lerpf(
+					float(wall.get("start_y", wall.get("base_y", 0.0))),
+					float(wall.get("end_y", wall.get("base_y", 0.0))),
+					t
+				)
+				position = Vector3(
+					along.x + outward.x * offset,
+					base_y,
+					along.y + outward.y * offset
+				)
+			else:
+				var tower: Dictionary = towers[rng.randi_range(0, towers.size() - 1)]
+				var centre: Vector2 = tower.get("center", Vector2.ZERO)
+				var radius := float(tower.get("radius", 1.0))
+				var angle := rng.randf_range(0.0, TAU)
+				var outward := Vector2(cos(angle), sin(angle))
+				var offset := radius + rng.randf_range(0.16, 0.72)
+				position = Vector3(
+					centre.x + outward.x * offset,
+					float(tower.get("base_y", 0.0)),
+					centre.y + outward.y * offset
+				)
+			shrub_placed = _place_wall_shrub(
+				shrub_mm, shrub_placed, position, rng
+			)
+
+	# Rocky cliff rims: a sparse pass over the steep heightfield shoulder fills
+	# any remaining shrub budget with mossy bushes tucked into the crag itself.
+	if shrub_placed < shrub_target and terrain_mesh != null:
+		if terrain_mesh.get_surface_count() > 0:
+			var arrays: Array = terrain_mesh.surface_get_arrays(0)
+			if arrays.size() > Mesh.ARRAY_NORMAL:
+				var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+				var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+				if normals.size() == verts.size() and not verts.is_empty():
+					var stride := maxi(1, int(verts.size() / 900))
+					var rim: Array = []
+					for index in range(0, verts.size(), stride):
+						var normal := normals[index]
+						if normal.y < 0.30 or normal.y > 0.68:
+							continue
+						rim.append(index)
+					if not rim.is_empty():
+						var cursor := rng.randi_range(0, rim.size() - 1)
+						var scanned := 0
+						while (
+							shrub_placed < shrub_target
+							and scanned < rim.size()
+						):
+							var rim_index: int = rim[cursor]
+							var vertex: Vector3 = verts[rim_index]
+							cursor = (cursor + 1) % rim.size()
+							scanned += 1
+							if _is_excluded(Vector2(vertex.x, vertex.z), zones):
+								continue
+							var spot := _jitter_position(rng, vertex, 0.6)
+							shrub_placed = _place_wall_shrub(
+								shrub_mm, shrub_placed, spot - Vector3(0.0, 0.08, 0.0), rng
+							)
+	shrub_mm.visible_instance_count = shrub_placed
+	_counts["shrubs"] = shrub_placed
+
+
+## Weighted wall selection: long curtain walls receive proportionally more
+## ivy and shrubs than the short interior partitions, so the dressing follows
+## the real perimeter instead of clustering on the keep's inner faces.
+func _pick_wall_by_length(walls: Array, rng: RandomNumberGenerator) -> Dictionary:
+	var total := 0.0
+	for wall in walls:
+		total += _wall_length(wall)
+	if total <= 0.0:
+		return walls[rng.randi_range(0, walls.size() - 1)]
+	var target := rng.randf() * total
+	for wall in walls:
+		target -= _wall_length(wall)
+		if target <= 0.0:
+			return wall
+	return walls[walls.size() - 1]
+
+
+func _wall_length(wall: Dictionary) -> float:
+	var a: Variant = wall.get("start", null)
+	var b: Variant = wall.get("end", null)
+	if a is Vector2 and b is Vector2:
+		return (b as Vector2).distance_to(a as Vector2)
+	return 1.0
+
+
+## Place one wall shrub (upright, gently scaled and tinted) at `position`.
+## Returns the incremented instance slot so the callers can chain placements.
+func _place_wall_shrub(
+	mm: MultiMesh,
+	slot: int,
+	position: Vector3,
+	rng: RandomNumberGenerator
+) -> int:
+	var basis := Basis(Vector3.UP, rng.randf_range(0.0, TAU))
+	var scale := rng.randf_range(0.82, 1.20)
+	basis = basis.scaled(Vector3(
+		scale * rng.randf_range(0.92, 1.10),
+		scale * rng.randf_range(0.88, 1.08),
+		scale * rng.randf_range(0.92, 1.10)
+	))
+	mm.set_instance_transform(slot, Transform3D(basis, position))
+	mm.set_instance_color(slot, Color(
+		rng.randf_range(0.90, 1.06),
+		rng.randf_range(0.94, 1.06),
+		rng.randf_range(0.88, 1.04)
+	))
+	return slot + 1
+
+
+
 ## centres, wall/ditch endpoints, and each element's outer footprint samples.
 ## Deterministic and order-independent so a reload clears the same ground.
 func _fortress_hull(elements: Array) -> PackedVector2Array:
@@ -1237,10 +1936,10 @@ func _scatter_horizon_trees(
 	var pine_target := 600
 	var leaf_target := 420
 	var pine_layer := _create_layer(
-		"HorizonPines", _pine_mesh, _make_foliage_material(), pine_target, true
+		"HorizonPines", _pine_mesh, null, pine_target, true
 	)
 	var leaf_layer := _create_layer(
-		"HorizonBroadleaf", _broadleaf_mesh, _make_foliage_material(), leaf_target, true
+		"HorizonBroadleaf", _broadleaf_mesh, null, leaf_target, true
 	)
 	_place_horizon_band(
 		pine_layer, pine_target, pine_rng, site_id, water_level, centre, seed_value
@@ -1587,20 +2286,72 @@ func _ensure_meshes() -> void:
 		_boulder_mesh = _build_boulder_mesh()
 	if _tuft_mesh == null:
 		_tuft_mesh = _build_tuft_mesh()
+	if _grass_clump_mesh == null:
+		_grass_clump_mesh = _build_grass_clump_mesh()
+	if _flower_clump_mesh == null:
+		_flower_clump_mesh = _build_flower_clump_mesh()
+	if _ivy_patch_mesh == null:
+		_ivy_patch_mesh = _build_ivy_patch_mesh()
+	if _shrub_mesh == null:
+		_shrub_mesh = _build_wall_shrub_mesh()
+	if _cliff_slab_meshes.is_empty():
+		_cliff_slab_meshes.append(_build_cliff_slab_mesh(0))
+		_cliff_slab_meshes.append(_build_cliff_slab_mesh(1))
 
 
+## Sturdy spruce trunk with three angled fork branches (surface 0) beneath 44
+## layered drooping frond cards (surface 1). The card normals are authored
+## radially outward from the crown axis, so the whole conifer shades as one
+## conical puff of needles instead of stacked faceted cones.
 func _build_pine_mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	# Trunk: origin at the ground, tapering into the lowest boughs.
 	_add_cylinder(st, 0.0, 2.35, 0.24, 0.15, 7, PINE_TRUNK, PINE_TRUNK_LIGHT)
-	# Three stacked evergreen tiers, broad at the bottom and narrow at the top.
-	_add_cone(st, 1.15, 1.55, 2.85, 9, PINE_DARK, PINE_MID)
-	_add_cone(st, 2.55, 1.22, 2.35, 9, PINE_MID, PINE_LIGHT)
-	_add_cone(st, 3.80, 0.86, 1.95, 8, PINE_LIGHT, PINE_MID)
-	return st.commit()
+	_add_branch(
+		st, Vector3(0.0, 1.75, 0.0), Vector3(0.62, 3.05, 0.28),
+		0.09, 0.045, 5, PINE_TRUNK, PINE_TRUNK_LIGHT
+	)
+	_add_branch(
+		st, Vector3(0.0, 2.30, 0.0), Vector3(-0.58, 3.55, -0.30),
+		0.08, 0.040, 5, PINE_TRUNK, PINE_TRUNK_LIGHT
+	)
+	_add_branch(
+		st, Vector3(0.0, 3.05, 0.0), Vector3(0.32, 4.25, -0.46),
+		0.07, 0.035, 5, PINE_TRUNK, PINE_TRUNK_LIGHT
+	)
+	var mesh := st.commit()
+
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 0x51F0
+	var crown_centre := Vector3(0.0, 3.85, 0.0)
+	for i in range(44):
+		var t := float(i) / 43.0
+		# Wide drooping skirt at y = 1.2 m, tapering to a feathery spire at 6.2 m.
+		var y := lerpf(1.2, 6.2, pow(t, 0.82))
+		var ring_radius := lerpf(1.55, 0.10, t)
+		var angle := rng.randf_range(0.0, TAU)
+		var centre := Vector3(cos(angle), 0.0, sin(angle)) * (
+			ring_radius * rng.randf_range(0.25, 1.0)
+		)
+		centre.y = y + rng.randf_range(-0.12, 0.12)
+		var size := clampf(
+			lerpf(2.1, 1.15, t) * rng.randf_range(0.90, 1.06), 1.15, 2.1
+		)
+		# Fronds lie near-horizontal and droop, each rolled for variety.
+		var basis := Basis(Vector3.UP, angle + rng.randf_range(-0.8, 0.8))
+		basis = basis * Basis(Vector3.RIGHT, PI * 0.5 + rng.randf_range(-0.42, 0.30))
+		basis = basis * Basis(Vector3.BACK, rng.randf_range(0.0, TAU))
+		_add_leaf_card(
+			st, centre, size, basis, crown_centre,
+			PINE_DARK, PINE_LIGHT, 1.2, 6.2, rng.randf_range(0.90, 1.10)
+		)
+	st.commit(mesh)
+	return _finalize_tree_mesh(mesh, true)
 
 
+## Slender white-barked birch with dark scars and angled branches (surface 0)
+## under 40 airy light-green/gold leaf cards (surface 1).
 func _build_birch_mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -1609,48 +2360,105 @@ func _build_birch_mesh() -> ArrayMesh:
 	for y in [1.10, 2.05, 2.95, 3.55]:
 		var band_y := float(y)
 		_add_cylinder(st, band_y, band_y + 0.10, 0.215, 0.205, 7, BIRCH_MARK, BIRCH_MARK)
-	# Painterly olive-gold crown: overlapping low-poly clusters, not one ball.
-	_add_rock_sphere(st, Vector3(0.0, 4.85, 0.0), 1.15, BIRCH_LEAF_MID, 7, 5, 0.10)
-	_add_rock_sphere(st, Vector3(0.72, 4.35, 0.28), 0.86, BIRCH_LEAF_DARK, 6, 4, 0.13)
-	_add_rock_sphere(st, Vector3(-0.62, 4.50, -0.35), 0.92, BIRCH_LEAF_GOLD, 6, 4, 0.13)
-	_add_rock_sphere(st, Vector3(0.18, 5.55, -0.42), 0.74, BIRCH_LEAF_MID, 6, 4, 0.12)
-	_add_rock_sphere(st, Vector3(-0.32, 5.25, 0.55), 0.65, BIRCH_LEAF_GOLD, 6, 4, 0.12)
-	return st.commit()
+	_add_branch(
+		st, Vector3(0.0, 3.00, 0.0), Vector3(0.62, 4.25, 0.24),
+		0.06, 0.030, 5, BIRCH_BARK_SHADE, BIRCH_BARK
+	)
+	_add_branch(
+		st, Vector3(0.0, 3.60, 0.0), Vector3(-0.55, 4.75, -0.22),
+		0.05, 0.026, 5, BIRCH_BARK_SHADE, BIRCH_BARK
+	)
+	var mesh := st.commit()
+
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 0xB1C4
+	var crown_centre := Vector3(0.0, 4.75, 0.0)
+	var clusters: Array = [
+		[Vector3(0.0, 4.65, 0.0), 1.02],
+		[Vector3(0.60, 4.35, 0.24), 0.72],
+		[Vector3(-0.52, 4.45, -0.30), 0.76],
+		[Vector3(0.18, 5.25, -0.34), 0.66],
+		[Vector3(-0.28, 5.05, 0.42), 0.60],
+		[Vector3(0.36, 5.55, 0.20), 0.48],
+	]
+	for i in range(40):
+		var cluster: Array = clusters[i % clusters.size()]
+		var centre: Vector3 = cluster[0]
+		var radius: float = cluster[1]
+		centre += _random_in_unit_sphere(rng) * radius
+		var size := rng.randf_range(1.10, 1.65)
+		var basis := Basis(Vector3.UP, rng.randf_range(0.0, TAU))
+		basis = basis * Basis(Vector3.RIGHT, rng.randf_range(-1.25, 1.25))
+		basis = basis * Basis(Vector3.BACK, rng.randf_range(0.0, TAU))
+		_add_leaf_card(
+			st, centre, size, basis, crown_centre,
+			BIRCH_LEAF_DARK, BIRCH_LEAF_GOLD, 3.5, 6.0, rng.randf_range(0.90, 1.10)
+		)
+	st.commit(mesh)
+	return _finalize_tree_mesh(mesh, false)
 
 
-## Lush rounded broadleaf canopy: a stout oak/alder trunk carrying five
-## overlapping faceted foliage lobes. Each lobe runs a sunlit-top to shaded-
-## bottom vertex gradient so the wood glows in Nordic light instead of reading
-## as a flat dark blob.
+## Lush rounded broadleaf crown: a stout oak/alder trunk with three angled fork
+## branches (surface 0) beneath 52 overlapping painterly leaf-cluster cards
+## (surface 1) gathered into six organic puffed lobes. Card normals radiate from
+## the crown centre so the whole canopy shades as one soft backlit cloud.
 func _build_broadleaf_mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	_add_cylinder(st, 0.0, 3.30, 0.28, 0.17, 7, BROADLEAF_BARK, BROADLEAF_BARK_LIGHT)
-	# Two short fork branches give the crown a natural spread.
-	_add_cylinder(st, 2.35, 3.85, 0.13, 0.07, 5, BROADLEAF_BARK, BROADLEAF_BARK_LIGHT)
-	# Five overlapping rounded lobes: a wide sunlit crown, a shaded underside
-	# on the lower sides, and a bright cap on top.
-	_add_foliage_lobe(
-		st, Vector3(0.0, 4.55, 0.0), 1.62,
-		BROADLEAF_LEAF_BOTTOM, BROADLEAF_LEAF_MID, 8, 5, 0.13
+	_add_branch(
+		st, Vector3(0.0, 2.30, 0.0), Vector3(1.02, 3.95, 0.34),
+		0.12, 0.060, 5, BROADLEAF_BARK, BROADLEAF_BARK_LIGHT
 	)
-	_add_foliage_lobe(
-		st, Vector3(1.12, 4.15, 0.34), 1.06,
-		BROADLEAF_LEAF_DARK, BROADLEAF_LEAF_SUN, 7, 4, 0.15
+	_add_branch(
+		st, Vector3(0.0, 2.55, 0.0), Vector3(-0.94, 4.15, -0.38),
+		0.11, 0.055, 5, BROADLEAF_BARK, BROADLEAF_BARK_LIGHT
 	)
-	_add_foliage_lobe(
-		st, Vector3(-1.02, 4.28, -0.40), 1.12,
-		BROADLEAF_LEAF_BOTTOM, BROADLEAF_LEAF_MID, 7, 4, 0.15
+	_add_branch(
+		st, Vector3(0.0, 2.95, 0.0), Vector3(0.18, 4.45, -0.62),
+		0.09, 0.045, 5, BROADLEAF_BARK, BROADLEAF_BARK_LIGHT
 	)
-	_add_foliage_lobe(
-		st, Vector3(0.25, 5.45, -0.48), 1.00,
-		BROADLEAF_LEAF_MID, BROADLEAF_LEAF_HIGHLIGHT, 7, 4, 0.14
-	)
-	_add_foliage_lobe(
-		st, Vector3(-0.40, 5.25, 0.55), 0.92,
-		BROADLEAF_LEAF_MID, BROADLEAF_LEAF_SUN, 7, 4, 0.14
-	)
-	return st.commit()
+	var mesh := st.commit()
+
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 0x0A4C
+	var crown_centre := Vector3(0.0, 4.65, 0.0)
+	var lobes: Array = [
+		[Vector3(0.0, 4.55, 0.0), 1.30],
+		[Vector3(1.12, 4.05, 0.34), 0.92],
+		[Vector3(-1.04, 4.20, -0.42), 0.96],
+		[Vector3(0.28, 5.35, -0.46), 0.84],
+		[Vector3(-0.42, 5.15, 0.56), 0.80],
+		[Vector3(0.72, 4.85, 0.62), 0.72],
+	]
+	for i in range(52):
+		var lobe: Array = lobes[i % lobes.size()]
+		var centre: Vector3 = lobe[0]
+		var radius: float = lobe[1]
+		centre += _random_in_unit_sphere(rng) * radius
+		var size := rng.randf_range(1.35, 2.05)
+		var basis := Basis(Vector3.UP, rng.randf_range(0.0, TAU))
+		basis = basis * Basis(Vector3.RIGHT, rng.randf_range(-1.35, 1.35))
+		basis = basis * Basis(Vector3.BACK, rng.randf_range(0.0, TAU))
+		_add_leaf_card(
+			st, centre, size, basis, crown_centre,
+			BROADLEAF_LEAF_BOTTOM, BROADLEAF_LEAF_HIGHLIGHT,
+			3.2, 6.2, rng.randf_range(0.90, 1.10)
+		)
+	st.commit(mesh)
+	return _finalize_tree_mesh(mesh, false)
+
+
+## Attach the matte bark and alpha-scissor leaf-card materials to a two-surface
+## tree mesh. The layer must pass `material_override = null` so both render.
+func _finalize_tree_mesh(mesh: ArrayMesh, is_pine: bool) -> ArrayMesh:
+	if mesh == null or mesh.get_surface_count() < 2:
+		return mesh
+	mesh.surface_set_material(0, _make_material())
+	mesh.surface_set_material(1, _make_leaf_card_material(is_pine))
+	return mesh
 
 
 func _build_boulder_mesh() -> ArrayMesh:
@@ -1703,6 +2511,431 @@ func _build_tuft_mesh() -> ArrayMesh:
 			HEATHER_TIP
 		)
 	return st.commit()
+
+
+## Seven tapered, slightly curved 3D blades in a natural clump: 0.24–0.52 m tall,
+## 4.5 cm wide at the root tapering to a pointed tip, radiating at organic angles
+## with a gentle outward bend. UV.y runs 0 at the root to 1 at the tip.
+## Two chunky, angular, stratified granite outcrops (~5.2 m wide x 4.4 m tall x
+## 3.8 m deep). A deformed 8-segment x 5-ring rock prism with flat/shelved upper
+## facets, sheer fractured sides and deterministic step-fracture ledges. Every
+## triangle is wound outward so CULL_BACK stays correct; the slab sinks 0.8 m
+## into the slope at scatter time so it never floats above the heightfield.
+func _build_cliff_slab_mesh(variant: int) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 0xC11F5A + variant * 7919
+	var segments := 8
+	var ring_heights: Array = [0.0, 0.85, 1.85, 3.0, 4.4]
+	var ring_scale: Array = [1.0, 1.03, 0.95, 0.86, 0.62]
+	if variant == 1:
+		ring_scale = [1.0, 0.96, 1.05, 0.90, 0.58]
+	var half_x := 2.35
+	var half_z := 2.05
+	var seg_angle: Array = []
+	var seg_radius: Array = []
+	for s in range(segments):
+		seg_angle.append(
+			TAU * float(s) / float(segments) + rng.randf_range(-0.10, 0.10)
+		)
+		seg_radius.append(rng.randf_range(0.82, 1.08))
+	# A leaning, slightly twisted crag: each variant shears and twists in a
+	# different direction so the two slab meshes never look like clones.
+	var shear := Vector3(
+		rng.randf_range(-0.55, 0.55), 0.0, rng.randf_range(-0.35, 0.35)
+	)
+	var twist := rng.randf_range(-0.10, 0.10) * (1.0 if variant == 0 else -1.0)
+	var ring_points: Array = []
+	for r in range(ring_heights.size()):
+		var t := float(r) / float(ring_heights.size() - 1)
+		var row: Array = []
+		for s in range(segments):
+			var ang: float = seg_angle[s] + twist * t
+			var facet: float = seg_radius[s] * float(ring_scale[r])
+			# Deterministic step-fracture ridges: segment bands step inward at
+			# the mid rings, and one band juts out as a stratified shelf.
+			if r >= 1 and r < 4 and ((s + variant) % 3 == 0):
+				facet *= 0.86
+			if r == 2 and ((s + variant) % 4 == 0):
+				facet *= 1.12
+			var px := cos(ang) * half_x * facet
+			var pz := sin(ang) * half_z * facet
+			var py := float(ring_heights[r])
+			if r > 0:
+				py += rng.randf_range(-0.12, 0.12)
+			row.append(Vector3(px + shear.x * t * t, py, pz + shear.z * t * t))
+		ring_points.append(row)
+
+	for r in range(ring_heights.size() - 1):
+		var row0: Array = ring_points[r]
+		var row1: Array = ring_points[r + 1]
+		for s in range(segments):
+			var nxt := (s + 1) % segments
+			var a: Vector3 = row0[s]
+			var b: Vector3 = row0[nxt]
+			var c: Vector3 = row1[s]
+			var d: Vector3 = row1[nxt]
+			var mid := (a + b + c + d) * 0.25
+			var outward := Vector3(mid.x, 0.0, mid.z)
+			# Near-neutral granite shade multipliers; the shader owns the actual
+			# rock colour, while these lift sunlit crowns and sink shaded feet.
+			var shade0 := 0.94 + 0.025 * float(r) + 0.02 * sin(float(s) * 1.7)
+			var shade1 := 0.94 + 0.025 * float(r + 1) + 0.02 * sin(float(s) * 1.7 + 0.6)
+			var ca := Color(shade0, shade0, shade0)
+			var cb := Color(shade0 * 0.98, shade0, shade0 * 1.01)
+			var cc := Color(shade1, shade1, shade1)
+			var cd := Color(shade1 * 0.98, shade1, shade1 * 1.01)
+			_add_outward_tri(st, a, c, b, outward, ca, cc, cb)
+			_add_outward_tri(st, b, c, d, outward, cb, cc, cd)
+
+	# Shelved, slightly tilted top facet fan.
+	var top: Array = ring_points[ring_heights.size() - 1]
+	var top_centre := Vector3.ZERO
+	for point in top:
+		top_centre += point
+	top_centre /= float(segments)
+	for s in range(segments):
+		var nxt := (s + 1) % segments
+		var a: Vector3 = top[s]
+		var b: Vector3 = top[nxt]
+		var lift := 1.0 + 0.03 * float(s % 3)
+		_add_outward_tri(
+			st, top_centre, a, b, Vector3.UP,
+			Color(lift, lift, lift), Color(lift, lift, lift), Color(lift, lift, lift)
+		)
+
+	# Buried bottom cap closes the shell so back-face culling never shows a hole.
+	var bottom: Array = ring_points[0]
+	var bottom_centre := Vector3.ZERO
+	for point in bottom:
+		bottom_centre += point
+	bottom_centre /= float(segments)
+	bottom_centre.y -= 0.25
+	for s in range(segments):
+		var nxt := (s + 1) % segments
+		_add_outward_tri(
+			st, bottom_centre, bottom[s], bottom[nxt], Vector3.DOWN,
+			Color(0.90, 0.90, 0.90), Color(0.90, 0.90, 0.90), Color(0.90, 0.90, 0.90)
+		)
+	return st.commit()
+
+
+func _build_grass_clump_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 0x6A55
+	var root_color := Color(0.14, 0.24, 0.09)
+	var mid_color := Color(0.23, 0.37, 0.14)
+	var tip_color := Color(0.36, 0.48, 0.20)
+	for i in range(GRASS_BLADES_PER_CLUMP):
+		var angle := (
+			TAU * float(i) / float(GRASS_BLADES_PER_CLUMP)
+			+ rng.randf_range(-0.38, 0.38)
+		)
+		var dir := Vector3(cos(angle), 0.0, sin(angle))
+		var base := dir * rng.randf_range(0.0, 0.035)
+		base.y = -0.02
+		var height := rng.randf_range(0.26, 0.50)
+		var lean := rng.randf_range(0.05, 0.17)
+		var mid := base + dir * (lean * 0.45)
+		mid.y = base.y + height * 0.55
+		var tip := base + dir * lean
+		tip.y = base.y + height
+		var vary := rng.randf_range(0.90, 1.08)
+		# 0.068 m base width: fuller blades that read as a velvety carpet rather
+		# than sparse dark needles against the AgX meadow.
+		_add_grass_blade(
+			st, base, mid, tip, Vector3(-dir.z, 0.0, dir.x),
+			0.068 * 0.5, 0.068 * 0.31,
+			Color(root_color.r * vary, root_color.g * vary, root_color.b * vary),
+			Color(mid_color.r * vary, mid_color.g * vary, mid_color.b * vary),
+			Color(tip_color.r * vary, tip_color.g * vary, tip_color.b * vary)
+		)
+	return st.commit()
+
+
+## Five meadow blades plus three tiny bright wildflower blooms — cream daisy,
+## buttercup gold and soft lavender-pink — on slender green stems.
+func _build_flower_clump_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 0xF10E
+	var root_color := Color(0.13, 0.23, 0.09)
+	var mid_color := Color(0.22, 0.36, 0.14)
+	var tip_color := Color(0.33, 0.46, 0.19)
+	for i in range(GRASS_BLADES_PER_FLOWER):
+		var angle := (
+			TAU * float(i) / float(GRASS_BLADES_PER_FLOWER)
+			+ rng.randf_range(-0.42, 0.42)
+		)
+		var dir := Vector3(cos(angle), 0.0, sin(angle))
+		var base := dir * rng.randf_range(0.0, 0.035)
+		base.y = -0.02
+		var height := rng.randf_range(0.22, 0.42)
+		var lean := rng.randf_range(0.04, 0.15)
+		var mid := base + dir * (lean * 0.45)
+		mid.y = base.y + height * 0.55
+		var tip := base + dir * lean
+		tip.y = base.y + height
+		_add_grass_blade(
+			st, base, mid, tip, Vector3(-dir.z, 0.0, dir.x),
+			0.045 * 0.5, 0.045 * 0.31, root_color, mid_color, tip_color
+		)
+	var petal_colors: Array = [
+		Color(0.94, 0.92, 0.80),
+		Color(0.92, 0.76, 0.24),
+		Color(0.76, 0.64, 0.82),
+	]
+	for bloom in range(3):
+		var angle := TAU * float(bloom) / 3.0 + rng.randf_range(-0.35, 0.35)
+		var dir := Vector3(cos(angle), 0.0, sin(angle))
+		var stem_base := dir * rng.randf_range(0.01, 0.06)
+		stem_base.y = 0.08 + rng.randf_range(-0.02, 0.03)
+		var bloom_centre := stem_base + Vector3(
+			0.0, rng.randf_range(0.20, 0.34), 0.0
+		)
+		var stem_mid := (stem_base + bloom_centre) * 0.5
+		var side := Vector3(-dir.z, 0.0, dir.x)
+		_add_grass_blade(
+			st, stem_base, stem_mid, bloom_centre, side,
+			0.012, 0.007, root_color, mid_color, mid_color
+		)
+		var petal: Color = petal_colors[bloom]
+		for p in range(5):
+			var pa := TAU * float(p) / 5.0 + rng.randf_range(-0.12, 0.12)
+			var pdir := Vector3(
+				cos(pa), rng.randf_range(0.05, 0.28), sin(pa)
+			).normalized()
+			var pside := pdir.cross(Vector3.UP)
+			if pside.length_squared() < 1e-6:
+				pside = Vector3.RIGHT
+			pside = pside.normalized()
+			var inner := bloom_centre
+			var outer := bloom_centre + pdir * 0.045
+			var half := 0.019
+			var a := inner - pside * half
+			var b := inner + pside * half
+			var c := outer + pside * half * 0.45
+			var d := outer - pside * half * 0.45
+			_add_grass_tri(
+				st, a, b, c, petal, petal, petal,
+				Vector2(0.0, 0.0), Vector2(1.0, 0.0), Vector2(1.0, 1.0)
+			)
+			_add_grass_tri(
+				st, a, c, d, petal, petal, petal,
+				Vector2(0.0, 0.0), Vector2(1.0, 1.0), Vector2(0.0, 1.0)
+			)
+		var heart := petal.darkened(0.28)
+		_add_grass_tri(
+			st, bloom_centre + Vector3(-0.012, 0.0, 0.0),
+			bloom_centre + Vector3(0.012, 0.0, 0.0),
+			bloom_centre + Vector3(0.0, 0.018, 0.0),
+			heart, heart, heart,
+			Vector2(0.0, 0.0), Vector2(1.0, 0.0), Vector2(0.5, 1.0)
+		)
+	return st.commit()
+
+
+## Climbing ivy tapestry ~2.2 m wide by ~3.2 m tall: eight overlapping
+## alpha-scissor leaf-cluster cards in two columns and four rows, jittered and
+## gently rolled so the flat wall cling reads as a dense painted vine mass.
+## The mesh origin is the bottom-centre of the patch, at wall-base + 0.3 m.
+func _build_ivy_patch_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 0x1A1B
+	var columns := [-0.48, 0.48]
+	var rows := [0.55, 1.22, 1.89, 2.56]
+	for row in range(rows.size()):
+		for column in range(columns.size()):
+			var centre := Vector3(
+				columns[column] + rng.randf_range(-0.08, 0.08),
+				rows[row] + rng.randf_range(-0.05, 0.05),
+				rng.randf_range(0.0, 0.03)
+			)
+			_add_ivy_card(
+				st,
+				centre,
+				rng.randf_range(1.38, 1.58),
+				1.22,
+				rng.randf_range(-0.14, 0.14),
+				rng.randf_range(-0.09, 0.09),
+				rng.randf_range(0.88, 1.10),
+				rng
+			)
+	var mesh := st.commit()
+	mesh.surface_set_material(0, _make_ivy_material())
+	return mesh
+
+
+## One flat-ish ivy leaf card with a soft puff normal, UVs into the painterly
+## leaf-cluster texture and a deep emerald root-to-crown vertex gradient.
+func _add_ivy_card(
+	st: SurfaceTool,
+	centre: Vector3,
+	width: float,
+	height: float,
+	roll: float,
+	yaw: float,
+	vary: float,
+	rng: RandomNumberGenerator
+) -> void:
+	var basis := Basis(Vector3.UP, yaw) * Basis(Vector3.BACK, roll)
+	var right := basis.x
+	var up := basis.y
+	var half_w := width * 0.5
+	var half_h := height * 0.5
+	var p00 := centre - right * half_w - up * half_h
+	var p10 := centre + right * half_w - up * half_h
+	var p11 := centre + right * half_w + up * half_h
+	var p01 := centre - right * half_w + up * half_h
+	var normal := (
+		basis.z
+		+ right * rng.randf_range(-0.16, 0.16)
+		+ up * rng.randf_range(-0.16, 0.16)
+	).normalized()
+	var c00 := _leaf_card_color(p00.y, 0.0, 3.2, IVY_BOTTOM, IVY_TOP, vary)
+	var c10 := _leaf_card_color(p10.y, 0.0, 3.2, IVY_BOTTOM, IVY_TOP, vary)
+	var c11 := _leaf_card_color(p11.y, 0.0, 3.2, IVY_BOTTOM, IVY_TOP, vary)
+	var c01 := _leaf_card_color(p01.y, 0.0, 3.2, IVY_BOTTOM, IVY_TOP, vary)
+	_add_leaf_tri(
+		st, p00, p10, p11, normal, normal, normal, c00, c10, c11,
+		Vector2(0.0, 0.0), Vector2(1.0, 0.0), Vector2(1.0, 1.0)
+	)
+	_add_leaf_tri(
+		st, p00, p11, p01, normal, normal, normal, c00, c11, c01,
+		Vector2(0.0, 0.0), Vector2(1.0, 1.0), Vector2(0.0, 1.0)
+	)
+
+
+## Cozy Tiny Glade flowering shrub: fourteen overlapping leaf-cluster puffs
+## (0.8..1.3 m across) form a rounded mossy bush, with six tiny lavender, pink
+## and cream blossom clusters tucked into the sunlit crown. Surface 0 is the
+## alpha-scissor foliage, surface 1 the bright painted blossoms.
+func _build_wall_shrub_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 0x5A4B
+	var crown_centre := Vector3(0.0, 0.46, 0.0)
+	var puffs: Array = []
+	# One crown puff, a mid ring and a wider lower ring: a rounded dome, never
+	# a stacked snowman. Radii stay inside the 0.4..0.65 m half-diameter band.
+	puffs.append([Vector3(0.0, 0.80, 0.0), 0.44])
+	for i in range(5):
+		var angle := TAU * float(i) / 5.0 + rng.randf_range(-0.25, 0.25)
+		puffs.append([
+			Vector3(cos(angle) * 0.30, 0.58, sin(angle) * 0.30),
+			rng.randf_range(0.40, 0.54),
+		])
+	for i in range(8):
+		var angle := TAU * float(i) / 8.0 + rng.randf_range(-0.22, 0.22)
+		puffs.append([
+			Vector3(cos(angle) * 0.46, 0.27, sin(angle) * 0.46),
+			rng.randf_range(0.36, 0.50),
+		])
+	for puff in puffs:
+		var puff_centre: Vector3 = puff[0]
+		var puff_radius: float = puff[1]
+		for _card in range(5):
+			var card_centre := puff_centre + _random_in_unit_sphere(rng) * puff_radius * 0.52
+			var basis := Basis(Vector3.UP, rng.randf_range(0.0, TAU))
+			basis = basis * Basis(Vector3.RIGHT, rng.randf_range(-1.25, 1.25))
+			basis = basis * Basis(Vector3.BACK, rng.randf_range(0.0, TAU))
+			_add_leaf_card(
+				st,
+				card_centre,
+				rng.randf_range(0.46, 0.66),
+				basis,
+				crown_centre,
+				SHRUB_LEAF_BOTTOM,
+				SHRUB_LEAF_TOP,
+				0.0,
+				1.15,
+				rng.randf_range(0.90, 1.10)
+			)
+	var shrub := st.commit()
+
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var bloom_centres: Array = [
+		Vector3(0.30, 0.86, 0.18),
+		Vector3(-0.32, 0.80, 0.12),
+		Vector3(0.08, 0.94, -0.24),
+		Vector3(-0.14, 0.68, 0.40),
+		Vector3(0.42, 0.60, -0.18),
+		Vector3(-0.40, 0.58, -0.26),
+	]
+	var blossom_colors: Array = [
+		Color(0.78, 0.66, 0.90),
+		Color(0.93, 0.64, 0.75),
+		Color(0.97, 0.93, 0.79),
+		Color(0.71, 0.62, 0.88),
+		Color(0.94, 0.70, 0.80),
+		Color(0.98, 0.95, 0.82),
+	]
+	for i in range(bloom_centres.size()):
+		_add_blossom_cluster(
+			st,
+			bloom_centres[i],
+			rng.randf_range(0.055, 0.075),
+			blossom_colors[i],
+			rng
+		)
+	st.commit(shrub)
+	shrub.surface_set_material(0, _make_leaf_card_material(false))
+	shrub.surface_set_material(1, _make_blossom_material())
+	return shrub
+
+
+## Six tiny painted petals around one blossom centre, each a diamond quad
+## facing away from the bush. Bright enough to read as a flower at gameplay
+## distance without any bloom or emission bloom pass.
+func _add_blossom_cluster(
+	st: SurfaceTool,
+	centre: Vector3,
+	radius: float,
+	color: Color,
+	rng: RandomNumberGenerator
+) -> void:
+	var outward := Vector3(centre.x, maxf(centre.y - 0.42, 0.25), centre.z)
+	if outward.length_squared() < 1e-5:
+		outward = Vector3.UP
+	outward = outward.normalized()
+	var side := outward.cross(Vector3.UP)
+	if side.length_squared() < 1e-5:
+		side = Vector3.RIGHT
+	side = side.normalized()
+	var plane_up := outward.cross(side).normalized()
+	for petal in range(6):
+		var angle := TAU * float(petal) / 6.0 + rng.randf_range(-0.14, 0.14)
+		var direction := side * cos(angle) + plane_up * sin(angle)
+		var across := -side * sin(angle) + plane_up * cos(angle)
+		var inner := centre + direction * radius * 0.18
+		var mid := centre + direction * radius * 0.62 + outward * radius * 0.10
+		var tip := centre + direction * radius + outward * radius * 0.16
+		var half_w := radius * 0.34
+		_add_outward_tri(
+			st, inner, mid - across * half_w, tip, outward,
+			color, color.lightened(0.06), color
+		)
+		_add_outward_tri(
+			st, inner, tip, mid + across * half_w, outward,
+			color, color, color.darkened(0.06)
+		)
+	_add_outward_tri(
+		st,
+		centre + side * radius * 0.22,
+		centre - side * radius * 0.22,
+		centre + plane_up * radius * 0.30,
+		outward,
+		color.darkened(0.18),
+		color.darkened(0.18),
+		color.darkened(0.10)
+	)
 
 
 # ---------------------------------------------------------------------------
@@ -1842,6 +3075,220 @@ func _add_cylinder(
 		var t1 := Vector3(cos(a1) * top_radius, top_y, sin(a1) * top_radius)
 		_add_outward_tri(st, b0, t0, b1, outward, bottom_color, top_color, bottom_color)
 		_add_outward_tri(st, b1, t0, t1, outward, bottom_color, top_color, top_color)
+
+
+## Tapered cylinder between two arbitrary points, used for angled fork branches.
+func _add_branch(
+	st: SurfaceTool,
+	base: Vector3,
+	tip: Vector3,
+	base_radius: float,
+	top_radius: float,
+	segments: int,
+	bottom_color: Color,
+	top_color: Color
+) -> void:
+	var axis := tip - base
+	if axis.length_squared() < 1e-8:
+		return
+	axis = axis.normalized()
+	var reference := Vector3.UP
+	if absf(axis.dot(reference)) > 0.95:
+		reference = Vector3.RIGHT
+	var u := axis.cross(reference).normalized()
+	var v := axis.cross(u).normalized()
+	for i in range(segments):
+		var a0 := TAU * float(i) / float(segments)
+		var a1 := TAU * float(i + 1) / float(segments)
+		var n0 := u * cos(a0) + v * sin(a0)
+		var n1 := u * cos(a1) + v * sin(a1)
+		var outward := (n0 + n1).normalized()
+		var b0 := base + n0 * base_radius
+		var b1 := base + n1 * base_radius
+		var t0 := tip + n0 * top_radius
+		var t1 := tip + n1 * top_radius
+		_add_outward_tri(st, b0, t0, b1, outward, bottom_color, top_color, bottom_color)
+		_add_outward_tri(st, b1, t0, t1, outward, bottom_color, top_color, top_color)
+
+
+## One painterly leaf-cluster quad. Corners carry proper (0,0)..(1,1) UVs and a
+## spherical puff normal pointing radially outward from the canopy centre, so
+## every card shades as part of one velvety backlit cloud.
+func _add_leaf_card(
+	st: SurfaceTool,
+	centre: Vector3,
+	size: float,
+	basis: Basis,
+	crown_centre: Vector3,
+	bottom_color: Color,
+	top_color: Color,
+	y_min: float,
+	y_max: float,
+	vary: float
+) -> void:
+	var right := basis.x.normalized()
+	var up := basis.y.normalized()
+	var half_w := size * 0.5
+	var half_h := size * 0.5 * 0.92
+	var p00 := centre - right * half_w - up * half_h
+	var p10 := centre + right * half_w - up * half_h
+	var p11 := centre + right * half_w + up * half_h
+	var p01 := centre - right * half_w + up * half_h
+	var n00 := _puff_normal(p00, crown_centre)
+	var n10 := _puff_normal(p10, crown_centre)
+	var n11 := _puff_normal(p11, crown_centre)
+	var n01 := _puff_normal(p01, crown_centre)
+	var c00 := _leaf_card_color(p00.y, y_min, y_max, bottom_color, top_color, vary)
+	var c10 := _leaf_card_color(p10.y, y_min, y_max, bottom_color, top_color, vary)
+	var c11 := _leaf_card_color(p11.y, y_min, y_max, bottom_color, top_color, vary)
+	var c01 := _leaf_card_color(p01.y, y_min, y_max, bottom_color, top_color, vary)
+	_add_leaf_tri(
+		st, p00, p10, p11, n00, n10, n11, c00, c10, c11,
+		Vector2(0.0, 0.0), Vector2(1.0, 0.0), Vector2(1.0, 1.0)
+	)
+	_add_leaf_tri(
+		st, p00, p11, p01, n00, n11, n01, c00, c11, c01,
+		Vector2(0.0, 0.0), Vector2(1.0, 1.0), Vector2(0.0, 1.0)
+	)
+
+
+func _puff_normal(point: Vector3, crown_centre: Vector3) -> Vector3:
+	var normal := point - crown_centre
+	if normal.length_squared() < 1e-6:
+		return Vector3.UP
+	return normal.normalized()
+
+
+func _leaf_card_color(
+	y: float,
+	y_min: float,
+	y_max: float,
+	bottom_color: Color,
+	top_color: Color,
+	vary: float
+) -> Color:
+	var span := maxf(y_max - y_min, 1e-3)
+	var t := clampf((y - y_min) / span, 0.0, 1.0)
+	var shade := bottom_color.lerp(top_color, smoothstep(0.0, 1.0, t))
+	return Color(shade.r * vary, shade.g * vary, shade.b * vary, 1.0)
+
+
+## One leaf-card triangle with per-vertex puff normals, colours and UVs. The
+## winding is forced to agree with the authored outward normal so a flipped card
+## can never render as a black back-face.
+func _add_leaf_tri(
+	st: SurfaceTool,
+	a: Vector3,
+	b: Vector3,
+	c: Vector3,
+	na: Vector3,
+	nb: Vector3,
+	nc: Vector3,
+	ca: Color,
+	cb: Color,
+	cc: Color,
+	ua: Vector2,
+	ub: Vector2,
+	uc: Vector2
+) -> void:
+	var right_hand := (b - a).cross(c - a)
+	if right_hand.length_squared() < 1e-12:
+		return
+	var outward := na + nb + nc
+	if outward.dot(right_hand) > 0.0:
+		var swap_point := b
+		b = c
+		c = swap_point
+		var swap_normal := nb
+		nb = nc
+		nc = swap_normal
+		var swap_color := cb
+		cb = cc
+		cc = swap_color
+		var swap_uv := ub
+		ub = uc
+		uc = swap_uv
+	st.set_normal(na)
+	st.set_color(ca)
+	st.set_uv(ua)
+	st.add_vertex(a)
+	st.set_normal(nb)
+	st.set_color(cb)
+	st.set_uv(ub)
+	st.add_vertex(b)
+	st.set_normal(nc)
+	st.set_color(cc)
+	st.set_uv(uc)
+	st.add_vertex(c)
+
+
+## One three-segment tapered grass blade (root, mid, pointed tip) with per-vertex
+## colours and root-to-tip UVs.
+func _add_grass_blade(
+	st: SurfaceTool,
+	base: Vector3,
+	mid: Vector3,
+	tip: Vector3,
+	side: Vector3,
+	base_half_width: float,
+	mid_half_width: float,
+	root_color: Color,
+	mid_color: Color,
+	tip_color: Color
+) -> void:
+	var bl := base + side * base_half_width
+	var br := base - side * base_half_width
+	var ml := mid + side * mid_half_width
+	var mr := mid - side * mid_half_width
+	_add_grass_tri(
+		st, bl, br, mr, root_color, root_color, mid_color,
+		Vector2(0.0, 0.0), Vector2(1.0, 0.0), Vector2(1.0, 0.55)
+	)
+	_add_grass_tri(
+		st, bl, mr, ml, root_color, mid_color, mid_color,
+		Vector2(0.0, 0.0), Vector2(1.0, 0.55), Vector2(0.0, 0.55)
+	)
+	_add_grass_tri(
+		st, ml, mr, tip, mid_color, mid_color, tip_color,
+		Vector2(0.0, 0.55), Vector2(1.0, 0.55), Vector2(0.5, 1.0)
+	)
+
+
+func _add_grass_tri(
+	st: SurfaceTool,
+	a: Vector3,
+	b: Vector3,
+	c: Vector3,
+	ca: Color,
+	cb: Color,
+	cc: Color,
+	ua: Vector2,
+	ub: Vector2,
+	uc: Vector2
+) -> void:
+	st.set_normal(Vector3.UP)
+	st.set_color(ca)
+	st.set_uv(ua)
+	st.add_vertex(a)
+	st.set_normal(Vector3.UP)
+	st.set_color(cb)
+	st.set_uv(ub)
+	st.add_vertex(b)
+	st.set_normal(Vector3.UP)
+	st.set_color(cc)
+	st.set_uv(uc)
+	st.add_vertex(c)
+
+
+func _random_in_unit_sphere(rng: RandomNumberGenerator) -> Vector3:
+	var point := Vector3(
+		rng.randf_range(-1.0, 1.0),
+		rng.randf_range(-1.0, 1.0),
+		rng.randf_range(-1.0, 1.0)
+	)
+	if point.length_squared() > 1.0:
+		point = point.normalized() * rng.randf()
+	return point
 
 
 func _add_cone(

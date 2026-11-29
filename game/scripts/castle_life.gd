@@ -53,6 +53,10 @@ var _banner_nodes: Array[Node3D] = []
 var _chimney_nodes: Array[Node3D] = []
 var _puff_nodes: Array[Node3D] = []
 var _basin_nodes: Array[Node3D] = []
+var _lantern_nodes: Array[Node3D] = []
+## Phase 4 architectural silhouette detail: recessed windows, roof dormers,
+## eaves corbels, wall buttresses, courtyard vignettes and the river jetty.
+var _detail_nodes: Array[Node3D] = []
 var _banner_states: Array[Dictionary] = []
 var _puff_states: Array[Dictionary] = []
 
@@ -71,6 +75,10 @@ var _stone_material: StandardMaterial3D
 var _coping_material: StandardMaterial3D
 var _limestone_material: StandardMaterial3D
 var _cloth_material: StandardMaterial3D
+var _iron_material: StandardMaterial3D
+var _lantern_glass_material: StandardMaterial3D
+var _window_lit_material: StandardMaterial3D
+var _window_dark_material: StandardMaterial3D
 
 
 func _ready() -> void:
@@ -142,6 +150,20 @@ func rebuild(elements: Array, style_id: String, terrain_mesh: ArrayMesh = null) 
 			continue
 		if _is_heated_room(element):
 			_add_chimney(element)
+
+	# Warm practical lanterns at the gatehouse arch, keep entrances and the
+	# tall inner towers: the Tiny-Glade evening read and the only light source
+	# that survives after the sun goes down.
+	_add_lanterns(elements)
+
+	# Phase 4 visual leap: true 3D architectural silhouette detail. Recessed
+	# arched windows and shutters, roof dormers and eaves corbels, sloped stone
+	# buttresses, lived-in courtyard vignettes and the Bohus river jetty. All
+	# presentation-only, deterministic, and hidden during the dollhouse cutaway.
+	_add_architectural_windows(towers, keeps, elements)
+	_add_roof_dormers(towers, style_id)
+	_add_wall_buttresses(elements)
+	_add_courtyard_props(elements, towers, keeps, style_id, terrain_mesh)
 
 	_apply_visibility()
 
@@ -1402,6 +1424,1012 @@ func _element_centre(element: Dictionary) -> Variant:
 
 
 # ---------------------------------------------------------------------------
+# Practical lanterns
+# ---------------------------------------------------------------------------
+
+## Hard cap so a dense plan never turns into an OmniLight soup.
+const MAX_LANTERNS := 12
+
+
+## Deterministic warm hanging lanterns: keeps first (flanking the entrance),
+## then the flanking gatehouse drums, then the tallest inner towers. Every
+## position is a pure function of the element list, so a reload or an unrelated
+## edit keeps the same arrangement.
+func _add_lanterns(elements: Array) -> void:
+	var towers := _collect_towers(elements)
+	var keeps := _collect_keeps(elements)
+	var placed := 0
+
+	# Scene centroid anchors the "inward" reference: keep lanterns face the
+	# ward, tower lanterns face outward from the citadel.
+	var centroid := Vector2.ZERO
+	var count := 0
+	for tower in towers:
+		centroid += tower["centre"]
+		count += 1
+	for keep in keeps:
+		centroid += keep["centre"]
+		count += 1
+	if count == 0:
+		return
+	centroid /= float(count)
+
+	for keep in keeps:
+		if placed >= MAX_LANTERNS:
+			break
+		var centre: Vector2 = keep["centre"]
+		var inward := centroid - centre
+		if inward.length_squared() < 0.0001:
+			inward = Vector2(0.0, 1.0)
+		inward = inward.normalized()
+		var half_w := maxf(float(keep.get("width", 12.0)), 1.0) * 0.5
+		var half_d := maxf(float(keep.get("depth", 10.0)), 1.0) * 0.5
+		var yaw := float(keep.get("yaw", 0.0))
+		# Exact rectangle face point: cast the inward ray in the keep's local
+		# frame, then take the nearer of the two half-extent crossings.
+		var local := inward.rotated(-yaw)
+		var face_t := minf(
+			half_w / maxf(absf(local.x), 0.001),
+			half_d / maxf(absf(local.y), 0.001)
+		)
+		var face := centre + inward * face_t
+		var lateral := Vector2(-inward.y, inward.x)
+		var spread := minf(half_w * 0.45, 2.6)
+		var base_y := float(keep.get("base_y", 0.0))
+		var height := maxf(float(keep.get("height", 10.0)), 2.0)
+		# Eye-level on the wall face, well below the eaves.
+		var lantern_y := base_y + clampf(height * 0.45, 3.5, 7.0)
+		for side in [-1.0, 1.0]:
+			if placed >= MAX_LANTERNS:
+				break
+			var point: Vector2 = face + lateral * (spread * side)
+			_add_lantern(Vector3(point.x, lantern_y, point.y), inward)
+			placed += 1
+
+	# Gatehouse drums are exported as ordinary tower footprints, so a close,
+	# equal-height tower pair is the gatehouse: hang one lantern on each drum,
+	# facing the entrance arch.
+	var gate_lit := {}
+	for i in range(towers.size()):
+		if placed >= MAX_LANTERNS:
+			break
+		var a: Dictionary = towers[i]
+		for j in range(i + 1, towers.size()):
+			if placed >= MAX_LANTERNS:
+				break
+			var b: Dictionary = towers[j]
+			var ca: Vector2 = a["centre"]
+			var cb: Vector2 = b["centre"]
+			var gap := ca.distance_to(cb) - float(a["radius"]) - float(b["radius"])
+			if gap < 0.0 or gap > 9.0:
+				continue
+			var ha := float(a["height"])
+			var hb := float(b["height"])
+			if absf(ha - hb) > maxf(ha, hb) * 0.15:
+				continue
+			var midpoint := (ca + cb) * 0.5
+			for pair in [[a, ca, i], [b, cb, j]]:
+				if placed >= MAX_LANTERNS:
+					break
+				var drum: Dictionary = pair[0]
+				var drum_centre: Vector2 = pair[1]
+				var drum_index := int(pair[2])
+				if gate_lit.has(drum_index):
+					continue
+				var to_arch := midpoint - drum_centre
+				if to_arch.length_squared() < 0.0001:
+					to_arch = Vector2(1.0, 0.0)
+				to_arch = to_arch.normalized()
+				var radius := maxf(float(drum["radius"]), 1.0)
+				var point := drum_centre + to_arch * (radius + 0.12)
+				var y := float(drum["base_y"]) + minf(4.4, float(drum["height"]) * 0.6)
+				_add_lantern(Vector3(point.x, y, point.y), to_arch)
+				gate_lit[drum_index] = true
+				placed += 1
+
+	# Tall inner towers: one warm lantern just above courtyard level so the
+	# tower bases glow across the ward at dusk.
+	var tall: Array = towers.duplicate()
+	tall.sort_custom(
+		func(a: Dictionary, b: Dictionary) -> bool:
+			var a_top := float(a.get("top", 0.0))
+			var b_top := float(b.get("top", 0.0))
+			if not is_equal_approx(a_top, b_top):
+				return a_top > b_top
+			var a_centre: Vector2 = a.get("centre", Vector2.ZERO)
+			var b_centre: Vector2 = b.get("centre", Vector2.ZERO)
+			return a_centre.x * 31.0 + a_centre.y * 17.0 < b_centre.x * 31.0 + b_centre.y * 17.0
+	)
+	for index in range(tall.size()):
+		if placed >= MAX_LANTERNS:
+			break
+		if gate_lit.has(_tower_index(towers, tall[index])):
+			continue
+		var tower: Dictionary = tall[index]
+		var centre: Vector2 = tower["centre"]
+		var outward := centre - centroid
+		if outward.length_squared() < 0.0001:
+			outward = Vector2(0.0, 1.0)
+		outward = outward.normalized()
+		var radius := maxf(float(tower["radius"]), 1.0)
+		var height := maxf(float(tower["height"]), 2.0)
+		var point := centre + outward * (radius + 0.12)
+		var y := float(tower["base_y"]) + minf(3.5, height * 0.55)
+		_add_lantern(Vector3(point.x, y, point.y), outward)
+		placed += 1
+
+
+## Stable index lookup so gate-lit drums are not lit twice. Identity comparison
+## would be fragile on duplicated dictionaries, so match on the unique centre.
+func _tower_index(towers: Array, tower: Dictionary) -> int:
+	var centre: Vector2 = tower.get("centre", Vector2.ZERO)
+	for i in range(towers.size()):
+		if (towers[i] as Dictionary).get("centre", Vector2.ZERO) == centre:
+			return i
+	return -1
+
+
+## One wrought-iron wall lantern: plate, arm, cap, amber glass core and a warm
+## shadowless OmniLight3D. `outward` is the wall normal in plan space.
+func _add_lantern(position: Vector3, outward: Vector2) -> void:
+	var root := Node3D.new()
+	root.name = "Lantern_%d" % _lantern_nodes.size()
+	root.position = position
+	# Local +Z is the outward wall normal.
+	root.rotation.y = atan2(outward.x, outward.y)
+	add_child(root)
+	_lantern_nodes.append(root)
+
+	var plate := BoxMesh.new()
+	plate.size = Vector3(0.22, 0.46, 0.06)
+	_add_mesh_instance(root, plate, _iron_material, Vector3(0.0, 0.0, 0.03), "Plate", true)
+
+	var arm := BoxMesh.new()
+	arm.size = Vector3(0.06, 0.06, 0.58)
+	_add_mesh_instance(root, arm, _iron_material, Vector3(0.0, 0.20, 0.31), "Arm", true)
+
+	var hanger := BoxMesh.new()
+	hanger.size = Vector3(0.05, 0.18, 0.05)
+	_add_mesh_instance(root, hanger, _iron_material, Vector3(0.0, 0.09, 0.55), "Hanger", true)
+
+	var cap := CylinderMesh.new()
+	cap.top_radius = 0.21
+	cap.bottom_radius = 0.15
+	cap.height = 0.12
+	cap.radial_segments = 8
+	cap.rings = 1
+	_add_mesh_instance(root, cap, _iron_material, Vector3(0.0, -0.02, 0.55), "Cap", true)
+
+	# Amber glass core: emissive and shadowless so it reads as the light source.
+	var glass := CylinderMesh.new()
+	glass.top_radius = 0.14
+	glass.bottom_radius = 0.17
+	glass.height = 0.34
+	glass.radial_segments = 8
+	glass.rings = 1
+	_add_mesh_instance(
+		root, glass, _lantern_glass_material, Vector3(0.0, -0.22, 0.55), "Glass", false
+	)
+
+	var base := CylinderMesh.new()
+	base.top_radius = 0.13
+	base.bottom_radius = 0.10
+	base.height = 0.08
+	base.radial_segments = 8
+	base.rings = 1
+	_add_mesh_instance(root, base, _iron_material, Vector3(0.0, -0.43, 0.55), "Base", true)
+
+	var light := OmniLight3D.new()
+	light.name = "Glow"
+	light.position = Vector3(0.0, -0.22, 0.55)
+	light.light_color = Color(1.0, 0.70, 0.34)
+	light.light_energy = 1.6
+	light.omni_range = 8.5
+	light.omni_attenuation = 1.6
+	# Shadowless: twelve tiny shadow casters would shred the Forward+ shadow
+	# budget and the glow only needs to warm nearby stone, not occlude it.
+	light.shadow_enabled = false
+	root.add_child(light)
+
+
+# ---------------------------------------------------------------------------
+# Phase 4 — 3D architectural detail: windows, dormers, buttresses, props
+# ---------------------------------------------------------------------------
+
+## Recessed 3D arched windows on every round tower, plus shuttered rhythmic
+## windows along the keep faces and the upper wall of domestic ranges. Every
+## assembly shares one set of primitive meshes so the whole fortress costs only
+## a handful of mesh resources.
+func _add_architectural_windows(towers: Array, keeps: Array, elements: Array) -> void:
+	var kit := _make_window_kit()
+	var index := 0
+
+	for ti in range(towers.size()):
+		var tower: Dictionary = towers[ti]
+		var centre: Vector2 = tower["centre"]
+		var radius := maxf(float(tower["radius"]), 1.2)
+		var base_y := float(tower["base_y"])
+		var top_y := base_y + maxf(float(tower["height"]), 2.0)
+		# Upper two storeys only: windows must never sit at turf level.
+		var levels: Array[float] = []
+		if top_y - 2.6 > base_y + 2.0:
+			levels.append(top_y - 2.6)
+		if top_y - 5.8 > base_y + 2.0:
+			levels.append(top_y - 5.8)
+		for li in range(levels.size()):
+			var count := 4 + (ti + li) % 3
+			# Deterministic bearing so neighbouring drums never align their
+			# window columns.
+			var phase := fmod(float(ti) * 1.13 + float(li) * 2.17, TAU)
+			for wi in range(count):
+				var angle := phase + TAU * float(wi) / float(count)
+				var dir := Vector2(cos(angle), sin(angle))
+				var position := Vector3(
+					centre.x + dir.x * (radius + 0.06),
+					levels[li],
+					centre.y + dir.y * (radius + 0.06)
+				)
+				var lit := ((ti * 7 + li * 5 + wi * 3) % 10) < 6
+				_add_window_assembly(kit, position, atan2(dir.x, dir.y), lit, false, index)
+				index += 1
+
+	# Keeps and domestic ranges: rhythmic shuttered windows on the upper wall.
+	var scene_centre := Vector2.ZERO
+	var anchors := 0
+	for tower in towers:
+		scene_centre += tower["centre"]
+		anchors += 1
+	for keep in keeps:
+		scene_centre += keep["centre"]
+		anchors += 1
+	var walls := _collect_walls(elements)
+	if anchors == 0:
+		for wall in walls:
+			scene_centre += wall["centre"]
+			anchors += 1
+	if anchors > 0:
+		scene_centre /= float(anchors)
+
+	for ki in range(keeps.size()):
+		var keep: Dictionary = keeps[ki]
+		var centre: Vector2 = keep["centre"]
+		var yaw := float(keep.get("yaw", 0.0))
+		var half_w := maxf(float(keep.get("width", 12.0)), 1.0) * 0.5
+		var half_d := maxf(float(keep.get("depth", 10.0)), 1.0) * 0.5
+		var top_y := float(keep.get("base_y", 0.0)) + maxf(float(keep.get("height", 10.0)), 2.0)
+		var window_y := top_y - 2.2
+		var x_axis := Vector2(cos(yaw), -sin(yaw))
+		var z_axis := Vector2(sin(yaw), cos(yaw))
+		var faces := [
+			[z_axis, half_d, half_w],
+			[-z_axis, half_d, half_w],
+			[x_axis, half_w, half_d],
+			[-x_axis, half_w, half_d],
+		]
+		for fi in range(faces.size()):
+			var normal: Vector2 = faces[fi][0]
+			var face_depth := float(faces[fi][1])
+			var face_half_len := float(faces[fi][2])
+			var along := Vector2(-normal.y, normal.x)
+			var count := clampi(int(face_half_len * 2.0 / 2.7), 1, 3)
+			for i in range(count):
+				var t := (float(i) + 0.5) / float(count) - 0.5
+				var offset := normal * (face_depth + 0.06) + along * t * face_half_len * 1.25
+				var position := Vector3(centre.x + offset.x, window_y, centre.y + offset.y)
+				var lit := ((ki * 5 + fi * 3 + i) % 10) < 6
+				_add_window_assembly(
+					kit, position, atan2(normal.x, normal.y), lit, true, index
+				)
+				index += 1
+
+	for wall in walls:
+		# Roofed domestic ranges are exported as 0.6 m wall runs; curtain walls
+		# are much thicker and are left for the buttress pass.
+		var thickness := float(wall["thickness"])
+		if thickness > 0.75:
+			continue
+		var length := float(wall["length"])
+		var height := float(wall["height"])
+		if length < 6.0 or height < 5.5:
+			continue
+		var centre: Vector2 = wall["centre"]
+		var dir: Vector2 = (wall["end"] - wall["start"]).normalized()
+		var outward := Vector2(-dir.y, dir.x)
+		if anchors > 0 and outward.dot(centre - scene_centre) < 0.0:
+			outward = -outward
+		var window_y := float(wall["base_y"]) + height - 2.2
+		var count := clampi(int(length / 2.9), 1, 4)
+		for i in range(count):
+			var t := (float(i) + 0.5) / float(count) - 0.5
+			var offset := dir * (t * length * 0.82) + outward * (thickness * 0.5 + 0.05)
+			var position := Vector3(centre.x + offset.x, window_y, centre.y + offset.y)
+			var lit := ((i * 3 + int(absf(centre.x))) % 10) < 6
+			_add_window_assembly(kit, position, atan2(outward.x, outward.y), lit, true, index)
+			index += 1
+
+
+## Shared primitive meshes for one arched window assembly. The whole dressed
+## stone surround merges into one ArrayMesh and the mullion cross into another,
+## so each window is four draw calls instead of eleven.
+func _make_window_kit() -> Dictionary:
+	var pane := BoxMesh.new()
+	pane.size = Vector3(0.56, 1.05, 0.06)
+	var shutter := BoxMesh.new()
+	shutter.size = Vector3(0.34, 1.05, 0.06)
+	return {
+		"frame": _build_window_frame_mesh(),
+		"pane": pane,
+		"cross": _build_mullion_cross_mesh(0.56, 1.05, 0.05),
+		"shutter": shutter,
+	}
+
+
+## One recessed arched window: dressed stone sill, dark stone jambs, an arched
+## lintel of five voussoirs, a recessed leaded pane and a timber mullion cross.
+## Local +Z is the outward wall normal.
+func _add_window_assembly(
+	kit: Dictionary, position: Vector3, yaw: float, lit: bool, shutters: bool, index: int
+) -> void:
+	var root := Node3D.new()
+	root.name = "Window_%d" % index
+	root.position = position
+	root.rotation.y = yaw
+	add_child(root)
+	_detail_nodes.append(root)
+
+	var glass: Material = _window_lit_material if lit else _window_dark_material
+	_add_mesh_instance(root, kit["frame"], _stone_material, Vector3.ZERO, "Frame", true)
+	# Recessed pane sits behind the jamb faces so the glazing reads as inset.
+	_add_mesh_instance(root, kit["pane"], glass, Vector3(0.0, 0.0, 0.015), "Pane", false)
+	_add_mesh_instance(
+		root, kit["cross"], _timber_dark_material, Vector3(0.0, 0.0, 0.07), "Mullions", false
+	)
+	if shutters:
+		for side in [-1.0, 1.0]:
+			var panel := _add_mesh_instance(
+				root,
+				kit["shutter"],
+				_timber_material,
+				Vector3(side * 0.62, 0.0, 0.15),
+				"Shutter",
+				true
+			)
+			panel.rotation.y = side * deg_to_rad(25.0)
+
+
+## Dressed stone surround for one arched window: shared by every window.
+func _build_window_frame_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_append_box(st, Vector3(0.0, -0.605, 0.06), Vector3(0.85, 0.16, 0.28))
+	_append_box(st, Vector3(-0.38, 0.0, 0.02), Vector3(0.12, 1.30, 0.24))
+	_append_box(st, Vector3(0.38, 0.0, 0.02), Vector3(0.12, 1.30, 0.24))
+	# Semicircular arch of five dressed voussoirs over the pane head.
+	for i in range(5):
+		var a := PI * float(i) / 4.0
+		_append_box(
+			st,
+			Vector3(cos(a) * 0.40, 0.55 + sin(a) * 0.36, 0.03),
+			Vector3(0.21, 0.19, 0.24),
+			a - PI * 0.5
+		)
+	return st.commit()
+
+
+## Dormer sill + stone reveal merged into a single shared mesh.
+func _build_dormer_frame_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_append_box(st, Vector3(0.0, -0.48, 0.18), Vector3(0.95, 0.12, 0.30))
+	_append_box(st, Vector3(0.0, 0.0, 0.04), Vector3(0.86, 0.94, 0.14))
+	return st.commit()
+
+
+## Timber mullion cross dividing a pane into four leaded lights.
+func _build_mullion_cross_mesh(width: float, height: float, depth: float) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_append_box(st, Vector3.ZERO, Vector3(0.055, height, depth))
+	_append_box(st, Vector3.ZERO, Vector3(width, 0.055, depth))
+	return st.commit()
+
+
+## A full ring of projecting machicolation corbels merged into ONE ArrayMesh, so
+## sixteen stone teeth cost one draw call instead of sixteen.
+func _build_corbel_ring_mesh(radius: float, count: int, phase: float) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var size := Vector3(0.28, 0.42, 0.36)
+	for ci in range(count):
+		var a := TAU * float(ci) / float(count) + phase
+		var dir := Vector2(cos(a), sin(a))
+		_append_box(
+			st,
+			Vector3(dir.x * radius, 0.0, dir.y * radius),
+			size,
+			0.0,
+			atan2(dir.x, dir.y)
+		)
+	return st.commit()
+
+
+## Append one solid flat-shaded box into a shared ArrayMesh. `angle_z` tips the
+## box within the wall plane (voussoirs); `angle_y` yaws it around the vertical
+## (radial corbels). The box is convex so the interior pivot gives correct
+## outward winding on all six faces.
+func _append_box(
+	st: SurfaceTool,
+	centre: Vector3,
+	size: Vector3,
+	angle_z: float = 0.0,
+	angle_y: float = 0.0
+) -> void:
+	var h := size * 0.5
+	var corners: Array[Vector3] = [
+		Vector3(-h.x, -h.y, -h.z),
+		Vector3(h.x, -h.y, -h.z),
+		Vector3(-h.x, h.y, -h.z),
+		Vector3(h.x, h.y, -h.z),
+		Vector3(-h.x, -h.y, h.z),
+		Vector3(h.x, -h.y, h.z),
+		Vector3(-h.x, h.y, h.z),
+		Vector3(h.x, h.y, h.z),
+	]
+	var cos_z := cos(angle_z)
+	var sin_z := sin(angle_z)
+	var cos_y := cos(angle_y)
+	var sin_y := sin(angle_y)
+	for i in range(corners.size()):
+		var p: Vector3 = corners[i]
+		var zx := p.x * cos_z - p.y * sin_z
+		var zy := p.x * sin_z + p.y * cos_z
+		corners[i] = Vector3(
+			zx * cos_y + p.z * sin_y, zy, -zx * sin_y + p.z * cos_y
+		) + centre
+	var interior := centre
+	_add_solid_quad(st, corners[0], corners[1], corners[3], corners[2], interior)
+	_add_solid_quad(st, corners[4], corners[5], corners[7], corners[6], interior)
+	_add_solid_quad(st, corners[0], corners[1], corners[5], corners[4], interior)
+	_add_solid_quad(st, corners[2], corners[3], corners[7], corners[6], interior)
+	_add_solid_quad(st, corners[0], corners[2], corners[6], corners[4], interior)
+	_add_solid_quad(st, corners[1], corners[3], corners[7], corners[5], interior)
+
+
+## Roof dormers nestled into the lower slope of every large Bohus round-tower
+## cap, plus a ring of projecting stone machicolation corbels under the eaves.
+func _add_roof_dormers(towers: Array, style_id: String) -> void:
+	if style_id != "nordic_granite":
+		return
+	var tallest := _tallest_tower_index(towers)
+	var hood_mesh := _build_hipped_roof(1.02, 0.86, 0.44)
+	var reveal_mesh := _build_dormer_frame_mesh()
+	var pane := BoxMesh.new()
+	pane.size = Vector3(0.64, 0.72, 0.06)
+	var cross_mesh := _build_mullion_cross_mesh(0.64, 0.72, 0.05)
+	var cheek := BoxMesh.new()
+	cheek.size = Vector3(0.07, 0.56, 0.62)
+	var index := 0
+
+	for ti in range(towers.size()):
+		var tower: Dictionary = towers[ti]
+		var centre: Vector2 = tower["centre"]
+		var radius := maxf(float(tower["radius"]), 1.2)
+		var dome := ti == tallest
+		var cap_height := maxf(radius * (0.85 if dome else 1.15), 1.4)
+		var overhang := 0.12 if dome else 0.20
+		var cap_radius := radius + overhang
+		var seat_y := float(tower["base_y"]) + maxf(float(tower["height"]), 2.0) - 0.15
+		var cap_material: Material = _copper_material
+		if not dome and ti % 4 == 3:
+			cap_material = _slate_material
+
+		# Ring of projecting corbels: crisp little shadow teeth around the crown.
+		# All corbels of one drum merge into a single ArrayMesh, so a full crown
+		# ring costs one draw call instead of sixteen.
+		var corbel_count := 12 + ti % 5
+		var corbel_root := Node3D.new()
+		corbel_root.name = "CorbelRing_%d" % ti
+		corbel_root.position = Vector3(centre.x, seat_y - 0.22, centre.y)
+		add_child(corbel_root)
+		_detail_nodes.append(corbel_root)
+		var corbel_ring := _build_corbel_ring_mesh(
+			radius + 0.10, corbel_count, float(ti) * 0.17
+		)
+		_add_mesh_instance(
+			corbel_root, corbel_ring, _stone_material, Vector3.ZERO, "Corbels", true
+		)
+
+		# Miniature dormer windows on the large drums only. *Fars Hatt* and the
+		# main corner towers get two or three; the small drums stay clean.
+		if radius < 3.6:
+			continue
+		var t := 0.28
+		var surface_r := cap_radius * _cap_radius_factor(t, dome)
+		var dormer_y := seat_y + cap_height * t
+		var count := 2 + ti % 2
+		var phase := fmod(float(ti) * 1.7 + 0.4, TAU)
+		for di in range(count):
+			var a := phase + TAU * float(di) / float(count)
+			var dir := Vector2(cos(a), sin(a))
+			var root := Node3D.new()
+			root.name = "RoofDormer_%d" % index
+			root.position = Vector3(
+				centre.x + dir.x * (surface_r - 0.10),
+				dormer_y,
+				centre.y + dir.y * (surface_r - 0.10)
+			)
+			root.rotation.y = atan2(dir.x, dir.y)
+			add_child(root)
+			_detail_nodes.append(root)
+			_add_mesh_instance(
+				root, reveal_mesh, _stone_material, Vector3.ZERO, "Reveal", true
+			)
+			_add_mesh_instance(
+				root, pane, _window_lit_material, Vector3(0.0, 0.0, 0.11), "Pane", false
+			)
+			_add_mesh_instance(
+				root, cross_mesh, _timber_dark_material, Vector3(0.0, 0.04, 0.155), "Mullions", false
+			)
+			for side in [-1.0, 1.0]:
+				_add_mesh_instance(
+					root,
+					cheek,
+					_timber_material,
+					Vector3(side * 0.44, 0.34, 0.32),
+					"Cheek",
+					true
+				)
+			_add_mesh_instance(
+				root, hood_mesh, cap_material, Vector3(0.0, 0.56, 0.30), "Hood", true
+			)
+			index += 1
+
+
+## Radius factor of the ribbed cap profile at normalised height `t`, matching
+## `_build_ribbed_cap`, so a dormer seats exactly on the sloping shell.
+func _cap_radius_factor(t: float, dome: bool) -> float:
+	var profile: Array = []
+	if dome:
+		profile = [
+			Vector2(1.0, 0.0),
+			Vector2(0.985, 0.18),
+			Vector2(0.93, 0.38),
+			Vector2(0.84, 0.58),
+			Vector2(0.68, 0.76),
+			Vector2(0.42, 0.90),
+			Vector2(0.0, 1.0),
+		]
+	else:
+		profile = [
+			Vector2(1.0, 0.0),
+			Vector2(0.72, 0.30),
+			Vector2(0.42, 0.62),
+			Vector2(0.0, 1.0),
+		]
+	var clamped := clampf(t, 0.0, 1.0)
+	for i in range(profile.size() - 1):
+		var p0: Vector2 = profile[i]
+		var p1: Vector2 = profile[i + 1]
+		if clamped >= p0.y and clamped <= p1.y:
+			var f := (clamped - p0.y) / maxf(p1.y - p0.y, 1e-5)
+			return lerpf(p0.x, p1.x, f)
+	return 0.0
+
+
+## Sloped stone buttress piers spaced along long curtain walls, grounded into
+## the terrain so they never float and tapering from a deep base to a slim head.
+func _add_wall_buttresses(elements: Array) -> void:
+	var walls := _collect_walls(elements)
+	if walls.is_empty():
+		return
+	var centroid := Vector2.ZERO
+	for wall in walls:
+		centroid += wall["centre"]
+	centroid /= float(walls.size())
+
+	var cap_mesh := BoxMesh.new()
+	cap_mesh.size = Vector3(1.05, 0.16, 0.62)
+	var index := 0
+	for wall in walls:
+		var length := float(wall["length"])
+		if length < 13.0:
+			continue
+		var thickness := float(wall["thickness"])
+		if thickness < 0.8:
+			continue
+		var start: Vector2 = wall["start"]
+		var end: Vector2 = wall["end"]
+		var dir := (end - start).normalized()
+		var outward := Vector2(-dir.y, dir.x)
+		if outward.dot(wall["centre"] - centroid) < 0.0:
+			outward = -outward
+		var count := maxi(1, int(length / 11.0))
+		var rise := maxf(float(wall["height"]), 3.0) * 0.72
+		var mesh := _build_buttress_mesh(0.85, rise, 0.95, 0.35, 1.5)
+		var base_y := float(wall["base_y"])
+		for i in range(count):
+			var t := (float(i) + 0.5) / float(count)
+			var point: Vector2 = start.lerp(end, t) + outward * (thickness * 0.5 - 0.05)
+			var root := Node3D.new()
+			root.name = "Buttress_%d" % index
+			root.position = Vector3(point.x, base_y, point.y)
+			root.rotation.y = atan2(outward.x, outward.y)
+			add_child(root)
+			_detail_nodes.append(root)
+			_add_mesh_instance(root, mesh, _coping_material, Vector3.ZERO, "Pier", true)
+			_add_mesh_instance(
+				root, cap_mesh, _coping_material, Vector3(0.0, rise, 0.17), "Cap", true
+			)
+			index += 1
+
+
+## Tapered stone buttress: a convex wedge whose front batter runs from
+## `base_depth` at the grounded foot to `top_depth` at the head. The back face
+## stays flat for the full height so it sits flush against the curtain wall.
+func _build_buttress_mesh(
+	width: float, height: float, base_depth: float, top_depth: float, sink: float
+) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var half_w := maxf(width, 0.2) * 0.5
+	height = maxf(height, 0.5)
+	var b0 := Vector3(-half_w, -sink, 0.0)
+	var b1 := Vector3(half_w, -sink, 0.0)
+	var b2 := Vector3(half_w, -sink, base_depth)
+	var b3 := Vector3(-half_w, -sink, base_depth)
+	var t0 := Vector3(-half_w, height, 0.0)
+	var t1 := Vector3(half_w, height, 0.0)
+	var t2 := Vector3(half_w, height, top_depth)
+	var t3 := Vector3(-half_w, height, top_depth)
+	var interior := Vector3(0.0, height * 0.25, maxf(base_depth, top_depth) * 0.22)
+	_add_solid_quad(st, b0, b1, b2, b3, interior)
+	_add_solid_quad(st, t0, t1, t2, t3, interior)
+	_add_solid_quad(st, b0, b1, t1, t0, interior)
+	_add_solid_quad(st, b3, b2, t2, t3, interior)
+	_add_solid_quad(st, b0, b3, t3, t0, interior)
+	_add_solid_quad(st, b1, b2, t2, t1, interior)
+	return st.commit()
+
+
+## Lived-in courtyard props: deterministic barrel clusters, supply crates and a
+## timber-roofed stone wellhead, terrain-seated so nothing floats. Bohus also
+## gets a weathered timber jetty down at the southern shallow cove.
+func _add_courtyard_props(
+	elements: Array, towers: Array, keeps: Array, style_id: String, terrain_mesh: ArrayMesh
+) -> void:
+	var scene_centre := Vector2.ZERO
+	var anchors := 0
+	for tower in towers:
+		scene_centre += tower["centre"]
+		anchors += 1
+	for keep in keeps:
+		scene_centre += keep["centre"]
+		anchors += 1
+	if anchors == 0:
+		for wall in _collect_walls(elements):
+			scene_centre += wall["centre"]
+			anchors += 1
+	if anchors == 0:
+		scene_centre = Vector2.ZERO
+	else:
+		scene_centre /= float(anchors)
+
+	var candidates: Array[Vector2] = []
+	for ki in range(keeps.size()):
+		var keep: Dictionary = keeps[ki]
+		var centre: Vector2 = keep["centre"]
+		var reach := (
+			maxf(float(keep.get("width", 12.0)), float(keep.get("depth", 10.0))) * 0.5 + 4.5
+		)
+		for j in range(3):
+			var a := float(ki) * 1.9 + float(j) * 2.1 + 0.35
+			candidates.append(centre + Vector2(cos(a), sin(a)) * reach)
+	if style_id == "nordic_granite":
+		# Just west of the *Konsten* coping, the working yard of the reservoir.
+		candidates.append(Vector2(9.0, -10.0))
+		candidates.append(Vector2(9.0, -3.2))
+	for ti in range(towers.size()):
+		var tower: Dictionary = towers[ti]
+		var centre: Vector2 = tower["centre"]
+		var inward := scene_centre - centre
+		if inward.length_squared() < 0.01:
+			continue
+		inward = inward.normalized()
+		candidates.append(centre + inward * (float(tower["radius"]) + 3.6))
+	candidates.append(scene_centre + Vector2(4.5, 3.5))
+	candidates.append(scene_centre + Vector2(-5.0, 2.5))
+
+	var placed := 0
+	for candidate in candidates:
+		if placed >= 4:
+			break
+		if not _prop_spot_clear(candidate, towers, keeps, style_id):
+			continue
+		var ground_y := _sample_terrain_y(candidate, terrain_mesh)
+		if style_id == "nordic_granite" and ground_y < 0.8:
+			continue
+		_add_prop_vignette(candidate, ground_y, placed)
+		placed += 1
+
+	if style_id == "nordic_granite":
+		_add_river_jetty()
+
+
+## True when a courtyard prop anchor is clear of tower drums, keep footprints and
+## the *Konsten* reservoir, so no vignette pokes through masonry or water.
+func _prop_spot_clear(
+	point: Vector2, towers: Array, keeps: Array, style_id: String
+) -> bool:
+	for tower in towers:
+		var centre: Vector2 = tower["centre"]
+		if point.distance_to(centre) < maxf(float(tower["radius"]), 1.2) + 2.0:
+			return false
+	for keep in keeps:
+		var centre: Vector2 = keep["centre"]
+		var yaw := float(keep.get("yaw", 0.0))
+		var local := (point - centre).rotated(-yaw)
+		var half_w := maxf(float(keep.get("width", 12.0)), 1.0) * 0.5 + 1.2
+		var half_d := maxf(float(keep.get("depth", 10.0)), 1.0) * 0.5 + 1.2
+		if absf(local.x) < half_w and absf(local.y) < half_d:
+			return false
+	if style_id == "nordic_granite":
+		# *Konsten* basin footprint (22 x 15 m centred at 23, -10) plus coping.
+		if absf(point.x - 23.0) < 12.0 and absf(point.y + 10.0) < 8.4:
+			return false
+	return true
+
+
+## One themed courtyard vignette: barrels and crates, or a timber-roofed well.
+func _add_prop_vignette(position: Vector2, ground_y: float, index: int) -> void:
+	var root := Node3D.new()
+	root.name = "PropVignette_%d" % index
+	root.position = Vector3(position.x, ground_y, position.y)
+	root.rotation.y = fmod(float(index) * 0.9 + position.x * 0.11, TAU)
+	add_child(root)
+	_detail_nodes.append(root)
+	if index % 3 == 2:
+		_add_wellhead(root)
+	else:
+		_add_barrels(root, 3 + index % 2)
+		_add_supply_crates(root, 1 + index % 2)
+
+
+## A cluster of hooped oak barrels. `count` is capped by the authored offsets so
+## the cluster keeps a natural irregularity instead of a grid.
+func _add_barrels(root: Node3D, count: int) -> void:
+	var body := CylinderMesh.new()
+	body.top_radius = 0.30
+	body.bottom_radius = 0.28
+	body.height = 0.92
+	body.radial_segments = 12
+	body.rings = 1
+	var hoop := CylinderMesh.new()
+	hoop.top_radius = 0.315
+	hoop.bottom_radius = 0.30
+	hoop.height = 0.08
+	hoop.radial_segments = 12
+	hoop.rings = 1
+	var offsets := [
+		Vector2(0.0, 0.0),
+		Vector2(0.78, 0.16),
+		Vector2(0.16, 0.82),
+		Vector2(0.94, 0.88),
+	]
+	for i in range(mini(count, offsets.size())):
+		var off: Vector2 = offsets[i]
+		var barrel := Node3D.new()
+		barrel.position = Vector3(off.x, 0.0, off.y)
+		barrel.rotation = Vector3(0.0, float(i) * 1.1, (float(i) - 1.5) * 0.035)
+		root.add_child(barrel)
+		_add_mesh_instance(
+			barrel, body, _timber_material, Vector3(0.0, 0.46, 0.0), "Barrel", true
+		)
+		_add_mesh_instance(
+			barrel, hoop, _iron_material, Vector3(0.0, 0.24, 0.0), "HoopLow", true
+		)
+		_add_mesh_instance(
+			barrel, hoop, _iron_material, Vector3(0.0, 0.68, 0.0), "HoopHigh", true
+		)
+
+
+## Timber supply crates with iron banding, sometimes stacked two high.
+func _add_supply_crates(root: Node3D, count: int) -> void:
+	var crate := BoxMesh.new()
+	crate.size = Vector3(0.78, 0.62, 0.78)
+	var band := BoxMesh.new()
+	band.size = Vector3(0.82, 0.07, 0.10)
+	for i in range(count):
+		var pos := Vector3(1.65 + float(i) * 0.86, 0.31 + float(i % 2) * 0.63, 0.12)
+		var node := _add_mesh_instance(root, crate, _timber_material, pos, "Crate_%d" % i, true)
+		node.rotation.y = float(i) * 0.37
+		for b in range(2):
+			_add_mesh_instance(
+				node,
+				band,
+				_iron_material,
+				Vector3(0.0, -0.16 + float(b) * 0.32, 0.40),
+				"Band_%d" % b,
+				true
+			)
+
+
+## A small stone wellhead with a dark water disc, timber posts, a winch beam and
+## a pitched slate hood — the lived-in focal point of a working ward.
+func _add_wellhead(root: Node3D) -> void:
+	var kerb := CylinderMesh.new()
+	kerb.top_radius = 0.95
+	kerb.bottom_radius = 1.0
+	kerb.height = 1.0
+	kerb.radial_segments = 16
+	kerb.rings = 1
+	_add_mesh_instance(root, kerb, _stone_material, Vector3(0.0, 0.5, 0.0), "WellKerb", true)
+	var water := CylinderMesh.new()
+	water.top_radius = 0.72
+	water.bottom_radius = 0.72
+	water.height = 0.06
+	water.radial_segments = 16
+	water.rings = 1
+	_add_mesh_instance(
+		root, water, _window_dark_material, Vector3(0.0, 1.0, 0.0), "WellWater", false
+	)
+	var post := BoxMesh.new()
+	post.size = Vector3(0.14, 1.7, 0.14)
+	_add_mesh_instance(root, post, _timber_material, Vector3(-0.86, 1.85, 0.0), "PostL", true)
+	_add_mesh_instance(root, post, _timber_material, Vector3(0.86, 1.85, 0.0), "PostR", true)
+	var beam := BoxMesh.new()
+	beam.size = Vector3(1.9, 0.14, 0.14)
+	_add_mesh_instance(root, beam, _timber_dark_material, Vector3(0.0, 2.2, 0.0), "Winch", true)
+	var hood := _build_hipped_roof(2.3, 1.6, 0.75)
+	_add_mesh_instance(root, hood, _slate_material, Vector3(0.0, 2.7, 0.0), "WellHood", true)
+
+
+## Weathered timber river jetty at the southern shallow cove of Bagaholmen:
+## planked deck held 0.55 m over the water on pilings driven below the waterline,
+## with mooring bollards and a small glowing lantern post at the tip.
+func _add_river_jetty() -> void:
+	var root := Node3D.new()
+	root.name = "RiverJetty"
+	root.position = Vector3(18.0, 0.55, 44.0)
+	root.rotation.y = deg_to_rad(18.0)
+	add_child(root)
+	_detail_nodes.append(root)
+
+	var plank := BoxMesh.new()
+	plank.size = Vector3(2.6, 0.10, 0.62)
+	for i in range(12):
+		_add_mesh_instance(
+			root,
+			plank,
+			_timber_material,
+			Vector3(0.0, 0.0, -0.9 + float(i) * 0.70),
+			"Plank_%d" % i,
+			true
+		)
+
+	var stringer := BoxMesh.new()
+	stringer.size = Vector3(0.16, 0.22, 8.6)
+	_add_mesh_instance(
+		root, stringer, _timber_dark_material, Vector3(-1.15, -0.16, 3.0), "StringerL", true
+	)
+	_add_mesh_instance(
+		root, stringer, _timber_dark_material, Vector3(1.15, -0.16, 3.0), "StringerR", true
+	)
+
+	var piling := CylinderMesh.new()
+	piling.top_radius = 0.14
+	piling.bottom_radius = 0.17
+	piling.height = 3.4
+	piling.radial_segments = 8
+	piling.rings = 1
+	for px in [-1.15, 1.15]:
+		for pz in [0.0, 3.0, 6.0]:
+			_add_mesh_instance(
+				root, piling, _timber_dark_material, Vector3(px, -1.65, pz), "Piling", true
+			)
+
+	var bollard := CylinderMesh.new()
+	bollard.top_radius = 0.14
+	bollard.bottom_radius = 0.16
+	bollard.height = 0.55
+	bollard.radial_segments = 8
+	bollard.rings = 1
+	for bz in [2.3, 5.4]:
+		for bx in [-1.1, 1.1]:
+			_add_mesh_instance(
+				root, bollard, _iron_material, Vector3(bx, 0.33, bz), "Bollard", true
+			)
+
+	# Small glowing lantern post at the jetty tip.
+	var post := BoxMesh.new()
+	post.size = Vector3(0.14, 1.8, 0.14)
+	_add_mesh_instance(
+		root, post, _timber_dark_material, Vector3(1.05, 0.9, 7.0), "LanternPost", true
+	)
+	var lamp_cap := CylinderMesh.new()
+	lamp_cap.top_radius = 0.10
+	lamp_cap.bottom_radius = 0.22
+	lamp_cap.height = 0.12
+	lamp_cap.radial_segments = 8
+	lamp_cap.rings = 1
+	_add_mesh_instance(
+		root, lamp_cap, _iron_material, Vector3(1.05, 2.14, 7.0), "LanternCap", true
+	)
+	var lamp := CylinderMesh.new()
+	lamp.top_radius = 0.15
+	lamp.bottom_radius = 0.18
+	lamp.height = 0.32
+	lamp.radial_segments = 8
+	lamp.rings = 1
+	_add_mesh_instance(
+		root, lamp, _lantern_glass_material, Vector3(1.05, 1.92, 7.0), "LanternGlass", false
+	)
+	var light := OmniLight3D.new()
+	light.name = "JettyGlow"
+	light.position = Vector3(1.05, 1.92, 7.0)
+	light.light_color = Color(1.0, 0.70, 0.34)
+	light.light_energy = 1.3
+	light.omni_range = 7.0
+	light.omni_attenuation = 1.6
+	light.shadow_enabled = false
+	root.add_child(light)
+
+
+## Nearest terrain vertex height at a plan point. Falls back to 0.0 when no
+## terrain mesh is supplied (headless contract tests).
+func _sample_terrain_y(point: Vector2, terrain_mesh: ArrayMesh) -> float:
+	if terrain_mesh == null or terrain_mesh.get_surface_count() == 0:
+		return 0.0
+	var arrays: Array = terrain_mesh.surface_get_arrays(0)
+	if arrays.size() <= Mesh.ARRAY_VERTEX:
+		return 0.0
+	var verts: Variant = arrays[Mesh.ARRAY_VERTEX]
+	if not (verts is PackedVector3Array):
+		return 0.0
+	var best := INF
+	var best_y := 0.0
+	for vertex in (verts as PackedVector3Array):
+		var dx := vertex.x - point.x
+		var dz := vertex.z - point.y
+		var distance := dx * dx + dz * dz
+		if distance < best:
+			best = distance
+			best_y = vertex.y
+			if distance <= 0.01:
+				break
+	return best_y
+
+
+## Straight wall runs collected from the published element list, with length,
+## centre and section, for the window and buttress passes.
+func _collect_walls(elements: Array) -> Array:
+	var walls: Array = []
+	for element in elements:
+		if not (element is Dictionary):
+			continue
+		if str(element.get("kind", "")) != "wall":
+			continue
+		var start: Variant = element.get("start", null)
+		var end: Variant = element.get("end", null)
+		if not (start is Vector2) or not (end is Vector2):
+			continue
+		var start_point: Vector2 = start
+		var end_point: Vector2 = end
+		var length := start_point.distance_to(end_point)
+		if length < 0.5:
+			continue
+		walls.append({
+			"start": start_point,
+			"end": end_point,
+			"length": length,
+			"centre": (start_point + end_point) * 0.5,
+			"thickness": float(element.get("thickness", 1.0)),
+			"base_y": float(element.get("base_y", 0.0)),
+			"height": float(element.get("height", 6.0)),
+		})
+	return walls
+
+
+# ---------------------------------------------------------------------------
 # Materials & visibility
 # ---------------------------------------------------------------------------
 
@@ -1463,6 +2491,38 @@ func _ensure_materials() -> void:
 		_cloth_material.cull_mode = BaseMaterial3D.CULL_DISABLED
 		_cloth_material.roughness = 0.88
 		_cloth_material.metallic = 0.0
+	if _iron_material == null:
+		# Dark hand-forged wrought iron for lantern brackets, caps and hoops.
+		_iron_material = _make_material(Color(0.14, 0.14, 0.15), 0.5, 0.6)
+	if _lantern_glass_material == null:
+		# Warm amber glass core: emissive enough that AgX's soft shoulder and
+		# the low HDR glow threshold turn it into a Tiny-Glade lantern dot
+		# instead of a clipped white square.
+		_lantern_glass_material = StandardMaterial3D.new()
+		_lantern_glass_material.albedo_color = Color(1.0, 0.85, 0.55)
+		_lantern_glass_material.roughness = 0.28
+		_lantern_glass_material.metallic = 0.0
+		_lantern_glass_material.emission_enabled = true
+		_lantern_glass_material.emission = Color(1.0, 0.68, 0.26)
+		_lantern_glass_material.emission_energy_multiplier = 3.2
+	if _window_lit_material == null:
+		# Warm candlelit leaded glass: bright enough that AgX's soft shoulder
+		# blooms it into a Tiny-Glade window dot rather than a flat pale pane.
+		_window_lit_material = StandardMaterial3D.new()
+		_window_lit_material.albedo_color = Color(1.0, 0.80, 0.48)
+		_window_lit_material.roughness = 0.25
+		_window_lit_material.metallic = 0.0
+		_window_lit_material.emission_enabled = true
+		_window_lit_material.emission = Color(1.0, 0.68, 0.28)
+		_window_lit_material.emission_energy_multiplier = 1.75
+	if _window_dark_material == null:
+		# Unlit leaded glass in deep shadow: dark, slightly metallic and glossy
+		# so it reads as recessed glazing instead of a painted black rectangle.
+		_window_dark_material = StandardMaterial3D.new()
+		_window_dark_material.albedo_color = Color(0.08, 0.11, 0.14)
+		_window_dark_material.roughness = 0.18
+		_window_dark_material.metallic = 0.15
+		_window_dark_material.metallic_specular = 0.70
 
 
 func _make_material(color: Color, roughness: float, metallic: float) -> StandardMaterial3D:
@@ -1494,7 +2554,11 @@ func _add_mesh_instance(
 		if cast_shadow
 		else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	)
-	instance.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+	instance.gi_mode = (
+		GeometryInstance3D.GI_MODE_STATIC
+		if cast_shadow
+		else GeometryInstance3D.GI_MODE_DISABLED
+	)
 	parent.add_child(instance)
 	return instance
 
@@ -1507,6 +2571,10 @@ func _apply_visibility() -> void:
 		node.visible = life_visible
 	for node in _chimney_nodes:
 		node.visible = life_visible
+	for node in _lantern_nodes:
+		node.visible = life_visible
+	for node in _detail_nodes:
+		node.visible = life_visible
 	for node in _puff_nodes:
 		node.visible = life_visible and not _reduced_motion
 	# The *Konsten* reservoir is terrain-bound water, not a roof or banner, so
@@ -1516,7 +2584,15 @@ func _apply_visibility() -> void:
 func _clear() -> void:
 	_banner_states.clear()
 	_puff_states.clear()
-	for list in [_roof_nodes, _banner_nodes, _chimney_nodes, _puff_nodes, _basin_nodes]:
+	for list in [
+		_roof_nodes,
+		_banner_nodes,
+		_chimney_nodes,
+		_puff_nodes,
+		_basin_nodes,
+		_lantern_nodes,
+		_detail_nodes
+	]:
 		for node in list:
 			if is_instance_valid(node):
 				remove_child(node)

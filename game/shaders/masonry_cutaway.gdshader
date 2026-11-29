@@ -635,7 +635,13 @@ void fragment() {
 		vec3 fill = sky_fill_color.rgb * (sky_fill_strength * sky_vis);
 		vec3 bounce = bounce_color.rgb
 			* (bounce_strength * (sun_facing * 0.35 + ground_facing * 0.65));
+		// Compatibility has no GI, so the emissive fill carries the lighting.
+		// Forward+ runs real SDFGI + SSIL, so emission is only a faint base.
+#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
 		EMISSION = albedo * (fill + bounce);
+#else
+		EMISSION = albedo * (fill + bounce) * 0.12;
+#endif
 	} else {
 		// --- LOD0: per-block UV bevel/mortar pipeline (unchanged) ----------
 		vec2 uv = UV;
@@ -843,7 +849,13 @@ void fragment() {
 
 	vec3 fill = sky_fill_color.rgb * (sky_fill_strength * sky_vis);
 	vec3 bounce = bounce_color.rgb * (bounce_strength * (sun_facing * 0.35 + ground_facing * 0.65));
+	// Compatibility has no GI, so the emissive fill carries the lighting.
+	// Forward+ runs real SDFGI + SSIL, so emission is only a faint base.
+#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
 	EMISSION = albedo * (fill + bounce);
+#else
+	EMISSION = albedo * (fill + bounce) * 0.12;
+#endif
 	}
 
 	// --- Winter frost / wall-top thatch (M3.2) ------------------------

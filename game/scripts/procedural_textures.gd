@@ -55,6 +55,9 @@ static func build_all() -> Dictionary:
 	var cliff_normal := _height_to_normal(cliff_height, 12.0)
 	var cliff_detail: ImageTexture = cliff["detail"]
 
+	var leaf_cluster := _leaf_cluster_texture()
+	var pine_bough := _pine_bough_texture()
+
 	var elapsed_ms := float(Time.get_ticks_usec() - t_start) / 1000.0
 	print_verbose("Procedural textures built in %.2f ms" % elapsed_ms)
 
@@ -65,6 +68,8 @@ static func build_all() -> Dictionary:
 		"meadow_normal": meadow_normal,
 		"cliff_normal": cliff_normal,
 		"cliff_detail": cliff_detail,
+		"leaf_cluster": leaf_cluster,
+		"pine_bough": pine_bough,
 	}
 
 
@@ -353,6 +358,213 @@ static func _cliff_build(
 		"height": height,
 		"detail": _make_texture(data, Image.FORMAT_RGBA8),
 	}
+
+
+# --- Painterly foliage cards -------------------------------------------------
+
+## A fertile cloud of overlapping oak/birch leaves for alpha-scissor leaf cards.
+##
+## RGB is authored as a near-neutral grayscale/warm-sage multiplier so the tree
+## builder's per-vertex and per-instance COLOR still owns the forest palette.
+## Crucially, transparent background pixels are filled with the average leaf
+## colour instead of black: the generated mip chain then averages leafy tones
+## into the silhouette and never bleeds a dark fringe around distant crowns.
+static func _leaf_cluster_texture() -> ImageTexture:
+	var bg := Color(0.82, 0.85, 0.78)
+	var buf := _rgba_buffer(bg)
+	# Leaf tips stay well inside the 12 px padding so the card never shows a
+	# square texture border.
+	var centre := float(SIZE) * 0.5
+
+	for leaf in range(34):
+		# Two concentric jittered rings keep the cloud organic but balanced, so
+		# the card never favours one edge of its square texture.
+		var ring_index := leaf
+		var ring_count := 12
+		var ring_radius := 30.0
+		if leaf >= 12:
+			ring_index = leaf - 12
+			ring_count = 22
+			ring_radius = 66.0
+		var angle := (float(ring_index) / float(ring_count)) * TAU
+		angle += (_rand01(leaf, 7, 8111) - 0.5) * 0.35
+		var radius := ring_radius + (_rand01(leaf, 3, 7103) - 0.5) * 8.0
+		var cx := centre + cos(angle) * radius
+		var cy := centre + sin(angle) * radius
+		var half_l := 24.0 + _rand01(leaf, 11, 9137) * 16.0
+		var half_w := half_l * (0.40 + _rand01(leaf, 13, 1013) * 0.14)
+		var rot := _rand01(leaf, 17, 1117) * TAU
+		var dx := cos(rot)
+		var dy := sin(rot)
+		var px := -dy
+		var py := dx
+		var tone := 0.72 + _rand01(leaf, 19, 1223) * 0.33
+		var warm := _rand01(leaf, 23, 1327)
+		var lobe_phase := _rand01(leaf, 29, 1429) * TAU
+
+		var extent := int(half_l) + 2
+		var y0 := maxi(0, int(cy) - extent)
+		var y1 := mini(SIZE - 1, int(cy) + extent)
+		var x0 := maxi(0, int(cx) - extent)
+		var x1 := mini(SIZE - 1, int(cx) + extent)
+		for y in range(y0, y1 + 1):
+			var ly := float(y) + 0.5 - cy
+			for x in range(x0, x1 + 1):
+				var lx := float(x) + 0.5 - cx
+				var uu := (lx * dx + ly * dy) / half_l
+				if absf(uu) >= 1.0:
+					continue
+				var vv := (lx * px + ly * py) / half_w
+				# Rounded oval with a slightly pointed tip and gentle oak lobes.
+				var profile := sqrt(maxf(0.0, 1.0 - uu * uu))
+				profile *= 0.80 + 0.20 * (1.0 - uu) * 0.5
+				profile *= 1.0 + 0.06 * sin(uu * PI * 2.5 + lobe_phase)
+				var d := (profile - absf(vv)) * half_w
+				var ca := clampf(d * 0.85 + 0.5, 0.0, 1.0)
+				if ca <= 0.0:
+					continue
+				var spine := absf(vv) / maxf(profile, 0.001)
+				var tip := smoothstep(-0.35, 0.95, uu)
+				var shade := (0.90 + 0.18 * tip) * (0.93 + 0.07 * spine)
+				shade *= 1.0 + 0.05 * sin(lx * 0.21 + lobe_phase) * cos(ly * 0.19)
+				var g := tone * shade
+				var cr := g * (0.97 + 0.06 * warm)
+				var cg := g * (1.00 + 0.03 * warm)
+				var cb := g * (0.90 - 0.03 * warm)
+				# Overlapping leaves sit slightly deeper in the cloud.
+				var dark: float = 1.0 - 0.12 * float(buf[(y * SIZE + x) * 4 + 3])
+				_composite(buf, y * SIZE + x, cr * dark, cg * dark, cb * dark, ca)
+
+	return _finalize_rgba(buf)
+
+
+## A feathery Nordic spruce bough: needle-sprig fronds fanning from a central
+## twig. Same average-colour background fill as the leaf cloud keeps distant
+## pines soft instead of fringed with black.
+static func _pine_bough_texture() -> ImageTexture:
+	var bg := Color(0.76, 0.82, 0.76)
+	var buf := _rgba_buffer(bg)
+	var centre := float(SIZE) * 0.5
+	var fronds := 24
+
+	for frond in range(fronds):
+		var angle := (float(frond) / float(fronds)) * TAU
+		angle += (_rand01(frond, 5, 3301) - 0.5) * 0.34
+		var dx := cos(angle)
+		var dy := sin(angle)
+		var px := -dy
+		var py := dx
+		var length := 60.0 + _rand01(frond, 9, 4409) * 36.0
+		# Gentle bend gives the bough an organic droop instead of a flat star.
+		var curve := (_rand01(frond, 15, 8801) - 0.5) * 22.0
+
+		# Woody stem from the central twig out to the frond tip, drawn in short
+		# curved segments.
+		var prev_x := centre
+		var prev_y := centre
+		for seg in range(3):
+			var t := float(seg + 1) / 3.0
+			var sx := centre + dx * length * t + px * curve * sin(PI * t)
+			var sy := centre + dy * length * t + py * curve * sin(PI * t)
+			var sx_dx := sx - prev_x
+			var sx_dy := sy - prev_y
+			var seg_len := sqrt(sx_dx * sx_dx + sx_dy * sx_dy)
+			if seg_len > 0.01:
+				_stamp_stroke(
+					buf, prev_x, prev_y, sx_dx / seg_len, sx_dy / seg_len,
+					seg_len, 1.7 - 0.25 * float(seg),
+					Color(0.44, 0.48, 0.36), 0.10
+				)
+			prev_x = sx
+			prev_y = sy
+
+		# Needle sprigs along the outer part of the stem, in mirror pairs.
+		var steps := 10
+		for k in range(steps):
+			var t := 0.18 + 0.79 * float(k) / float(steps - 1)
+			var ox := centre + dx * length * t + px * curve * sin(PI * t)
+			var oy := centre + dy * length * t + py * curve * sin(PI * t)
+			for side in [-1.0, 1.0]:
+				var nlen := (9.0 + _rand01(frond * 31 + k, int(side) + 2, 5501) * 13.0)
+				nlen *= 0.72 + 0.5 * (1.0 - absf(t - 0.55))
+				var nang: float = angle + side * (0.52 + _rand01(frond * 17 + k, int(side) + 9, 6607) * 0.30)
+				var ndx := cos(nang)
+				var ndy := sin(nang)
+				var tone := 0.60 + _rand01(frond * 13 + k, int(side) + 4, 7703) * 0.34
+				var col := Color(tone * 0.93, tone * 1.03, tone * 0.95)
+				_stamp_stroke(buf, ox, oy, ndx, ndy, nlen, 1.55, col, 0.28)
+
+	return _finalize_rgba(buf)
+
+
+## Allocate a reference-passed RGBA float buffer filled with `bg`.
+static func _rgba_buffer(bg: Color) -> Array:
+	var buf: Array = []
+	buf.resize(PIXELS * 4)
+	for i in range(PIXELS):
+		var j := i * 4
+		buf[j] = bg.r
+		buf[j + 1] = bg.g
+		buf[j + 2] = bg.b
+		buf[j + 3] = 0.0
+	return buf
+
+
+## Straight-alpha "source over" composite into one RGBA float pixel.
+static func _composite(buf: Array, i: int, r: float, g: float, b: float, a: float) -> void:
+	var j := i * 4
+	var out_a: float = buf[j + 3]
+	var inv := 1.0 - a
+	buf[j] = buf[j] * inv + clampf(r, 0.0, 1.0) * a
+	buf[j + 1] = buf[j + 1] * inv + clampf(g, 0.0, 1.0) * a
+	buf[j + 2] = buf[j + 2] * inv + clampf(b, 0.0, 1.0) * a
+	buf[j + 3] = out_a + a * (1.0 - out_a)
+
+
+## Rasterise one tapered, slightly jagged needle/stem stroke. `jag` adds an
+## organic edge wobble so pine fronds never read as straight vector lines.
+static func _stamp_stroke(
+	buf: Array,
+	ox: float,
+	oy: float,
+	dx: float,
+	dy: float,
+	length: float,
+	base_half: float,
+	col: Color,
+	jag: float
+) -> void:
+	var x0 := maxi(0, int(minf(ox, ox + dx * length)) - 3)
+	var x1 := mini(SIZE - 1, int(maxf(ox, ox + dx * length)) + 3)
+	var y0 := maxi(0, int(minf(oy, oy + dy * length)) - 3)
+	var y1 := mini(SIZE - 1, int(maxf(oy, oy + dy * length)) + 3)
+	for y in range(y0, y1 + 1):
+		var ly := float(y) + 0.5 - oy
+		for x in range(x0, x1 + 1):
+			var lx := float(x) + 0.5 - ox
+			var t := (lx * dx + ly * dy) / length
+			if t <= 0.0 or t >= 1.0:
+				continue
+			var perp := absf(lx * -dy + ly * dx)
+			var half := base_half * (1.0 - 0.80 * t)
+			half *= 1.0 + jag * sin(t * 27.0)
+			var ca := clampf((half - perp) * 1.4 + 0.5, 0.0, 1.0)
+			if ca <= 0.0:
+				continue
+			var dark: float = 1.0 - 0.10 * float(buf[(y * SIZE + x) * 4 + 3])
+			_composite(
+				buf, y * SIZE + x,
+				col.r * dark, col.g * dark, col.b * dark, ca
+			)
+
+
+## Pack an RGBA float buffer into a mipmapped FORMAT_RGBA8 texture.
+static func _finalize_rgba(buf: Array) -> ImageTexture:
+	var data := PackedByteArray()
+	data.resize(PIXELS * 4)
+	for i in range(PIXELS * 4):
+		data[i] = int(clampf(buf[i], 0.0, 1.0) * 255.0)
+	return _make_texture(data, Image.FORMAT_RGBA8)
 
 
 # --- Height -> normal --------------------------------------------------------

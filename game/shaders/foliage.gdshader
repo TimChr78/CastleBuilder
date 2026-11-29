@@ -13,7 +13,10 @@
 // captures never shift frame to frame.
 
 shader_type spatial;
-render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
+// Double-sided so alpha-scissor leaf cards read cleanly from inside the crown
+// as well as from outside; the authored spherical puff normal is never flipped,
+// so the whole canopy shades as one soft cloud instead of intersecting planes.
+render_mode blend_mix, depth_draw_opaque, cull_disabled, diffuse_burley, specular_schlick_ggx;
 
 // Painterly dapple. `dapple_scale` is the coarse leaf-cluster frequency and
 // `dapple_fine_scale` the smaller paint-daub octave; both are world-space so
@@ -35,6 +38,16 @@ uniform float shadow_strength : hint_range(0.0, 1.0) = 0.28;
 
 uniform float foliage_roughness : hint_range(0.0, 1.0) = 0.86;
 uniform float foliage_specular : hint_range(0.0, 1.0) = 0.18;
+
+// Fluffy backlit leaf-card canopies. When `use_leaf_cards` is on, the painterly
+// leaf cluster/bough alpha texture supplies the silhouette and multiplies the
+// per-instance vertex colour; the remaining uniforms drive the Tiny Glade
+// velvety look: crisp alpha scissors, a seasonal tint and warm transmitted light.
+uniform bool use_leaf_cards = false;
+uniform sampler2D leaf_alpha_tex : source_color, repeat_disable, filter_linear_mipmap_anisotropic;
+uniform float alpha_scissor : hint_range(0.1, 0.9) = 0.42;
+uniform vec3 season_tint = vec3(1.0, 1.0, 1.0);
+uniform float backlight_strength : hint_range(0.0, 1.0) = 0.36;
 
 varying vec3 v_world_pos;
 varying vec3 v_world_normal;
@@ -143,11 +156,28 @@ void fragment() {
 	vec3 under_tint = mix(vec3(1.0), shadow_tint, under * shadow_strength);
 
 	vec3 albedo = base * shade * lit_tint * under_tint;
+	if (use_leaf_cards) {
+		// Alpha-scissor leaf cards: the painterly texture owns the silhouette,
+		// the vertex/instance COLOR keeps owning the palette.
+		vec4 leaf = texture(leaf_alpha_tex, UV);
+		ALPHA = leaf.a;
+		ALPHA_SCISSOR_THRESHOLD = alpha_scissor;
+		albedo *= leaf.rgb;
+	}
+	albedo *= season_tint;
 	ALBEDO = clamp(albedo, vec3(0.0), vec3(1.0));
 
 	ROUGHNESS = foliage_roughness;
 	SPECULAR = foliage_specular;
 	METALLIC = 0.0;
+
+	// Warm transmitted sunlight glowing through the fluffy leaf edges. Solid
+	// canopy lobes keep a much gentler ambient bounce.
+	if (use_leaf_cards) {
+		BACKLIGHT = ALBEDO * backlight_strength;
+	} else {
+		BACKLIGHT = ALBEDO * 0.14;
+	}
 
 	// Leaf-cluster normal wobble: perturb the faceted lobe normal with the
 	// world-space gradient of the same noise, projected onto the surface plane.

@@ -17,6 +17,9 @@ const MASONRY_SHADER := preload("res://shaders/masonry.gdshader")
 const MASONRY_CUTAWAY_SHADER := preload("res://shaders/masonry_cutaway.gdshader")
 const TERRAIN_SHADER := preload("res://shaders/terrain.gdshader")
 const WATER_SHADER := preload("res://shaders/water.gdshader")
+## Painterly cloud sky. Loaded defensively in `_setup_environment()` so a fresh
+## checkout or a parallel edit still falls back to ProceduralSkyMaterial.
+const SKY_CLOUDS_SHADER_PATH := "res://shaders/sky_clouds.gdshader"
 const ORBIT_CAMERA_SCRIPT := preload("res://scripts/orbit_camera.gd")
 const DEBUG_HUD_SCRIPT := preload("res://scripts/debug_hud.gd")
 const CONSTRUCTION_FX_SCRIPT := preload("res://scripts/construction_fx.gd")
@@ -94,6 +97,10 @@ var _coplay_layout_hash := ""
 ## not reset the build clock or reframe the guest's camera.
 var _coplay_has_snapshot := false
 var _sky_material: ProceduralSkyMaterial
+## Painterly cloud sky, driven in `_apply_sun_time()`. Null when the shader is
+## unavailable (fresh checkout / parallel edit), in which case the procedural
+## fallback sky is used instead.
+var _sky_shader_material: ShaderMaterial
 var _environment: Environment
 var _cutaway_mode := 0
 var _cutaway_pos := 100.0
@@ -103,8 +110,16 @@ var _ground_max_y := 0.0
 var _ground_median_y := 0.0
 var _terrain_tool := ""
 var _default_fov := 75.0
+## Opt-in photo-mode diorama DOF. Attached to the orbit camera and left fully
+## disabled at all other times so gameplay shots stay razor sharp.
+var _camera_attributes: CameraAttributesPractical
+var _dof_active := false
 ## Water height of the active site, reused when rebuilding procedural props.
 var _water_level := 0.0
+## Cached procedural texture set (ashlar, meadow, cliff and the foliage
+## leaf-cluster / pine-bough atlases) shared by the masonry, terrain and
+## environment-prop materials.
+var _procedural_textures: Dictionary = {}
 var _reduced_motion := false
 
 var _masonry_material: ShaderMaterial
@@ -167,6 +182,9 @@ func _process(delta: float) -> void:
 	if _camera != null and _sun != null:
 		_camera.call("update_shadow_splits", _sun)
 		_enforce_shadow_rig()
+
+	if _dof_active and _camera_attributes != null and _camera != null:
+		_update_dof_distances(float(_camera.call("get_view_distance")))
 
 	# Zoom-reactive procedural mix + stone-setting ticks while the build plays.
 	if _audio != null and _camera != null:
@@ -252,7 +270,8 @@ func _make_materials() -> void:
 ## full mip chain, so distant walls and headland turf stay crisp instead of
 ## shimmering.
 func _apply_procedural_textures() -> void:
-	var tex := PROCEDURAL_TEXTURES.build_all()
+	_procedural_textures = PROCEDURAL_TEXTURES.build_all()
+	var tex := _procedural_textures
 	_set_masonry_parameter("ashlar_normal_tex", tex["ashlar_normal"])
 	_set_masonry_parameter("ashlar_detail_tex", tex["ashlar_detail"])
 	_set_masonry_parameter("use_ashlar_textures", true)
@@ -473,59 +492,75 @@ func _setup_environment() -> void:
 	# One shared horizon colour for sky and fog: any drift between the two
 	# would show up as a hard seam where the far hills meet the sky.
 	var horizon := Color(0.68, 0.76, 0.84)
-	var sky_material := ProceduralSkyMaterial.new()
-	# Deeper Nordic zenith over a cool pale horizon: the 0.19 curve gives a
-	# slightly richer atmospheric gradient so the high sky reads as real depth
-	# above the citadel instead of a flat blue sheet.
-	sky_material.sky_top_color = Color(0.22, 0.40, 0.70)
-	sky_material.sky_horizon_color = horizon
-	sky_material.sky_curve = 0.19
-	sky_material.sky_energy_multiplier = 1.0
-	# The ground hemisphere must meet the sky horizon EXACTLY at BOTH ends: the
-	# old darkened ground_bottom_color painted a grey horizontal band between
-	# the water plane edge and the sky equator in all four views.
-	sky_material.ground_horizon_color = horizon
-	sky_material.ground_bottom_color = horizon
-	sky_material.ground_curve = 0.05
-	sky_material.sun_angle_max = 18.0
-	sky_material.sun_curve = 0.08
-	sky_material.use_debanding = true
-
+	var top_color := Color(0.22, 0.40, 0.70)
+	var sun_sky_color := Color(1.0, 0.90, 0.74)
 	var sky := Sky.new()
-	sky.sky_material = sky_material
-	_sky_material = sky_material
+	var sky_shader: Shader = null
+	if ResourceLoader.exists(SKY_CLOUDS_SHADER_PATH):
+		sky_shader = load(SKY_CLOUDS_SHADER_PATH) as Shader
+	if sky_shader != null:
+		# Painterly sunlit cumulus sky. The shader keeps the exact horizon
+		# colour below the eye equator so fog and water meet it seamlessly.
+		var shader_material := ShaderMaterial.new()
+		shader_material.shader = sky_shader
+		shader_material.set_shader_parameter("sky_top_color", top_color)
+		shader_material.set_shader_parameter("sky_horizon_color", horizon)
+		shader_material.set_shader_parameter("sun_color", sun_sky_color)
+		sky.sky_material = shader_material
+		_sky_shader_material = shader_material
+		_sky_material = null
+	else:
+		var sky_material := ProceduralSkyMaterial.new()
+		# Deeper Nordic zenith over a cool pale horizon: the 0.19 curve gives a
+		# slightly richer atmospheric gradient so the high sky reads as real depth
+		# above the citadel instead of a flat blue sheet.
+		sky_material.sky_top_color = top_color
+		sky_material.sky_horizon_color = horizon
+		sky_material.sky_curve = 0.19
+		sky_material.sky_energy_multiplier = 1.0
+		# The ground hemisphere must meet the sky horizon EXACTLY at BOTH ends: the
+		# old darkened ground_bottom_color painted a grey horizontal band between
+		# the water plane edge and the sky equator in all four views.
+		sky_material.ground_horizon_color = horizon
+		sky_material.ground_bottom_color = horizon
+		sky_material.ground_curve = 0.05
+		sky_material.sun_angle_max = 18.0
+		sky_material.sun_curve = 0.08
+		sky_material.use_debanding = true
+		sky.sky_material = sky_material
+		_sky_material = sky_material
 
 	var environment := Environment.new()
 	_environment = environment
 	environment.background_mode = Environment.BG_SKY
 	environment.sky = sky
-	# Loop 15B: neutral cool mist-grey bounce, not saturated blue. Shadowed
-	# granite reads as cool grey stone (never navy) while the boosted golden
-	# key owns the sunlit faces for a crisp, sculptural sun/shade contrast.
-	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	# Phase 1A: with SDFGI + SSIL computing true sky and bounce light, ambient
+	# can come from the sky itself at a low energy instead of a flat colour
+	# wash. Shadows then carry authentic multi-bounce GI depth and the granite
+	# reads sculptural rather than milky.
+	environment.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	environment.ambient_light_sky_contribution = 0.85
 	environment.ambient_light_color = Color(0.56, 0.61, 0.67)
-	# Held near 0.54 (_apply_sun_time drives the 0.48..0.58 range): the
-	# desaturated fill keeps shade readable without milking the contrast, so
-	# direct sunlight pops instead of the frame flattening into an overcast wash.
-	environment.ambient_light_energy = 0.54
+	environment.ambient_light_energy = 0.30
 	environment.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 
-	environment.tonemap_mode = Environment.TONE_MAPPER_ACES
-	# 0.92 holds the boosted sunlight rich and punchy without clipping the
-	# pale limestone faces.
-	environment.tonemap_exposure = 0.92
-	environment.tonemap_white = 5.5
+	# AgX: creamy, painterly highlight roll-off that keeps pale limestone and
+	# the sunlit copper finials soft instead of clipped, and holds the Nordic
+	# greens saturated where ACES used to drivel them toward olive.
+	environment.tonemap_mode = Environment.TONE_MAPPER_AGX
+	environment.tonemap_exposure = 1.00
+	# A wide white point gives AgX the gentle shoulder Tiny Glade's look needs.
+	environment.tonemap_white = 4.5
 
-	# Subtle filmic glow: sunlit copper finials, gold highlights and the
-	# river's specular glints bloom gently while the HUD, stone and foliage
-	# stay crisp. Soft-light blend keeps the bloom inside the highlights
-	# instead of milking the whole frame.
+	# Subtle filmic glow: warm lanterns, sunlit copper finials and the river's
+	# specular glints bloom gently while HUD, stone and foliage stay crisp.
+	# Soft-light blend keeps the bloom inside the highlights.
 	environment.glow_enabled = true
 	environment.glow_normalized = true
-	environment.glow_intensity = 0.14
+	environment.glow_intensity = 0.24
 	environment.glow_strength = 0.85
-	environment.glow_bloom = 0.05
-	environment.glow_hdr_threshold = 1.35
+	environment.glow_bloom = 0.08
+	environment.glow_hdr_threshold = 1.15
 	environment.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
 
 	environment.ssao_enabled = true
@@ -539,6 +574,40 @@ func _setup_environment() -> void:
 	environment.ssao_horizon = 0.06
 	environment.ssao_sharpness = 0.98
 	environment.ssao_light_affect = 0.22
+
+	# Screen-space indirect lighting: short-range colour bleed from sunlit
+	# stone onto the shaded faces and courtyard floors right next to it.
+	environment.ssil_enabled = true
+	environment.ssil_radius = 6.0
+	environment.ssil_intensity = 1.15
+	environment.ssil_sharpness = 0.96
+	environment.ssil_normal_rejection = 1.0
+
+	# Forward+ screen-space reflections: the Bohus river, the coastal sea and
+	# the Konsten cistern mirror the castle towers, copper domes and clouds.
+	# A short fade in and a generous 1.8 m fade out keep the reflection crisp
+	# on the water surface without smearing it across the shoreline stones.
+	environment.ssr_enabled = true
+	environment.ssr_max_steps = 48
+	environment.ssr_fade_in = 0.15
+	environment.ssr_fade_out = 1.8
+	environment.ssr_depth_tolerance = 0.25
+
+	# Signed-distance-field GI: real-time multi-bounce light over the whole
+	# citadel and terrain. Very large meshes (terrain / castle chunks) MUST be
+	# GI_MODE_STATIC or SDFGI ignores them completely.
+	environment.sdfgi_enabled = true
+	environment.sdfgi_use_occlusion = true
+	environment.sdfgi_read_sky_light = true
+	environment.sdfgi_bounce_feedback = 0.65
+	environment.sdfgi_cascades = 4
+	# 0.6 m cells resolve the walls, merlons and tower drums without dropping
+	# to a crawling, low-resolution probe field on this 1771 m site.
+	environment.sdfgi_min_cell_size = 0.6
+	environment.sdfgi_y_scale = Environment.SDFGI_Y_SCALE_75_PERCENT
+	environment.sdfgi_energy = 1.15
+	environment.sdfgi_normal_bias = 1.1
+	environment.sdfgi_probe_bias = 1.1
 
 	environment.fog_enabled = true
 	# Loop 15B: push the depth fog far back so the wooded valley and the
@@ -649,11 +718,18 @@ func _apply_sun_time(hour: float) -> void:
 	var horizon := warm_horizon.lerp(
 		Color(0.68, 0.76, 0.84), smoothstep(0.0, 0.60, midday)
 	)
-	if _sky_material != null:
+	var top_color := Color(0.20, 0.34, 0.62).lerp(
+		Color(0.22, 0.40, 0.70), high_noon
+	)
+	if _sky_shader_material != null:
+		# Painterly cumulus sky: drive its zenith, horizon and sun tints in
+		# lockstep with the fog, so horizon == fog == water sky at every hour.
+		_sky_shader_material.set_shader_parameter("sky_top_color", top_color)
+		_sky_shader_material.set_shader_parameter("sky_horizon_color", horizon)
+		_sky_shader_material.set_shader_parameter("sun_color", sun_color)
+	elif _sky_material != null:
 		# Dawn/dusk violet-blue zenith warming into the crisp Nordic noon blue.
-		_sky_material.sky_top_color = Color(0.20, 0.34, 0.62).lerp(
-			Color(0.22, 0.40, 0.70), high_noon
-		)
+		_sky_material.sky_top_color = top_color
 		_sky_material.sky_horizon_color = horizon
 		_sky_material.sky_curve = 0.19
 		# Keep the ground hemisphere locked to the horizon at every hour: any
@@ -673,12 +749,12 @@ func _apply_sun_time(hour: float) -> void:
 		_environment.fog_depth_end = 920.0
 		_environment.fog_depth_curve = 1.10
 		_environment.fog_sky_affect = 0.0
-		# Neutral cool mist-grey fill against the warm crisp key: sunlit stone
-		# glows gold while shadowed flanks stay cool grey stone (never navy
-		# blue). 17B keeps the fill at 0.48..0.58 so the raking sun pops.
+		# Sky-sourced ambient at low energy: SDFGI/SSIL supply the multi-bounce
+		# depth, so the fill only needs to keep shade readable while the raking
+		# golden key owns the sunlit faces.
 		_environment.ambient_light_color = Color(0.56, 0.61, 0.67)
-		_environment.ambient_light_energy = lerpf(0.48, 0.58, midday)
-		_environment.tonemap_exposure = lerpf(0.90, 0.94, midday)
+		_environment.ambient_light_energy = lerpf(0.26, 0.34, midday)
+		_environment.tonemap_exposure = lerpf(0.96, 1.02, midday)
 		_environment.volumetric_fog_albedo = horizon.lerp(
 			Color(0.74, 0.81, 0.88), 0.60
 		)
@@ -737,6 +813,14 @@ func _setup_camera() -> void:
 	# Royal Wing, with the forested Göta älv / Nordre älv fork beyond.
 	_camera.call("focus_on", Vector3(0.0, 18.0, 0.0), 92.0)
 	_camera.call("set_orbit_view", 34.0, 26.0, 92.0)
+
+	# Diorama DOF rig, off by default. CameraAttributesPractical (not the
+	# physical variant) gives the explicit near/far blur distance + transition
+	# fields the tilt-shift miniature look needs.
+	_camera_attributes = CameraAttributesPractical.new()
+	_camera_attributes.dof_blur_far_enabled = false
+	_camera_attributes.dof_blur_near_enabled = false
+	_camera.attributes = _camera_attributes
 
 
 func _setup_hud() -> void:
@@ -851,6 +935,7 @@ func _setup_photo_mode() -> void:
 	_photo_mode.connect("fov_changed", Callable(self, "_on_photo_fov_changed"))
 	_photo_mode.connect("capture_requested", Callable(self, "_on_photo_capture_requested"))
 	_photo_mode.connect("exit_requested", Callable(self, "_on_photo_exit_requested"))
+	_photo_mode.connect("dof_toggled", Callable(self, "_on_photo_dof_toggled"))
 	if _camera != null:
 		_default_fov = _camera.fov
 
@@ -1348,6 +1433,8 @@ func _apply_reduced_motion(enabled: bool) -> void:
 		_fx.call("set_reduced_motion", enabled)
 	if _castle_life != null:
 		_castle_life.call("set_reduced_motion", enabled)
+	if _environment_props != null:
+		_environment_props.call("set_reduced_motion", enabled)
 
 
 func _apply_mute_setting(muted: bool) -> void:
@@ -1887,6 +1974,9 @@ func _apply_scene(
 		element_array = scene_elements
 	var terrain_mesh: Variant = data.get("terrain")
 	if _environment_props != null:
+		# Hand in the leaf-cluster / pine-bough textures before rebuilding so the
+		# fluffy spherical-normal canopies build with the real alpha-cut cards.
+		_environment_props.call("set_textures", _procedural_textures)
 		_environment_props.call(
 			"rebuild",
 			terrain_mesh if terrain_mesh is ArrayMesh else null,
@@ -1894,6 +1984,7 @@ func _apply_scene(
 			site_id,
 			_water_level
 		)
+		_environment_props.call("set_reduced_motion", _reduced_motion)
 	if _castle_life != null:
 		_castle_life.call(
 			"rebuild",
@@ -2027,6 +2118,9 @@ func _spawn_terrain(mesh: Variant) -> void:
 	# every sunlit slope; castles, towers, walls, roofs, flags, trees and
 	# boulders all still cast crisp 4096 shadows ONTO this surface.
 	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# SDFGI ignores GI_MODE_DISABLED geometry entirely: the terrain must feed
+	# the distance field or every courtyard and slope loses its bounce light.
+	instance.gi_mode = GeometryInstance3D.GI_MODE_STATIC
 	add_child(instance)
 	_chunk_instances.append(instance)
 
@@ -2080,7 +2174,9 @@ func _spawn_chunks(chunks: Variant) -> void:
 			instance.visibility_range_end_margin = 0.0
 			instance.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 			instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-			instance.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+			# SDFGI only voxelises static-GI geometry; the castle chunks are the
+			# main bounce source, so they must never stay GI_MODE_DISABLED.
+			instance.gi_mode = GeometryInstance3D.GI_MODE_STATIC
 			add_child(instance)
 			_chunk_instances.append(instance)
 			_masonry_instances.append(instance)
@@ -2499,6 +2595,12 @@ func _set_photo_mode(enabled: bool) -> void:
 			_commission_panel.visible = _commission_was_visible
 		if _camera != null:
 			_camera.fov = _default_fov
+		# Diorama DOF is a photo-mode-only lens: turn it and its toggle off so
+		# gameplay and the next photo session start with a sharp frame.
+		if _dof_active or (_photo_mode != null and bool(_photo_mode.call("is_dof_enabled"))):
+			if _photo_mode != null:
+				_photo_mode.call("set_dof_enabled", false)
+			_on_photo_dof_toggled(false)
 		# Keep the chosen sun time: the scene stays photogenic after exiting.
 
 
@@ -2509,6 +2611,35 @@ func _on_photo_sun_time_changed(hour: float) -> void:
 func _on_photo_fov_changed(fov: float) -> void:
 	if _camera != null:
 		_camera.fov = fov
+
+
+## Opt-in diorama DOF: a subtle tilt-shift miniature blur that scales with the
+## orbit distance so the effect reads the same at every zoom. Off by default.
+func _on_photo_dof_toggled(enabled: bool) -> void:
+	_dof_active = enabled
+	if _camera_attributes == null:
+		return
+	_camera_attributes.dof_blur_far_enabled = enabled
+	_camera_attributes.dof_blur_near_enabled = enabled
+	if not enabled:
+		return
+	_camera_attributes.dof_blur_amount = 0.08
+	var dist := 92.0
+	if _camera != null:
+		dist = maxf(float(_camera.call("get_view_distance")), 1.0)
+	_update_dof_distances(dist)
+
+
+## Keep the miniature focus band locked to the orbit distance: the castle body
+## stays sharp while the foreground ward and the far valley fall softly away.
+func _update_dof_distances(dist: float) -> void:
+	if _camera_attributes == null:
+		return
+	var focus := maxf(dist, 1.0)
+	_camera_attributes.dof_blur_far_distance = focus * 1.35
+	_camera_attributes.dof_blur_far_transition = focus * 0.70
+	_camera_attributes.dof_blur_near_distance = maxf(focus * 0.45, 8.0)
+	_camera_attributes.dof_blur_near_transition = focus * 0.30
 
 
 func _on_photo_capture_requested() -> void:
