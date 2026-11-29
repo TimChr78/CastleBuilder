@@ -323,6 +323,8 @@ impl SiteTerrain {
             }
         }
 
+        smooth_terrain_normals(&mut mesh.normals, res);
+
         for iz in 0..res - 1 {
             for ix in 0..res - 1 {
                 let a = (iz * res + ix) as i32;
@@ -337,6 +339,77 @@ impl SiteTerrain {
 
         mesh
     }
+}
+
+/// Number of deterministic 3x3 Gaussian passes applied to the terrain mesh
+/// normals. Two passes are enough to iron out the 2 m heightfield triangle
+/// creases (the corrugated "comb" streaks along a carved ditch) without
+/// visibly softening real landform changes or the map-edge silhouette.
+const TERRAIN_NORMAL_SMOOTHING_PASSES: usize = 2;
+
+/// Only vertices this upright count as smooth ground; anything steeper is a
+/// cliff face and keeps its crisp, faceted normals so granite stays sharp.
+const TERRAIN_SMOOTH_NORMAL_MIN_Y: f32 = 0.52;
+/// A neighbour must be at least this upright to contribute to a smoothed
+/// normal, which stops the blur from bleeding across a cliff edge.
+const TERRAIN_SMOOTH_NEIGHBOUR_MIN_Y: f32 = 0.45;
+
+/// Blend each non-cliff terrain normal with its 8-connected neighbours using a
+/// 3x3 Gaussian kernel (centre 4, edges 2, corners 1), then renormalise.
+///
+/// Positions and the baked colours are untouched: this only replaces the
+/// shading normals, so the heightfield geometry and every layout/placement
+/// test stays bit-identical. `libm::sqrt` keeps the result identical on every
+/// platform. Edge and corner samples clamp to the grid, so the border normals
+/// stay well defined.
+fn smooth_terrain_normals(normals: &mut [[f32; 3]], res: usize) {
+    let mut current = normals.to_vec();
+    let mut next = current.clone();
+    for _ in 0..TERRAIN_NORMAL_SMOOTHING_PASSES {
+        for iz in 0..res {
+            for ix in 0..res {
+                let index = iz * res + ix;
+                let normal = current[index];
+                if normal[1] <= TERRAIN_SMOOTH_NORMAL_MIN_Y {
+                    // Cliff face: leave the crisp grid normal alone.
+                    next[index] = normal;
+                    continue;
+                }
+                let mut sum = [normal[0] * 4.0f32, normal[1] * 4.0f32, normal[2] * 4.0f32];
+                let mut weight = 4.0f32;
+                for dz in -1i64..=1 {
+                    for dx in -1i64..=1 {
+                        if dx == 0 && dz == 0 {
+                            continue;
+                        }
+                        let sample_x = (ix as i64 + dx).clamp(0, res as i64 - 1) as usize;
+                        let sample_z = (iz as i64 + dz).clamp(0, res as i64 - 1) as usize;
+                        let neighbour = current[sample_z * res + sample_x];
+                        if neighbour[1] <= TERRAIN_SMOOTH_NEIGHBOUR_MIN_Y {
+                            continue;
+                        }
+                        let w = if dx != 0 && dz != 0 { 1.0f32 } else { 2.0f32 };
+                        sum[0] += neighbour[0] * w;
+                        sum[1] += neighbour[1] * w;
+                        sum[2] += neighbour[2] * w;
+                        weight += w;
+                    }
+                }
+                let len = sqrt((sum[0] * sum[0] + sum[1] * sum[1] + sum[2] * sum[2]) as f64) as f32;
+                next[index] = if len <= f32::EPSILON {
+                    [0.0, 1.0, 0.0]
+                } else {
+                    [
+                        (sum[0] / weight) / len,
+                        (sum[1] / weight) / len,
+                        (sum[2] / weight) / len,
+                    ]
+                };
+            }
+        }
+        std::mem::swap(&mut current, &mut next);
+    }
+    normals.copy_from_slice(&current);
 }
 
 impl Default for SiteTerrain {

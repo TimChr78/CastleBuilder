@@ -535,16 +535,26 @@ void fragment() {
 	albedo = mix(albedo, scree, clamp(scree_mask, 0.0, 1.0));
 	albedo = mix(albedo, bedrock, bedrock_mask);
 
-	// --- Phase 14B: mossy turf & heather pockets on the crag mound --------
+	// Deep fracture crevices on steep bedrock: the triplanar high-frequency
+	// field cuts shadowed joints that read as real fissures in the granite.
+	float cliff_fracture = smoothstep(0.46, 0.80, tri_high) * bedrock_mask;
+	cliff_fracture *= smoothstep(0.45, 0.90, slope);
+	cliff_fracture = max(cliff_fracture, rock_joint * bedrock_mask);
+	albedo *= 1.0 - cliff_fracture * 0.30 * crevice_ao_strength;
+
+	// --- Phase 14B/15B/16B: mossy turf & heather pockets on the crag ------
 	// The exposed Bohus bedrock mound used to read as bare dark grey dirt on
-	// its mid-slope flanks. Weave broader organic patches of dark mossy turf
-	// and heather/soil across the crag so the island slope reads as rocky
-	// Nordic crag with living grass pockets.
-	// Phase 15B: widen the organic weave across the whole crag apron. Roughly
-	// half of the exposed grey granite now carries mossy turf and earthy
-	// heather, so Bohus's island reads as a lush, lived-in Nordic crag instead
-	// of a bare dark charcoal slope.
-	float crag_band = smoothstep(0.16, 0.26, slope) * (1.0 - smoothstep(0.62, 0.72, slope));
+	// its mid-slope flanks. Broader organic patches of rich Nordic moss-green
+	// and warm earthy heather are woven across roughly half of the exposed crag
+	// apron, above the shore, so Bohus's island reads as a lush, lived-in
+	// Nordic crag instead of a flat charcoal slope.
+	// Phase 16B: this weave is applied AFTER the cliff_fracture darkening so the
+	// green moss pockets keep their colour instead of being crushed back into
+	// dark charcoal by the fracture occlusion.
+	float crag_band = smoothstep(0.16, 0.26, slope) * (1.0 - smoothstep(0.72, 0.78, slope));
+	// Keep the shoreline rock dark and bare: the living crag turf only starts
+	// a couple of metres above the site's water level.
+	crag_band *= smoothstep(shore_height + 2.0, shore_height + 3.2, wp.y);
 	if (crag_band > 0.001) {
 		float crag_weave = fbm2(wp.xz * 0.14 + vec2(4.1, 8.7));
 		float crag_soil = fbm2(wp.xz * 0.42 + vec2(9.7, 3.4));
@@ -552,23 +562,17 @@ void fragment() {
 		// irregular organic patches rather than a smooth gradient wash.
 		float crag_field = crag_weave * 0.68 + crag_soil * 0.32;
 		float crag_patch = smoothstep(0.28, 0.60, crag_field) * crag_band * bedrock_mask;
-		vec3 crag_turf = mix(
-			moss_color.rgb * rock_tint.rgb * 0.86,
-			heather_color.rgb * grass_tint.rgb * (0.86 + 0.24 * crag_soil),
-			smoothstep(0.30, 0.82, crag_soil)
-		);
+		// Rich Nordic moss-green against warm earthy heather rather than the old
+		// near-charcoal moss tone, so the crag ground reads unmistakably green.
+		vec3 crag_moss = grass_lush.rgb * 0.92;
+		vec3 crag_heather = mix(grass_dry.rgb * 0.78, heather_color.rgb, 0.5);
+		vec3 crag_turf = mix(crag_moss, crag_heather, smoothstep(0.30, 0.82, crag_soil));
 		crag_turf *= 0.88 + 0.24 * crag_weave;
-		// Autumn turns these pockets into muted olive-umber stubble.
+		// Autumn turns these pockets into warm olive-umber stubble.
 		crag_turf = mix(crag_turf, vec3(0.16, 0.13, 0.06), autumn_warmth * 0.60);
-		albedo = mix(albedo, crag_turf, clamp(crag_patch * 0.82, 0.0, 1.0));
+		float crag_cover = smoothstep(0.24, 0.58, crag_patch) * 0.78;
+		albedo = mix(albedo, crag_turf, clamp(crag_cover, 0.0, 1.0));
 	}
-
-	// Deep fracture crevices on steep bedrock: the triplanar high-frequency
-	// field cuts shadowed joints that read as real fissures in the granite.
-	float cliff_fracture = smoothstep(0.46, 0.80, tri_high) * bedrock_mask;
-	cliff_fracture *= smoothstep(0.45, 0.90, slope);
-	cliff_fracture = max(cliff_fracture, rock_joint * bedrock_mask);
-	albedo *= 1.0 - cliff_fracture * 0.30 * crevice_ao_strength;
 
 	// Damp shoreline: darken and desaturate ground near the site's water level,
 	// and read the submerged lakebed as wet pebbles/sediment.

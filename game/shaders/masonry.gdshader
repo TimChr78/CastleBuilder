@@ -265,11 +265,13 @@ vec3 weathered_stone(vec3 albedo, vec3 wp, vec3 wn, float fresh_lift, out float 
 	// Phase 15B: broad low-frequency warm/cool stone tonal drift (~14 m spans).
 	// At Hero distance a long Bohus curtain wall used to flatten into one
 	// uniform grey sheet; these gentle ratio tints keep the stone alive.
+	// Phase 16B: doubled to a readable ±10% macro drift so the long 108 m
+	// curtain walls carry rich organic warm/cool weathering at Hero distance.
 	float stone_drift = fbm3(wp * 0.07 + vec3(2.7, 5.9, 1.3));
 	float drift_warm = smoothstep(0.38, 0.72, stone_drift);
-	albedo = mix(albedo, albedo * vec3(1.09, 1.03, 0.90), drift_warm * 0.30);
+	albedo = mix(albedo, albedo * vec3(1.18, 1.10, 0.90), drift_warm * 0.55);
 	float drift_cool = smoothstep(0.38, 0.72, 1.0 - stone_drift);
-	albedo = mix(albedo, albedo * vec3(0.92, 0.97, 1.07), drift_cool * 0.26);
+	albedo = mix(albedo, albedo * vec3(0.84, 0.92, 1.14), drift_cool * 0.52);
 
 	// Subtle warm mossy-grass bounce where the wall meets the meadow, so the
 	// base feels grounded into the turf instead of floating on it.
@@ -285,10 +287,12 @@ vec3 weathered_stone(vec3 albedo, vec3 wp, vec3 wn, float fresh_lift, out float 
 	// Phase 15B: additional macro rain-wash on near-vertical Hero curtain
 	// walls. Fast in XZ and slow in Y, so the wash runs straight down the
 	// face instead of smearing into horizontal bands.
+	// Phase 16B: doubled contrast (0.76 floor) so the vertical wash reads
+	// clearly even at 108 m Hero distance.
 	float rain = smoothstep(
 		0.45, 0.82, fbm2(vec2((wp.x + wp.z) * 0.42, wp.y * 0.08))
 	);
-	albedo *= mix(1.0, 0.88, rain * (1.0 - abs(wn.y)) * 0.65);
+	albedo *= mix(1.0, 0.76, rain * (1.0 - abs(wn.y)) * 0.75);
 
 	// Damp dirt band at the foot of the wall, strongest where the wall meets
 	// soil. This is the band that stops the base reading like a clean CAD solid.
@@ -1171,28 +1175,35 @@ void fragment() {
 #endif
 	}
 
-	// --- Phase 15B: matte paved M2 Baltic wall-walk ---------------------
+	// --- Phase 15B/16B: crisp grey flagstone M2 Baltic wall-walk ---------
 	// The parapet deck between the merlons used to shade as glossy smooth
-	// orange-red brick because it is the same material seen from above. It now
-	// reads as warm weathered terracotta-stone paving flagstones with crisp
-	// joints: matte, tactile and clearly a walked surface.
+	// orange-red brick (and later as flat salmon-pink plaster). It now reads
+	// as cool weathered grey paving stone laid as staggered flagstone courses
+	// with crisp dark mortar grooves: matte, tactile and unmistakably a
+	// hand-laid walked surface.
 	if (walk_pave > 0.001) {
 		vec3 wpave = v_world_pos;
-		vec2 fuv = wpave.xz * ASHLAR_TEX_SCALE * 1.6;
+		// Staggered courses: alternate rows shift half a flagstone so the deck
+		// reads as real hand-laid paving rather than a tiled grid.
+		vec2 fuv = wpave.xz * 1.15;
+		float pave_row = floor(fuv.y);
+		fuv.x += mod(pave_row, 2.0) * 0.5;
 		vec2 fcell = floor(fuv);
 		float joint_px = max(fwidth(fuv.x), fwidth(fuv.y));
 		vec2 fedge = min(fract(fuv), 1.0 - fract(fuv));
-		float flag_joint = 1.0 - smoothstep(
-			0.0, 0.035 + joint_px, min(fedge.x, fedge.y)
-		);
+		float joint = 1.0 - smoothstep(0.0, 0.06 + joint_px, min(fedge.x, fedge.y));
+		// Average the crisp grooves away once they fall below a pixel so the
+		// wall-walk never shimmers at distance.
+		joint *= 1.0 - smoothstep(0.30, 0.75, joint_px);
 		float flag_id = hash21(fcell + vec2(7.3, 11.9));
 		float flag_grain = fbm3(vec3(wpave.x * 1.7, wpave.z * 1.7, 3.1));
-		vec3 pave = vec3(0.32, 0.24, 0.19) * (0.84 + 0.30 * flag_id);
-		pave *= 0.88 + 0.24 * flag_grain;
-		pave = mix(pave, vec3(0.16, 0.125, 0.10), flag_joint * 0.62);
+		// Cool weathered paving stone with per-flagstone tone (0.86..1.14).
+		vec3 pave = vec3(0.22, 0.22, 0.20) * (0.86 + 0.28 * flag_id);
+		pave *= 0.94 + 0.12 * flag_grain;
+		pave *= mix(0.48, 1.0, joint);
 		ALBEDO = mix(ALBEDO, pave, walk_pave);
 		ROUGHNESS = mix(ROUGHNESS, 0.88, walk_pave);
-		SPECULAR = mix(SPECULAR, 0.20, walk_pave);
+		SPECULAR = mix(SPECULAR, 0.18, walk_pave);
 	}
 
 	// --- Winter frost / snow caps (M3.2 + Phase 8A) -------------------

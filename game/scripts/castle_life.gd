@@ -138,13 +138,21 @@ func _apply_stone_textures() -> void:
 		mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 		mat.normal_enabled = true
 		mat.normal_texture = normal_tex
-		mat.normal_scale = 0.65
+		mat.normal_scale = 0.55
 		# The ashlar detail map carries its mortar joints in the green channel;
 		# feeding it through AO carves those joints dark into the stone.
 		mat.ao_enabled = true
 		mat.ao_texture = detail_tex
 		mat.ao_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_GREEN
-		mat.ao_light_affect = 0.55
+		mat.ao_light_affect = 0.42
+	if _coping_material != null:
+		# Phase 16A: the merlon coping caps are single small monolithic
+		# 0.6 m carved stones. The coursed ashlar AO map is a brick/block
+		# mortar grid, so at cap scale it sliced a dark groove straight
+		# across the top of every cap. Drop AO entirely and keep only a
+		# whisper of the hand-dressed stone relief.
+		_coping_material.ao_enabled = false
+		_coping_material.normal_scale = 0.14
 	if _limestone_material != null:
 		# Ground the old glaring light grey-white merlons down to a weathered
 		# warm-grey limestone that sits with the sandstone rather than glowing.
@@ -160,12 +168,11 @@ func _apply_stone_textures() -> void:
 		_coping_material.albedo_color = Color(0.50, 0.48, 0.44)
 		_coping_material.roughness = 0.92
 	if _plinth_material != null:
-		# Phase 15A: tighter world-space courses and a lighter AO bite so the
-		# Headland plinth reads as the same masonry course as the tower above
-		# it, with no oversized dark joints at the base.
+		# Phase 15A: tighter world-space courses so the Headland plinth reads
+		# as the same masonry course as the tower above it. Phase 16A: the
+		# plinth keeps the full coursed relief and AO like the rest of the
+		# stonework (the old lighter AO bite is gone).
 		_plinth_material.uv1_scale = Vector3(0.28, 0.28, 0.28)
-		_plinth_material.ao_light_affect = 0.38
-		_plinth_material.normal_scale = 0.50
 
 
 func _process(delta: float) -> void:
