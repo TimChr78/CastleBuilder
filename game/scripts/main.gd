@@ -389,14 +389,15 @@ func _apply_site_look(site_id: String) -> void:
 			water_shallow = Color(0.05, 0.17, 0.26)
 			water_deep = Color(0.02, 0.08, 0.16)
 			water_foam = Color(0.78, 0.84, 0.84)
-			# Phase 18A: tighten the Headland panorama to a 115 m cascade so
+			# Phase 19A: tighten the Headland panorama to a 115 m cascade so
 			# the 0.055 / 0.16 / 0.40 splits concentrate nearly all shadow
-			# resolution on the rolling hillside. The 0.32 blur keeps the
-			# evergreen canopy shadows crisp and clean instead of smearing
-			# them into soft 20 m dark bands across the foreground ditch.
+			# resolution on the rolling hillside. Blur drops to 0.25 for
+			# genuinely crisp edges with zero smear on the slopes, and the
+			# 1.45 bias gives a clean self-shadow margin so sloped faces do
+			# not band against themselves.
 			_site_shadow_max_distance = 115.0
-			_site_shadow_blur = 0.32
-			_site_shadow_normal_bias = 1.35
+			_site_shadow_blur = 0.25
+			_site_shadow_normal_bias = 1.45
 			_site_shadow_split_1 = 0.055
 			_site_shadow_split_2 = 0.16
 			_site_shadow_split_3 = 0.40
@@ -719,11 +720,13 @@ func _apply_sun_time(hour: float) -> void:
 	# rake while the clamp keeps the key safely above the horizon.
 	if _visual_season == "autumn":
 		elevation = maxf(elevation - 5.0, 10.0)
-	# Phase 18A: the Headland's rolling coastal hillside needs crisp, shorter
-	# tree shadows, so lift its key by 11 degrees (clamped to 56) while every
-	# other site keeps its exact existing elevation.
+	# Phase 19A: the Headland's rolling coastal hillside needs crisp, shorter
+	# tree shadows, so lift its key by 20 degrees (clamped to 58). The 15.4 h
+	# startup then rides ~51 deg above the horizon, keeping every shadow
+	# shorter than the tree that casts it and killing the stretched dark
+	# bands across the foreground ditch. Other sites keep their elevation.
 	if _active_site_id == "coastal_headland":
-		elevation = minf(elevation + 11.0, 56.0)
+		elevation = minf(elevation + 20.0, 58.0)
 	var azimuth := lerpf(10.0, 120.0, t)
 	_sun.rotation_degrees = Vector3(-elevation, azimuth, 0.0)
 

@@ -777,6 +777,9 @@ void fragment() {
 	// Phase 18B: lift the shadowed meadow sky-fill so shaded Headland
 	// foreground turf never crushes into near-black pools; sunlit highlights
 	// stay unchanged.
-	EMISSION = albedo * sky_fill * mix(0.24, 0.62, smoothstep(0.20, 0.80, grass_mask));
+	// Phase 19B: lift shadowed meadow turf to a natural, readable ~35-38%
+	// forest-shaded green (up from ~18% near-black) while cliffs keep
+	// grass_mask == 0 and stay crisp and sunlit.
+	EMISSION = albedo * sky_fill * mix(0.26, 1.05, smoothstep(0.20, 0.80, grass_mask));
 #endif
 }

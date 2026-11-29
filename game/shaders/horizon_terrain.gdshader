@@ -95,6 +95,21 @@ void fragment() {
 	albedo = mix(albedo, albedo * vec3(1.20, 1.08, 0.68), dry * 0.46);
 	albedo = mix(albedo, albedo * vec3(0.68, 0.94, 0.68), mossy * 0.44);
 
+	// Phase 19B: very-low-frequency macro landscape field (~180 m features)
+	// that is NEVER band-limited by the pixel footprint. It carves the distant
+	// hills into broad dark Nordic pine-forest belts against open sunlit
+	// pasture clearings, and raises cool grey granite ridge outcrops on the
+	// steeper flanks. Without it the far countryside reads as one uniform
+	// sheet in Summer and Autumn, and as a flat white wall in Winter.
+	float macro_land = fbm2(wp.xz * 0.0055 + vec2(5.1, 13.7));
+	float macro_forest = smoothstep(0.42, 0.72, macro_land);
+	float macro_pasture = smoothstep(0.44, 0.78, 1.0 - macro_land);
+	float ridge_rock = smoothstep(0.08, 0.24, 1.0 - n.y)
+		* smoothstep(0.38, 0.70, fbm2(wp.xz * 0.022 + vec2(17.0, 2.3)));
+	albedo = mix(albedo, albedo * vec3(0.48, 0.60, 0.48), macro_forest * 0.55);
+	albedo = mix(albedo, albedo * vec3(1.16, 1.10, 0.82), macro_pasture * 0.40);
+	albedo = mix(albedo, vec3(0.24, 0.26, 0.27), ridge_rock * 0.70);
+
 	// Subtle grey-mossy hilltops: higher ground loses saturation toward a cool
 	// granite-moss tone while keeping its luminance, so ridges read sculptural
 	// rather than glowing bright green from the plan view.
@@ -160,6 +175,12 @@ void fragment() {
 			snow_up * snow_alt * (0.68 + 0.32 * snow_field) * snow_cover,
 			0.0, 1.0
 		);
+		// Phase 19B: break the flat white plateau — dark Nordic pine belts and
+		// steep exposed slate ridge slopes poke cleanly through the snow
+		// blanket so the Winter distance reads as dramatic snow-covered ridges
+		// rather than one continuous white wall.
+		snow *= 1.0 - ridge_rock * 0.65;
+		snow *= mix(1.0, 0.62, max(woodland, macro_forest) * 0.55);
 		// Desaturate the underlying valley albedo before laying snow so no
 		// faint green tint bleeds through the Winter distant hills.
 		albedo = mix(albedo, vec3(dot(albedo, vec3(0.2126, 0.7152, 0.0722))), snow_cover * 0.75);

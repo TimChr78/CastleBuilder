@@ -151,8 +151,11 @@ func _apply_stone_textures() -> void:
 		# mortar grid, so at cap scale it sliced a dark groove straight
 		# across the top of every cap. Drop AO entirely and keep only a
 		# whisper of the hand-dressed stone relief.
+		# Phase 19A: raise the relief a touch so broad coping tops and
+		# walkway caps show dressed-stone texture. AO stays off so the M2
+		# merlon caps remain 100% free of "+" mortar seams.
 		_coping_material.ao_enabled = false
-		_coping_material.normal_scale = 0.14
+		_coping_material.normal_scale = 0.26
 	if _limestone_material != null:
 		# Ground the old glaring light grey-white merlons down to a weathered
 		# warm-grey limestone that sits with the sandstone rather than glowing.
@@ -171,7 +174,9 @@ func _apply_stone_textures() -> void:
 	if _coping_material != null:
 		# Phase 15A: warmer weathered grey coping so kerbs, pier caps and the
 		# basin walls sit in the same limestone family as the merlons.
-		_coping_material.albedo_color = Color(0.50, 0.48, 0.44)
+		# Phase 19A: ground it ~20% darker so the Bohus coping ledges and the
+		# broad walkway caps stop glaring bright cream at Hero distance.
+		_coping_material.albedo_color = Color(0.40, 0.39, 0.36)
 		_coping_material.roughness = 0.92
 	if _plinth_material != null:
 		# Phase 15A: tighter world-space courses so the Headland plinth reads
@@ -2715,22 +2720,24 @@ func _add_curtain_wall_coping(elements: Array) -> void:
 		add_child(root)
 		_detail_nodes.append(root)
 
-		# Dressed-stone coping ledge: bottom flush with the wall top, projecting
-		# 0.18 m past the exterior face (flush with the inner face).
+		# Phase 19A: dressed-stone coping ledge, now 0.26 m tall and projecting
+		# a bolder 0.22 m past the exterior face (inner face flush), so it
+		# throws a clear architectural shadow line even at 108 m Hero distance.
 		var coping_mesh := BoxMesh.new()
-		coping_mesh.size = Vector3(length, 0.22, thickness + 0.18)
+		coping_mesh.size = Vector3(length, 0.26, thickness + 0.22)
 		_add_mesh_instance(
 			root, coping_mesh, _coping_material,
-			Vector3(0.0, base_y + height + 0.11, 0.09), "Coping", true
+			Vector3(0.0, base_y + height + 0.13, 0.11), "Coping", true
 		)
 
-		# Slim string course banding tall curtain walls at 68% of their height.
+		# Slightly deeper 0.22 m string course banding tall curtain walls at 68%
+		# of their height, projecting 0.15 m outward for a legible shadow line.
 		if height >= 6.0:
 			var band_mesh := BoxMesh.new()
-			band_mesh.size = Vector3(length, 0.16, thickness + 0.10)
+			band_mesh.size = Vector3(length, 0.22, thickness + 0.15)
 			_add_mesh_instance(
 				root, band_mesh, _coping_material,
-				Vector3(0.0, base_y + height * 0.68, 0.05), "StringCourse", true
+				Vector3(0.0, base_y + height * 0.68, 0.075), "StringCourse", true
 			)
 		coping_index += 1
 
@@ -3444,7 +3451,7 @@ func _ensure_materials() -> void:
 		# Phase 15A grounds the old dark cool-grey Bohus granite to the same
 		# limestone family as the merlon caps and kerbs, so the basin no longer
 		# reads as a cool dark patch against the warm masonry palette.
-		_coping_material = _make_material(Color(0.50, 0.48, 0.44), 0.92, 0.0)
+		_coping_material = _make_material(Color(0.40, 0.39, 0.36), 0.92, 0.0)
 	if _limestone_material == null:
 		_limestone_material = _make_material(LIMESTONE, 0.92, 0.0)
 	if _cloth_material == null:

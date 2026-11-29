@@ -173,16 +173,24 @@ void fragment() {
 	// crisp dark line underneath, which is what makes the slabs read as stacked
 	// overhangs rather than a smooth painted cone.
 	albedo *= mix(0.62, 1.0, smoothstep(-0.35, 0.20, n.y));
+	// Phase 19B: blend the lower, outward-facing edges of each slab subtly
+	// darker so the outcrops visually root into the granite hillside instead
+	// of floating as separate pale blocks.
+	albedo *= mix(0.84, 1.0, smoothstep(-0.10, 0.45, n.y));
 
 	// Winter snow on flat cliff ledges and slab tops: thick crisp white snow
 	// shelves catch on every upward-facing ledge of the outcrop.
 	float snow_mask = 0.0;
 	if (snow_cover > 0.001) {
-		// Phase 18B: world-space noise breaks up the sharp geometric snow edge
-		// so winter drifts settle organically over the faceted crag instead of
-		// tracing the low-poly facet boundaries.
-		float snow_noise = fbm2(wp.xz * 0.48 + vec2(3.7, 9.1));
-		snow_mask = clamp(smoothstep(0.36, 0.76, n.y + (snow_noise - 0.5) * 0.28) * snow_cover * 0.94, 0.0, 1.0);
+		// Phase 19B: a flat slab top has n.y == 1.0, so the old slope test
+		// snowed 100% of every top into stark white "marshmallow" discs. A
+		// multiplicative windswept patch mask now holds snow on ~55-70% of
+		// upward-facing tops while weathered granite pokes through around the
+		// edges and in hollows.
+		float snow_patch = smoothstep(0.24, 0.66, fbm2(wp.xz * 0.34 + vec2(3.7, 9.1)));
+		float snow_edge = fbm2(wp.xz * 1.15 + vec2(11.3, 4.2));
+		float snow_up = smoothstep(0.46, 0.82, n.y + (snow_edge - 0.5) * 0.20);
+		snow_mask = clamp(snow_up * mix(0.18, 1.0, snow_patch) * snow_cover * 0.90, 0.0, 1.0);
 		albedo = mix(albedo, vec3(0.90, 0.93, 0.97), snow_mask);
 	}
 
