@@ -13,10 +13,12 @@ shader_type sky;
 uniform vec4 sky_top_color : source_color = vec4(0.32, 0.56, 0.88, 1.0);
 uniform vec4 sky_horizon_color : source_color = vec4(0.84, 0.88, 0.92, 1.0);
 uniform vec4 sun_color : source_color = vec4(1.0, 0.90, 0.72, 1.0);
-uniform float cloud_coverage : hint_range(0.0, 1.0) = 0.54;
+// Phase 23A: 40% coverage leaves clean deep-blue sky between billowing
+// golden-hour cumulus cloudbanks instead of a 70% flat knitted blanket.
+uniform float cloud_coverage : hint_range(0.0, 1.0) = 0.40;
 uniform float cloud_softness : hint_range(0.02, 0.50) = 0.22;
 uniform float cloud_shadow_strength : hint_range(0.0, 1.0) = 0.78;
-uniform float atmosphere_glow : hint_range(0.0, 1.0) = 0.55;
+uniform float atmosphere_glow : hint_range(0.0, 1.0) = 0.78;
 
 float hash12(vec2 p) {
 	vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -95,14 +97,16 @@ void sky() {
 		vec2 sun_off = normalize(sun_dir.xz + vec2(1e-4, 0.0)) * 0.22;
 		float d_sun = cumulus_density(dome_uv + sun_off, cloud_coverage, cloud_softness);
 		float d_up = cumulus_density(dome_uv * 0.96, cloud_coverage, cloud_softness);
-		float lit = clamp(1.0 - (d_sun - d_main) * 1.65 - d_main * 0.28 * cloud_shadow_strength, 0.0, 1.0);
+		float lit = clamp(1.0 - (d_sun - d_main) * 2.1 - d_main * 0.36 * cloud_shadow_strength, 0.0, 1.0);
 		// Brighter crown at top of puffs, darker flat base underneath.
 		float crown = smoothstep(0.15, 0.85, clamp(lit + (d_main - d_up) * 0.9, 0.0, 1.0));
 
 		// Respect seasonal palette: warm golden-cream in Summer/Autumn, crisp
 		// cool silver-white in Winter when sky_top_color/sun_color cool down.
-		vec3 lit_col = mix(vec3(1.08, 0.96, 0.84), sun_color.rgb * 1.06, 0.45);
-		vec3 shade_col = mix(sky_top_color.rgb * 0.72, vec3(0.46, 0.48, 0.54), 0.58);
+		// Phase 23A: dramatic 3D light-vs-shadow separation. Every cumulus puff
+		// has a warm cream-gold sunlit crown and a cool grey-slate shadowed base.
+		vec3 lit_col = mix(vec3(1.18, 0.94, 0.72), sun_color.rgb * 1.12, 0.50);
+		vec3 shade_col = mix(sky_top_color.rgb * 0.55, vec3(0.32, 0.36, 0.44), 0.65);
 		vec3 cloud_col = mix(shade_col, lit_col, crown);
 		// Silver-gold rim on thin sun-facing cloud edges.
 		float rim = pow(sun_dot, 5.0) * (1.0 - density * 0.65) * 0.45 * atmosphere_glow;

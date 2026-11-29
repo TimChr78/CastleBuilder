@@ -84,6 +84,11 @@ var _timber_dark_material: StandardMaterial3D
 var _gold_material: StandardMaterial3D
 var _stone_material: StandardMaterial3D
 var _coping_material: StandardMaterial3D
+## Phase 23B: Bohus's broad curtain-wall copings are local granite. They used
+## the fine-grained dressed-limestone coping material, which turned the whole
+## foreground wall-top into a flat beige slab. This dedicated material binds the
+## authored granite PBR triple so the wall-tops read as chiselled speckled stone.
+var _bohus_coping_material: StandardMaterial3D
 var _limestone_material: StandardMaterial3D
 var _cloth_material: StandardMaterial3D
 var _iron_material: StandardMaterial3D
@@ -214,38 +219,51 @@ func _apply_pbr_textures() -> void:
 		return
 	var limestone_normal: Variant = _textures.get("pbr_limestone_normal", null)
 	var limestone_rough: Variant = _textures.get("pbr_limestone_roughness", null)
-	# Dressed-ashlar limestone: every merlon body, walkway cap, kerb and basin
-	# wall now carries real chiselled stone instead of a grey tint.
-	for mat in [_limestone_material, _coping_material]:
-		if mat == null:
-			continue
-		mat.albedo_texture = limestone_albedo
-		mat.normal_texture = limestone_normal
-		mat.roughness_texture = limestone_rough
-		mat.roughness = 1.0
-		mat.normal_scale = 0.72
-		mat.normal_enabled = true
+	# Dressed-ashlar limestone: every merlon body and walkway cap carries real
+	# chiselled stone instead of a grey tint.
+	if _limestone_material != null:
+		_limestone_material.albedo_texture = limestone_albedo
+		_limestone_material.normal_texture = limestone_normal
+		_limestone_material.roughness_texture = limestone_rough
+		_limestone_material.roughness = 1.0
+		_limestone_material.normal_scale = 0.72
+		_limestone_material.normal_enabled = true
 		# The authored normal map already carries the surface relief, so the
 		# coursed-ashlar AO map is switched off to avoid a "+" mortar cross.
-		mat.ao_enabled = false
-		mat.uv1_scale = Vector3(0.45, 0.45, 0.45)
-		mat.uv1_triplanar = true
-		mat.uv1_world_triplanar = true
-		mat.uv1_triplanar_sharpness = 12.0
-		mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
-	if _limestone_material != null:
+		_limestone_material.ao_enabled = false
+		_limestone_material.uv1_scale = Vector3(0.45, 0.45, 0.45)
+		_limestone_material.uv1_triplanar = true
+		_limestone_material.uv1_world_triplanar = true
+		_limestone_material.uv1_triplanar_sharpness = 12.0
+		_limestone_material.texture_filter = (
+			BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+		)
 		# Warm neutral dress so the limestone sits with the sandstone rather
 		# than turning the albedo map's own tone grey-violet.
 		_limestone_material.albedo_color = Color(0.86, 0.84, 0.80)
 	if _coping_material != null:
-		# Coping ledges take a slightly deeper weathered tint so the horizontal
-		# ledges separate from the vertical merlon faces under one sun.
-		# Phase 22B: push the map scale and relief up so Bohus's broad
-		# foreground coping tops in Towers Summer show unmistakable chiselled
-		# limestone grain instead of a flat tan slab.
-		_coping_material.albedo_color = Color(0.66, 0.64, 0.60)
-		_coping_material.uv1_scale = Vector3(0.62, 0.62, 0.62)
-		_coping_material.normal_scale = 0.95
+		# Merlon caps and trims on the Baltic/Edwardian sites: crisp pitted
+		# dressed limestone with a slightly deeper weathered tint so the
+		# horizontal caps separate from the vertical merlon faces under one sun.
+		# Phase 23B: tighter map scale and stronger relief so every cap shows
+		# unmistakable chiselled grain instead of a flat tan slab.
+		_coping_material.albedo_texture = limestone_albedo
+		_coping_material.normal_texture = limestone_normal
+		_coping_material.roughness_texture = limestone_rough
+		_coping_material.roughness = 1.0
+		_coping_material.normal_scale = 1.15
+		_coping_material.normal_enabled = true
+		_coping_material.ao_enabled = false
+		_coping_material.uv1_scale = Vector3(0.75, 0.75, 0.75)
+		_coping_material.uv1_triplanar = true
+		_coping_material.uv1_world_triplanar = true
+		_coping_material.uv1_triplanar_sharpness = 12.0
+		_coping_material.texture_filter = (
+			BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+		)
+		_coping_material.albedo_color = Color(0.68, 0.66, 0.62)
+	# Phase 23B: Bohus wall-tops are granite, not dressed limestone.
+	_configure_bohus_coping_material()
 	if _plinth_material != null:
 		# Site-matched foundation course: Welsh sandstone at Edwardian sites,
 		# cool Bohus granite at Nordic ones.
@@ -275,8 +293,10 @@ func _apply_pbr_textures() -> void:
 				# Phase 22B: Headland's flared plinths sit under desaturated
 				# weathered grey-buff sandstone walls, so match them instead of
 				# glowing pale cream, with finer courses to suit the flare.
-				_plinth_material.uv1_scale = Vector3(0.42, 0.42, 0.42)
-				_plinth_material.albedo_color = Color(0.74, 0.74, 0.72)
+				# Phase 23B: cool the dress a touch further to grey-buff so the
+				# plinth reads as the same desaturated Welsh stone as the walls.
+				_plinth_material.uv1_scale = Vector3(0.38, 0.38, 0.38)
+				_plinth_material.albedo_color = Color(0.68, 0.68, 0.66)
 			else:
 				_plinth_material.uv1_scale = Vector3(0.30, 0.30, 0.30)
 				_plinth_material.albedo_color = Color(0.86, 0.86, 0.86)
@@ -303,6 +323,44 @@ func _apply_pbr_textures() -> void:
 			_chimney_material.albedo_color = Color(0.95, 0.92, 0.90)
 
 
+## Phase 23B: bind the authored Bohus granite triple to the dedicated curtain
+## wall coping material. Compact 0.32 world-space triplanar scale keeps the
+## speckled granite grain crisp on the broad 0.26 m cap tops instead of
+## stretching one flat beige tone across the whole foreground wall.
+func _configure_bohus_coping_material() -> void:
+	if _bohus_coping_material == null:
+		return
+	var granite_albedo: Variant = _textures.get("pbr_granite_albedo", null)
+	if granite_albedo == null:
+		return
+	_bohus_coping_material.albedo_texture = granite_albedo
+	_bohus_coping_material.normal_texture = _textures.get("pbr_granite_normal", null)
+	_bohus_coping_material.roughness_texture = _textures.get(
+		"pbr_granite_roughness", null
+	)
+	_bohus_coping_material.normal_enabled = true
+	_bohus_coping_material.normal_scale = 1.0
+	_bohus_coping_material.ao_enabled = false
+	_bohus_coping_material.roughness = 1.0
+	_bohus_coping_material.uv1_triplanar = true
+	_bohus_coping_material.uv1_world_triplanar = true
+	_bohus_coping_material.uv1_triplanar_sharpness = 12.0
+	_bohus_coping_material.uv1_scale = Vector3(0.32, 0.32, 0.32)
+	_bohus_coping_material.texture_filter = (
+		BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	)
+	_bohus_coping_material.albedo_color = Color(0.76, 0.76, 0.74)
+
+
+## Phase 23B: the style-specific materials are dropped when `_style_id` changes,
+## so rebuild the granite coping material on demand before the first coping
+## segment is placed.
+func _ensure_bohus_coping_material() -> void:
+	if _bohus_coping_material == null:
+		_bohus_coping_material = _make_material(Color(0.76, 0.76, 0.74), 1.0, 0.0)
+	_configure_bohus_coping_material()
+
+
 func _process(delta: float) -> void:
 	_time += delta
 	if _reduced_motion:
@@ -324,6 +382,7 @@ func rebuild(elements: Array, style_id: String, terrain_mesh: ArrayMesh = null) 
 		_style_id = style_id
 		_plinth_material = null
 		_chimney_material = null
+		_bohus_coping_material = null
 	# A rebuild must preserve the active season: freshly ensured roof materials
 	# start bare, so re-apply the snow/frost state before any caps are built.
 	_apply_roof_season()
@@ -2904,6 +2963,10 @@ func _add_curtain_wall_coping(elements: Array) -> void:
 	var walls := _collect_walls(elements)
 	if walls.is_empty():
 		return
+	# Phase 23B: Bohus wall-tops use the dedicated granite coping material, so
+	# rebuild it if a style switch dropped it.
+	_ensure_bohus_coping_material()
+	var coping_material: Material = _bohus_coping_material
 	# A ring centroid gives every segment a stable outward direction even though
 	# a wall element carries only its start/end line and thickness.
 	var centroid := Vector2.ZERO
@@ -2941,7 +3004,7 @@ func _add_curtain_wall_coping(elements: Array) -> void:
 		var coping_mesh := BoxMesh.new()
 		coping_mesh.size = Vector3(length, 0.26, thickness + 0.22)
 		_add_mesh_instance(
-			root, coping_mesh, _coping_material,
+			root, coping_mesh, coping_material,
 			Vector3(0.0, base_y + height + 0.13, 0.11), "Coping", true
 		)
 
@@ -2951,7 +3014,7 @@ func _add_curtain_wall_coping(elements: Array) -> void:
 			var band_mesh := BoxMesh.new()
 			band_mesh.size = Vector3(length, 0.22, thickness + 0.15)
 			_add_mesh_instance(
-				root, band_mesh, _coping_material,
+				root, band_mesh, coping_material,
 				Vector3(0.0, base_y + height * 0.68, 0.075), "StringCourse", true
 			)
 		coping_index += 1
@@ -3798,6 +3861,11 @@ func _ensure_materials() -> void:
 		# limestone family as the merlon caps and kerbs, so the basin no longer
 		# reads as a cool dark patch against the warm masonry palette.
 		_coping_material = _make_material(Color(0.40, 0.39, 0.36), 0.92, 0.0)
+	if _bohus_coping_material == null:
+		# Phase 23B: Bohus's broad curtain-wall copings are local granite. A
+		# dedicated material keeps the foreground wall-tops chiselled stone
+		# instead of flat beige dressed-limestone slabs.
+		_bohus_coping_material = _make_material(Color(0.76, 0.76, 0.74), 1.0, 0.0)
 	if _limestone_material == null:
 		_limestone_material = _make_material(LIMESTONE, 0.92, 0.0)
 	if _cloth_material == null:

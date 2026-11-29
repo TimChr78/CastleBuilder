@@ -738,17 +738,20 @@ func _apply_sun_time(hour: float) -> void:
 	# 1.0 at midday, falling to 0.0 at the ends of the day.
 	var midday := clampf(1.0 - absf(hour - 13.25) / 7.25, 0.0, 1.0)
 	# Warm golden key through the 15-17 h late afternoon, cooling to a hot
-	# white noon and deepening to amber at dawn and dusk. Phase 22B's 16.2 h
-	# startup rides the golden band of this ramp: sunlit stone, brick and
-	# treetops catch rich golden light while the shade stays cool blue-slate.
+	# white noon and deepening to amber at dawn and dusk. Phase 23B lands the
+	# 16.2 h startup on authentic ~4200 K golden-hour amber rather than a
+	# neutral white-cream, so sunlit stone, brick and treetops glow warm
+	# golden against cool blue-slate shadows.
 	var sun_color := Color(1.0, 0.62, 0.38)
-	sun_color = sun_color.lerp(Color(1.0, 0.90, 0.74), smoothstep(0.0, 0.45, midday))
+	sun_color = sun_color.lerp(Color(1.0, 0.80, 0.56), smoothstep(0.0, 0.45, midday))
 	# Only the true midday peak whitens the key; the golden afternoon holds.
 	sun_color = sun_color.lerp(Color(1.0, 0.95, 0.86), smoothstep(0.72, 0.96, midday))
 	_sun.light_color = sun_color
 	# Loop 17B: push the key to a crisp warm afternoon intensity so the star
 	# bastions and Edwardian towers cast strong, clean sunny-day shadows.
-	_sun.light_energy = lerpf(2.30, 2.65, midday)
+	# Phase 23B: a slightly hotter golden-hour key (2.45..2.75) so the warm
+	# 4200 K light reads confidently on stone while shade stays cool.
+	_sun.light_energy = lerpf(2.45, 2.75, midday)
 
 	# ProceduralSkyMaterial only: PhysicalSkyMaterial's turbidity / rayleigh /
 	# mie fields do not exist here, so the sky is retinted through the colours
@@ -771,10 +774,11 @@ func _apply_sun_time(hour: float) -> void:
 	top_color = graded[2]
 	# Phase 21A: on the Headland the 3.6 km sea ends right at the sky, so pull
 	# the sky horizon itself toward the same cool maritime blue the fog uses.
-	# The water plane's horizon melt is synced to this colour, so the sea
-	# dissolves into the coastal sky with ZERO bright white horizontal bar.
+	# Phase 23B: a crisper, slightly deeper maritime blue-grey (and a stronger
+	# 0.55 blend) gives a clean, natural coastal horizon line where the deep
+	# blue sea meets the sky, with no washed-out white bar.
 	if _active_site_id == "coastal_headland":
-		horizon = horizon.lerp(Color(0.56, 0.66, 0.78), 0.45)
+		horizon = horizon.lerp(Color(0.52, 0.64, 0.78), 0.55)
 	_sun.light_color = sun_color
 	_sun.light_energy *= _season_energy_scale()
 	if _sky_shader_material != null:
@@ -806,7 +810,9 @@ func _apply_sun_time(hour: float) -> void:
 		# blue and halving the density lets the sea melt into the coastal sky.
 		if _active_site_id == "coastal_headland":
 			fog_color = horizon.lerp(Color(0.46, 0.56, 0.68), 0.52)
-			fog_density = 0.0045
+			# Phase 23B: halve the haze again (0.0045 -> 0.0024) so the 3.6 km
+			# sea stays deep blue and crisp out to a clean natural horizon.
+			fog_density = 0.0024
 		_environment.fog_light_color = fog_color
 		_environment.fog_light_energy = 0.95
 		_environment.fog_depth_begin = 320.0
@@ -826,9 +832,12 @@ func _apply_sun_time(hour: float) -> void:
 		_environment.ambient_light_color = Color(0.56, 0.61, 0.67)
 		_environment.ambient_light_energy = lerpf(0.26, 0.34, midday)
 		_environment.tonemap_exposure = lerpf(1.00, 1.06, midday)
-		_environment.volumetric_fog_albedo = horizon.lerp(
-			Color(0.74, 0.81, 0.88), 0.60
-		)
+		# Phase 23B: warm golden valley mist through Summer and Autumn so the
+		# low sun lights the haze itself; Winter cools it to a pale icy slate.
+		if _visual_season == "winter":
+			_environment.volumetric_fog_albedo = Color(0.86, 0.90, 0.96)
+		else:
+			_environment.volumetric_fog_albedo = Color(0.98, 0.88, 0.72)
 
 	# A directional light shines along its local -Z, so +Z points from the scene
 	# toward the sun; the shader's stylised bounce uses the same direction.

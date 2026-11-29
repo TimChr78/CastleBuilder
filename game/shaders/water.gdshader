@@ -229,6 +229,13 @@ void fragment() {
 	float ndv = clamp(dot(n, view_dir), 0.0, 1.0);
 	float fres = pow(1.0 - ndv, 4.2);
 	fres = mix(0.06, 0.54, fres);
+	// Phase 23A: crisp maritime horizon. Very far, nearly edge-on ocean pixels
+	// carry an almost saturated grazing Fresnel term, which washed the whole
+	// distant sea into a pale white bar that merged into the sky. Clamp it
+	// lower with distance so the far water keeps its rich deep sapphire-navy
+	// tone all the way to a crisp, unmistakable sea-to-sky horizon line.
+	float far_sea = smoothstep(140.0, 500.0, cam_dist);
+	fres *= mix(1.0, 0.58, far_sea);
 
 	// Reflected ray: what a mirror at this pixel would look at.
 	vec3 refl = reflect(-view_dir, n);
@@ -256,16 +263,20 @@ void fragment() {
 	vec2 sun_step = sun.xz * (0.16 + 0.30 * (1.0 - clamp(sun.y, 0.0, 1.0)));
 	float r_toward_sun = fbm2(r_uv * 0.68 + r_warp * 1.25 + sun_step);
 	float r_lit = smoothstep(0.86, 0.08, r_toward_sun);
-	vec3 r_lit_col = mix(vec3(1.06, 0.96, 0.84), sun_color * 0.95, 0.30);
-	vec3 r_shade_col = mix(zenith_col * 0.92, vec3(0.44, 0.47, 0.54), 0.55);
+	vec3 r_lit_col = mix(vec3(1.10, 0.98, 0.85), sun_color * 1.00, 0.32);
+	vec3 r_shade_col = mix(zenith_col * 0.92, vec3(0.38, 0.42, 0.50), 0.58);
 	vec3 r_cloud_col = mix(r_shade_col, r_lit_col, r_lit);
-	sky_refl = mix(sky_refl, r_cloud_col, cloud_mask * 0.80);
+	// Phase 23A: stronger reflected-cloud contrast so the mirrored cream-gold
+	// cloudbanks read clearly on the rippled river instead of a faint smudge.
+	sky_refl = mix(sky_refl, r_cloud_col, cloud_mask * 0.88);
 
 	// Soft golden sun-path shimmer: a wide warm wash of the sun's reflection
 	// lying across the ripples, plus a tighter core broken up by the swell.
-	float sun_path = pow(max(dot(refl, sun), 0.0), 40.0);
+	// Phase 23A: the tight core (36th power, 0.72) makes Bohus's river shimmer
+	// richly under golden-hour light.
+	float sun_path = pow(max(dot(refl, sun), 0.0), 36.0);
 	float sun_path_wide = pow(max(dot(refl, sun), 0.0), 6.0);
-	sky_refl += sun_color * (sun_path * 0.55 + sun_path_wide * 0.10);
+	sky_refl += sun_color * (sun_path * 0.72 + sun_path_wide * 0.10);
 
 	// Phase 22A: under a cool, desaturated winter sky the reflection turns
 	// cold dark Nordic steel-blue instead of bright cyan; warm/rich skies

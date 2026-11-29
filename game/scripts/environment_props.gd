@@ -2835,7 +2835,11 @@ func _place_horizon_band(
 		# grove edge so no contour or ribbon can read in plan view.
 		var grove_hit := _grove_falloff(x, z, grove_centres)
 		var grove_jitter := 0.70 + rng.randf() * 0.55
-		var grove_accept := clampf(0.05 + grove_hit * 1.25 * grove_jitter, 0.0, 1.0)
+		# Phase 23B: the lone-tree floor drops from 0.05 to 0.005 so almost no
+		# crown lands outside a grove. The far Bohus plain now reads as dense,
+		# cohesive medieval woodland groves separated by clean open sunlit
+		# pastures instead of an even sprinkle of single lollipop trees.
+		var grove_accept := clampf(0.005 + grove_hit * 1.25 * grove_jitter, 0.0, 1.0)
 		if rng.randf() > grove_accept:
 			continue
 		# Bagaholmen's Göta älv / Nordre älv banks carry the densest stands:
