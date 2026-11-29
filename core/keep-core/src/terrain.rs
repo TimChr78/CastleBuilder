@@ -219,9 +219,9 @@ impl SiteTerrain {
         let x_mm = (x_m as f64 * 1000.0) as i64;
         let z_mm = (z_m as f64 * 1000.0) as i64;
         let dhdx = (self.height_mm(x_mm + e_mm, z_mm) - self.height_mm(x_mm - e_mm, z_mm)) as f32
-            / (2.0 * e_mm as f32 / 1000.0);
+            / (2.0 * e_mm as f32);
         let dhdz = (self.height_mm(x_mm, z_mm + e_mm) - self.height_mm(x_mm, z_mm - e_mm)) as f32
-            / (2.0 * e_mm as f32 / 1000.0);
+            / (2.0 * e_mm as f32);
         let n = [-dhdx, 1.0, -dhdz];
         let len = sqrt((n[0] * n[0] + n[1] * n[1] + n[2] * n[2]) as f64) as f32;
         if len <= f32::EPSILON {

@@ -866,13 +866,10 @@ void fragment() {
 		// terrain normal is ~1000x too steep in XZ. On perfectly flat cells the
 		// difference is zero and n.y stays 1, which is why flat plateau tiles
 		// snowed correctly, but on any sloped ground n.y collapses toward 0.
-		// That is exactly why Bohus's sloped south-east wedge never passed any
-		// slope gate while the flat plateau above it went pure white.
-		// Reconstruct the true geometric normal: the broken normal is
-		// normalize(-1000*gx, 1, -1000*gz), so scaling its y by 1000 restores
-		// the real gradient direction (exact for a uniform 1000x XZ scale).
-		vec3 snow_n = normalize(vec3(n.x, n.y * 1000.0, n.z));
-		float snow_ny = clamp(snow_n.y, 0.0, 1.0);
+		// Phase 49A: keep-core SiteTerrain::normal_at() now produces true
+		// dimensionless m/m slopes (fixed the 1000x mm/m bug), so `n.y` is
+		// already the exact geometric surface up-cosine.
+		float snow_ny = clamp(n.y, 0.0, 1.0);
 		float snow_up = smoothstep(snow_edge - 0.08, snow_edge + 0.18, snow_ny);
 		float snow_alt = smoothstep(shore_height + 0.05, shore_height + 0.30, wp.y);
 		float drift = 0.90 + 0.10 * snow_field;

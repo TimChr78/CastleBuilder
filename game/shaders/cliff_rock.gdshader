@@ -13,8 +13,8 @@
 // darkens and glosses over as wet, water-lapped coastal granite.
 //
 // UV contract: this shader reads world position only; mesh vertex COLOR and the
-// MultiMesh instance COLOR are both treated as sRGB encodings of a granite
-// tint, decoded per renderer so per-instance rock variation works on Forward+.
+// MultiMesh instance COLOR combine into a granite tint with baked crevice
+// shade, decoded per renderer so the tint works on Forward+.
 
 shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
@@ -254,12 +254,13 @@ void fragment() {
 	albedo *= mix(0.48, 1.0, wet_t);
 	float wet = 1.0 - wet_t;
 
-	// Per-instance / per-vertex granite tint. Authored sRGB on both renderers;
-	// Forward+ shades in linear space so decode the multiplier there.
+	// Keep the baked shade legible where wet rock and texture crevices already
+	// lower the albedo. Forward+ shades in linear space.
+	vec3 vertex_tint = mix(vec3(1.0), COLOR.rgb, 0.58);
 #if CURRENT_RENDERER == RENDERER_COMPATIBILITY
-	vec3 tint = COLOR.rgb;
+	vec3 tint = vertex_tint;
 #else
-	vec3 tint = pow(max(COLOR.rgb, vec3(0.0)), vec3(2.2));
+	vec3 tint = pow(max(vertex_tint, vec3(0.0)), vec3(2.2));
 #endif
 	albedo = clamp(albedo * tint, vec3(0.0), vec3(1.0));
 	ALBEDO = albedo;

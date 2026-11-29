@@ -147,6 +147,13 @@ const FOLIAGE_SHADER_PATH := "res://shaders/foliage.gdshader"
 const FOLIAGE_CARD_SHADER_PATH := "res://shaders/foliage_card.gdshader"
 const GRASS_SHADER_PATH := "res://shaders/grass_blade.gdshader"
 const CLIFF_ROCK_SHADER_PATH := "res://shaders/cliff_rock.gdshader"
+const CLIFF_MODEL_PATHS: Array[String] = [
+	"res://assets/models/cliffs/cliff_0.glb",
+	"res://assets/models/cliffs/cliff_1.glb",
+	"res://assets/models/cliffs/cliff_2.glb",
+	"res://assets/models/cliffs/cliff_3.glb",
+	"res://assets/models/cliffs/cliff_4.glb",
+]
 
 # Imported Blender branching tree variants (real-world authored height). Each
 # species ships three deterministic silhouettes that are scattered evenly.
@@ -5062,8 +5069,11 @@ func _ensure_meshes() -> void:
 	if _shrub_mesh == null:
 		_shrub_mesh = _build_wall_shrub_mesh()
 	if _cliff_slab_meshes.is_empty():
-		for variant in range(CLIFF_SLAB_VARIANTS):
-			_cliff_slab_meshes.append(_build_cliff_slab_mesh(variant))
+		for variant in range(CLIFF_MODEL_PATHS.size()):
+			var mesh := _load_glb_mesh(CLIFF_MODEL_PATHS[variant]) as ArrayMesh
+			if mesh == null:
+				mesh = _build_cliff_slab_mesh(variant)
+			_cliff_slab_meshes.append(mesh)
 
 
 ## Sturdy spruce trunk with three angled fork branches (surface 0) beneath a
@@ -5471,8 +5481,6 @@ func _build_tuft_mesh() -> ArrayMesh:
 ##   2: cantilevered stepped shelf (overhanging upper lip)
 ##   3: angular wedge outcrop (chiselled diagonal facet)
 ##   4: broad coastal sea-cliff block (heavy base, broken stepped crest)
-const CLIFF_SLAB_VARIANTS := 5
-
 func _cliff_slab_profile(variant: int) -> Dictionary:
 	match variant:
 		0:
