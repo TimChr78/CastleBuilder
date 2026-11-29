@@ -1279,7 +1279,7 @@ func _scatter_coastal_scrub(
 	if thickets.is_empty():
 		_counts["coastal_scrub"] = 0
 		return
-	var max_per_thicket := 13
+	var max_per_thicket := 19
 	var target := thickets.size() * max_per_thicket
 	var mm := _create_layer("CoastalScrub", _shrub_mesh, null, target, false).multimesh
 	var gorse_olive := Color(0.86, 0.98, 0.72)
@@ -1289,7 +1289,7 @@ func _scatter_coastal_scrub(
 	for entry in thickets:
 		var base: Vector3 = entry["ground"]
 		var normal: Vector3 = entry["normal"]
-		var want := rng.randi_range(9, max_per_thicket)
+		var want := rng.randi_range(13, max_per_thicket)
 		var made := 0
 		for _a in range(want * 16):
 			if made >= want:
@@ -1310,8 +1310,8 @@ func _scatter_coastal_scrub(
 			if _coastal_footpath_distance(planar) < 2.4:
 				continue
 			# Low, wind-pruned coastal scrub: wide cushions, half the height.
-			var width := rng.randf_range(0.65, 1.65)
-			var height := rng.randf_range(0.45, 1.15)
+			var width := rng.randf_range(0.75, 1.85)
+			var height := rng.randf_range(0.75, 1.85) * 0.70
 			var basis := Basis(Vector3.UP, rng.randf_range(0.0, TAU))
 			basis = basis.scaled(Vector3(
 				width * rng.randf_range(0.88, 1.16),
@@ -3059,7 +3059,7 @@ func _scatter_wall_ivy_and_shrubs(
 	var ivy_mm := ivy_layer.multimesh
 	var ivy_capacity := ivy_mm.instance_count
 	var coastal := site_id == "coastal_headland"
-	var shrub_target := 320 if coastal else 75
+	var shrub_target := 465 if coastal else 75
 	var shrub_layer := _create_layer("WallShrubs", _shrub_mesh, null, shrub_target, false)
 	var shrub_mm := shrub_layer.multimesh
 	var castle_centre: Variant = _castle_centre(elements)
@@ -3242,12 +3242,13 @@ func _scatter_wall_ivy_and_shrubs(
 	# Wider coastal belts tuck bronze bracken and heather around the wall feet
 	# and plinths. The remaining shrubs settle where turf meets crag.
 	var shrub_scale_min := 0.75 if coastal else 0.82
-	var shrub_scale_max := 1.65 if coastal else 1.20
+	var shrub_scale_max := 1.85 if coastal else 1.20
 	var shrub_placed := 0
 	var zones := _build_grass_exclusion_zones(elements)
 	if not walls.is_empty() or not towers.is_empty():
-		for _attempt in range(1400 if coastal else 900):
-			if shrub_placed >= shrub_target:
+		var footing_target := 390 if coastal else shrub_target
+		for _attempt in range(1800 if coastal else 900):
+			if shrub_placed >= footing_target:
 				break
 			var on_wall := not walls.is_empty() and (
 				towers.is_empty() or rng.randf() < (0.68 if coastal else 0.58)
@@ -3274,7 +3275,7 @@ func _scatter_wall_ivy_and_shrubs(
 					if rng.randf() > lerpf(0.30, 0.98, smoothstep(0.22, 0.74, drift)):
 						continue
 				var thickness := float(wall.get("thickness", 1.0))
-				var offset := thickness * 0.5 + rng.randf_range(0.16, 1.65 if coastal else 0.74)
+				var offset := thickness * 0.5 + rng.randf_range(0.16, 1.32 if coastal else 0.74)
 				var base_y := lerpf(
 					float(wall.get("start_y", wall.get("base_y", 0.0))),
 					float(wall.get("end_y", wall.get("base_y", 0.0))),
@@ -3424,7 +3425,7 @@ func _scatter_bohus_heath(
 ) -> void:
 	if verts.is_empty() or normals.size() != verts.size():
 		return
-	var shrub_target := 245
+	var shrub_target := 390
 	var tuft_target := shrub_target * 2
 	var shrub_mm := _create_layer(
 		"BohusHeath", _shrub_mesh, null, shrub_target, false
@@ -3447,7 +3448,7 @@ func _scatter_bohus_heath(
 			continue
 		if v.y < water_level + 1.3 or v.y > water_level + 23.0:
 			continue
-		if normals[i].y < 0.37:
+		if normals[i].y < 0.35:
 			continue
 		candidates.append(i)
 
@@ -3460,18 +3461,18 @@ func _scatter_bohus_heath(
 		candidates.resize(candidates.size() - 1)
 		var ground := verts[index]
 		var planar := Vector2(ground.x, ground.z)
-		var drift := _value_noise(planar.x * 0.14, planar.y * 0.14, seed_value)
+		var drift := _value_noise(planar.x * 0.20, planar.y * 0.20, seed_value)
 		var crag := normals[index].y < 0.69
-		if drift < rng.randf_range(0.28, 0.72) - (0.16 if crag else 0.0):
+		if drift < rng.randf_range(0.48, 0.74) - (0.15 if crag else 0.0):
 			continue
 		if _distance_squared_to_segment(planar, path_a, path_b) < 3.0 * 3.0:
 			continue
 		if _is_excluded_margin(planar, zones, 1.1):
 			continue
 
-		var width := rng.randf_range(0.58, 1.46)
+		var width := rng.randf_range(0.75, 1.85)
 		var basis := Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(
-			Vector3(width * 1.12, rng.randf_range(0.24, 0.51), width)
+			Vector3(width * 1.12, rng.randf_range(0.75, 1.85) * 0.45, width)
 		)
 		shrub_mm.set_instance_transform(
 			shrub_placed, Transform3D(basis, ground - Vector3(0.0, 0.05, 0.0))
@@ -3502,64 +3503,65 @@ func _scatter_bohus_heath(
 	_counts["bohus_heath_tufts"] = tuft_placed
 
 
-## Gather small pancake ice plates in the island shallows and beside the jetty.
+## Pack shore-fast plates around the jetty and coves, with broken floes just offshore.
 func _scatter_bohus_ice(verts: PackedVector3Array, water_level: float) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = _site_seed("bohus_bagaholmen") + 197
 	var shore := PackedVector3Array()
 	var jetty := PackedVector3Array()
+	var broken := PackedVector3Array()
 	for point in verts:
 		var depth := water_level - point.y
-		if depth < 0.30 or depth > 2.0 or absf(point.z) > 69.0 or absf(point.x) > 96.0:
+		if depth < 0.28 or depth > 3.6 or absf(point.z) > 69.0 or absf(point.x) > 96.0:
 			continue
 		var planar := Vector2(point.x, point.z)
 		var jetty_local := (planar - Vector2(18.0, 44.0)).rotated(deg_to_rad(18.0))
-		if jetty_local.y > -2.0 and jetty_local.y < 13.0:
-			if absf(jetty_local.x) < 3.6:
+		if jetty_local.y > -3.0 and jetty_local.y < 17.0 and absf(jetty_local.x) < 10.0:
+			if absf(jetty_local.x) < 1.9 or jetty_local.distance_to(Vector2(2.15, 3.1)) < 2.0:
 				continue
-			if absf(jetty_local.x) < 8.5:
-				jetty.append(point)
-				continue
-		shore.append(point)
+			jetty.append(point)
+		elif depth <= 2.35:
+			shore.append(point)
+		else:
+			broken.append(point)
 
 	var material := StandardMaterial3D.new()
 	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	material.albedo_color = Color(0.72, 0.78, 0.85, 0.42)
+	material.albedo_color = Color(0.84, 0.89, 0.94, 0.88)
 	material.vertex_color_use_as_albedo = true
-	material.roughness = 0.28
+	material.roughness = 0.46
 	material.metallic = 0.0
 	material.metallic_specular = 0.28
 	# The transparent water plane must blend before the plates above it.
 	material.render_priority = 1
-	var capacity := 64
+	var capacity := 162
 	_bohus_ice = _create_layer("BohusWinterIce", _build_ice_floe(rng), material, capacity, false, false)
 	var mm := _bohus_ice.multimesh
 	var used: Array[Vector3] = []
-	var pools := [jetty, shore]
-	var cluster_counts := [3, 9]
+	var pools := [jetty, shore, broken]
+	var cluster_counts := [8, 11, 8]
 	for group in range(pools.size()):
 		var pool: PackedVector3Array = pools[group]
 		if pool.is_empty():
 			continue
 		for _cluster in range(cluster_counts[group]):
 			var anchor := pool[rng.randi_range(0, pool.size() - 1)]
-			var radius := rng.randf_range(3.5, 7.0)
+			var radius := rng.randf_range(4.5, 8.0)
 			var candidates := PackedVector3Array()
 			for point in pool:
 				if Vector2(point.x - anchor.x, point.z - anchor.z).length_squared() < radius * radius:
 					candidates.append(point)
-			var target := rng.randi_range(3, 7)
+			var target := 1 if group == 2 else rng.randi_range(6, 8)
 			var placed := 0
 			for _attempt in range(target * 12):
 				if placed >= target or used.size() >= capacity:
 					break
 				var point := candidates[rng.randi_range(0, candidates.size() - 1)]
 				var planar := Vector2(point.x, point.z)
-				var scale_xz := rng.randf_range(0.40, 1.0)
-				var width := 2.4 * scale_xz
+				var width := rng.randf_range(0.8, 1.55 if group == 2 else 3.2)
 				var clear := true
 				for occupied in used:
-					var spacing := (occupied.y + width) * 0.5 + 0.15
+					var spacing := (occupied.y + width) * (0.70 if group == 2 else 0.43)
 					if Vector2(occupied.x, occupied.z).distance_squared_to(planar) < spacing * spacing:
 						clear = false
 						break
@@ -3596,8 +3598,8 @@ func _build_ice_floe(rng: RandomNumberGenerator) -> ArrayMesh:
 		var bottom_a := a * 0.97 - Vector3.UP * 0.032
 		var bottom_b := b * 0.97 - Vector3.UP * 0.032
 		var outward := Vector3(b.z - a.z, 0.0, a.x - b.x).normalized()
-		var frost := Color(0.86, 0.93, 0.97, 0.90)
-		var edge := Color(0.71, 0.84, 0.92, 0.65)
+		var frost := Color(0.94, 0.97, 1.0)
+		var edge := Color(0.79, 0.89, 0.97)
 		var bevel := outward + Vector3.UP
 		_add_outward_tri(st, Vector3.UP * 0.025, top_a, top_b, Vector3.UP, Color.WHITE, frost, frost)
 		_add_outward_tri(st, top_a, a, b, bevel, frost, edge, edge)
@@ -4509,43 +4511,36 @@ func _scatter_horizon_trees(
 	var leaf_rng := RandomNumberGenerator.new()
 	leaf_rng.seed = _site_seed(site_id) + 73
 	var bohus := site_id == "bohus_bagaholmen"
-	var pine_target := 1560
-	var leaf_target := 1092
-	var pine_layer := _create_layer(
-		"HorizonPines", _pine_mesh, null, pine_target + (296 if bohus else 0), true
-	)
-	var leaf_layer := _create_layer(
-		"HorizonBroadleaf", _broadleaf_mesh, null, leaf_target + (184 if bohus else 0), true
-	)
+	var pine_target := 660 if bohus else 1560
+	var leaf_target := 400 if bohus else 1092
+	var pine_layer := _create_layer("HorizonPines", _pine_mesh, null, pine_target, true)
+	var leaf_layer := _create_layer("HorizonBroadleaf", _broadleaf_mesh, null, leaf_target, true)
+	if bohus:
+		_place_bohus_woodland(pine_layer, pine_rng, horizon_points, centre, water_level)
+		_place_bohus_woodland(leaf_layer, leaf_rng, horizon_points, centre, water_level)
+		return
 	# Phase 22B: one shared set of grove centres so pines and broadleaf crowns
 	# interlock into the same natural forested banks and woodland clumps.
 	var grove_centres := _horizon_grove_centres(
-		site_id, centre, _horizon_inner_radius(site_id), seed_value
+		centre, _horizon_inner_radius(site_id), seed_value
 	)
 	_place_horizon_band(
 		pine_layer, pine_target, pine_rng, site_id, water_level, centre,
-		seed_value, grove_centres, horizon_points
+		seed_value, grove_centres
 	)
 	_place_horizon_band(
 		leaf_layer, leaf_target, leaf_rng, site_id, water_level, centre,
-		seed_value, grove_centres, horizon_points
+		seed_value, grove_centres
 	)
-	if bohus:
-		var ridge_rng := RandomNumberGenerator.new()
-		ridge_rng.seed = _site_seed(site_id) + 179
-		var ridges := _bohus_ridge_centres(horizon_points, centre, water_level, ridge_rng)
-		_place_bohus_ridge_trees(pine_layer, ridges, 37, horizon_points, centre, water_level, ridge_rng)
-		_place_bohus_ridge_trees(leaf_layer, ridges, 23, horizon_points, centre, water_level, ridge_rng)
 
 
 ## Phase 22B: deterministic grove centres around the horizon perimeter. The old
 ## sinuous sine-noise threshold painted narrow ribbon bands of trees ("snake"
 ## contours). Instead, 14..18 grove centres are seeded around the ring with a
-## broad radial jitter, and Bagaholmen's groves are anchored onto the wooded
-## riverbanks, so crowns gather into organic woodland clumps with open glades
+## broad radial jitter, so crowns gather into organic woodland clumps with open glades
 ## between them. Each centre stores (x, z, radius).
 func _horizon_grove_centres(
-	site_id: String, centre: Vector2, base_inner: float, seed_value: int
+	centre: Vector2, base_inner: float, seed_value: int
 ) -> Array[Vector3]:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value + 977
@@ -4558,11 +4553,6 @@ func _horizon_grove_centres(
 		var radius := base_inner + rng.randf_range(-10.0, 205.0)
 		var x := centre.x + cos(angle) * radius
 		var z := centre.y + sin(angle) * radius
-		if site_id == "bohus_bagaholmen":
-			# Anchor most groves onto the wooded Göta älv / Nordre älv banks so
-			# the valley reads as continuous forest either side of the water.
-			var side := 1.0 if rng.randf() > 0.5 else -1.0
-			z = -0.12 * x + side * rng.randf_range(26.0, 118.0)
 		centres.append(Vector3(x, z, rng.randf_range(26.0, 62.0)))
 	return centres
 
@@ -4585,12 +4575,10 @@ func _place_horizon_band(
 	water_level: float,
 	centre: Vector2,
 	seed_value: int,
-	grove_centres: Array[Vector3],
-	horizon_points: Array
+	grove_centres: Array[Vector3]
 ) -> void:
 	var mm := layer.multimesh
 	var base_inner := _horizon_inner_radius(site_id)
-	var bohus := site_id == "bohus_bagaholmen"
 	var placed := 0
 	for _i in range(target * 24):
 		if placed >= target:
@@ -4619,18 +4607,14 @@ func _place_horizon_band(
 		# scatter, and this keeps the ±120 m seam continuously covered.
 		if absf(x) < 106.0 and absf(z) < 106.0:
 			continue
-		var height: float
-		if bohus:
-			height = _sample_horizon_surface(Vector2(x, z), centre, horizon_points)
-		else:
-			var radial_t := inverse_lerp(base_inner, HORIZON_OUTER_RADIUS, radius)
-			var t := pow(clampf(radial_t, 0.0, 1.0), 1.0 / 1.35)
-			var ridge := _horizon_fbm3(x, z, seed_value)
-			height = _horizon_terrain_height(x, z, ridge, t, site_id, water_level)
+		var radial_t := inverse_lerp(base_inner, HORIZON_OUTER_RADIUS, radius)
+		var t := pow(clampf(radial_t, 0.0, 1.0), 1.0 / 1.35)
+		var ridge := _horizon_fbm3(x, z, seed_value)
+		var height := _horizon_terrain_height(x, z, ridge, t, site_id, water_level)
 		# Keep every crown clear of the water and the carved river bed.
 		if height <= water_level + 2.2:
 			continue
-		var spot := Vector3(x, height - (0.35 if bohus else 0.0), z)
+		var spot := Vector3(x, height, z)
 		# Phase 22B: natural clustered groves. The old sine-noise threshold
 		# carved narrow sinuous ribbons of trees across the ring; accepting by
 		# smooth radial falloff from 14..18 deterministic grove centres instead
@@ -4639,23 +4623,9 @@ func _place_horizon_band(
 		# grove edge so no contour or ribbon can read in plan view.
 		var grove_hit := _grove_falloff(x, z, grove_centres)
 		var grove_jitter := 0.70 + rng.randf() * 0.55
-		# Phase 23B: the lone-tree floor drops from 0.05 to 0.005 so almost no
-		# crown lands outside a grove. The far Bohus plain now reads as dense,
-		# cohesive medieval woodland groves separated by clean open sunlit
-		# pastures instead of an even sprinkle of single lollipop trees.
 		var grove_accept := clampf(0.005 + grove_hit * 1.25 * grove_jitter, 0.0, 1.0)
 		if rng.randf() > grove_accept:
 			continue
-		# Bagaholmen's Göta älv / Nordre älv banks carry the densest stands:
-		# everything within ~130 m of the channel is thick woodland, thinning
-		# only on the far inland hills, so the valley reads as continuous
-		# forest either side of the water rather than an evenly dusted field.
-		if bohus:
-			var bank := absf(z - (-0.12 * x))
-			if bank < 16.0:
-				continue
-			if rng.randf() > 1.0 - smoothstep(90.0, 240.0, bank) * 0.72:
-				continue
 		# Phase 22B: a wider 0.85..1.90 scale range gives each grove a natural
 		# mix of young saplings and tall mature crowns, so the woodland masses
 		# read as layered forest rather than one flat wall of identical trees.
@@ -4710,58 +4680,47 @@ func _sample_horizon_surface(point: Vector2, centre: Vector2, rows: Array) -> fl
 	return a.y + (b.y - a.y) * offset.cross(ac) / area + (c.y - a.y) * ab.cross(offset) / area
 
 
-## Find one elevated copse site in each of eight sectors around the valley.
-func _bohus_ridge_centres(
-	rows: Array, centre: Vector2, water_level: float, rng: RandomNumberGenerator
-) -> PackedVector2Array:
-	var ridges := PackedVector2Array()
-	for sector in range(8):
-		var best_height := water_level + 6.0
-		var best := Vector2.ZERO
-		for _sample in range(32):
-			var angle := TAU * (float(sector) + rng.randf_range(0.12, 0.88)) / 8.0
-			var point := centre + Vector2.from_angle(angle) * rng.randf_range(163.0, 327.0)
-			if absf(point.y + 0.12 * point.x) < 38.0:
-				continue
-			var height := _sample_horizon_surface(point, centre, rows)
-			if height > best_height:
-				best_height = height
-				best = point
-		if best != Vector2.ZERO:
-			ridges.append(best)
-	return ridges
-
-
-func _place_bohus_ridge_trees(
-	layer: MultiMeshInstance3D, ridges: PackedVector2Array, trees_per_copse: int,
-	rows: Array, centre: Vector2, water_level: float, rng: RandomNumberGenerator
+## Two overlapping belts on each side of the river follow the wooded slopes.
+## Both species share the curved footprints and sample the rendered terrain.
+func _place_bohus_woodland(
+	layer: MultiMeshInstance3D, rng: RandomNumberGenerator, rows: Array,
+	centre: Vector2, water_level: float
 ) -> void:
 	var mm := layer.multimesh
-	var placed := mm.visible_instance_count
-	for ridge in ridges:
-		var axis := (ridge - centre).normalized()
-		var cross := axis.orthogonal()
-		var copse_count := 0
-		for attempt in range(trees_per_copse * 12):
-			if copse_count >= trees_per_copse:
+	var belts := [
+		Vector4(-170.0, -20.0, -138.0, -110.0),
+		Vector4(-48.0, 104.0, -119.0, -143.0),
+		Vector4(-140.0, 12.0, 149.0, 105.0),
+		Vector4(-16.0, 138.0, 109.0, 148.0),
+		# West / left riverbank pine & broadleaf stand framing the river bend.
+		Vector4(-215.0, -108.0, -35.0, 92.0),
+		# Far north-west valley ridge woodland band.
+		Vector4(-255.0, -80.0, -205.0, -148.0),
+	]
+	var target_per_belt := int(mm.instance_count / belts.size())
+	var placed := 0
+	for belt: Vector4 in belts:
+		var belt_count := 0
+		for _attempt in range(target_per_belt * 12):
+			if belt_count >= target_per_belt:
 				break
-			# Two overlapping lobes give the copse an irregular outline and
-			# enough depth for crowns to stack when seen from the island.
-			var lobe := -1.0 if attempt % 2 == 0 else 1.0
-			var jitter := Vector2.from_angle(rng.randf_range(0.0, TAU)) * sqrt(rng.randf())
-			var point := ridge + axis * (jitter.x * 16.0 + lobe * 4.0)
-			point += cross * (jitter.y * 20.0 + lobe * 8.0)
+			var t := rng.randf()
+			var x := lerpf(belt.x, belt.y, t)
+			var z := lerpf(belt.z, belt.w, t) + sin(x * 0.047) * 7.0
+			var half_width := lerpf(9.0, 22.0, sin(t * PI)) + sin(x * 0.12) * 3.0
+			var point := Vector2(x, z + rng.randf_range(-half_width, half_width))
 			var height := _sample_horizon_surface(point, centre, rows)
-			if height < water_level + 5.0:
+			if height < water_level + 4.0:
 				continue
 			var spot := Vector3(point.x, height - 0.35, point.y)
-			var tree_scale := rng.randf_range(0.72, 1.45)
+			var tree_scale := rng.randf_range(0.78, 1.55)
 			mm.set_instance_transform(placed, _transform_at(spot, tree_scale, rng, 0.045))
 			var tint := rng.randf_range(0.84, 1.05)
 			mm.set_instance_color(placed, Color(tint * 0.94, tint, tint * 0.96))
 			placed += 1
-			copse_count += 1
+			belt_count += 1
 	mm.visible_instance_count = placed
+	_counts[String(layer.name)] = placed
 
 
 func _horizon_inner_radius(site_id: String) -> float:
@@ -5959,8 +5918,8 @@ func _build_ivy_patch_mesh() -> ArrayMesh:
 		var root_x := float(shoot - 1) * 0.68
 		var top := rng.randf_range(4.4, 6.0)
 		var previous := Vector3(root_x, 0.02, 0.0)
-		for step in range(6):
-			var t := float(step + 1) / 6.0
+		for step in range(7):
+			var t := 0.10 + 0.90 * pow(float(step) / 6.0, 1.23)
 			var node := Vector3(
 				root_x * (1.0 + 0.62 * t) + rng.randf_range(-0.24, 0.24),
 				top * t,
@@ -5969,11 +5928,11 @@ func _build_ivy_patch_mesh() -> ArrayMesh:
 			_add_ivy_stem(stems, previous, node, lerpf(0.045, 0.012, t), bark)
 			previous = node
 			var side := -1.0 if (step + shoot) % 2 == 0 else 1.0
-			var spread := lerpf(1.0, 0.52, t)
+			var spread := lerpf(1.12, 0.46, t)
 			var centre := node + Vector3(side * 0.25 * spread, -0.10, rng.randf_range(0.03, 0.07))
 			_add_ivy_stem(stems, node, centre, 0.014, bark)
 			_add_ivy_card(leaves, centre, rng.randf_range(0.74, 1.17) * spread, side, rng)
-			if step < 4 or (step == 4 and shoot != 1):
+			if t < 0.67:
 				# Cross the outer sprigs with lower leaves tucked close to the wall.
 				var inner := node + Vector3(-side * 0.23 * spread, -0.46, 0.025)
 				_add_ivy_stem(stems, node, inner, 0.014, bark)

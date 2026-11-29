@@ -127,7 +127,7 @@ float ripple_field(vec2 p, float t) {
 // reconstruction the body below uses for SCREEN_UV: Vulkan Forward+ stores
 // Reversed-Z in [0, 1], OpenGL Compatibility in [-1, 1]. Shared with the
 // screen-space reflection march so both read depth identically.
-float view_linear_depth(vec2 uv, mat4 inv_proj) {
+vec3 view_depth_position(vec2 uv, mat4 inv_proj) {
 	float raw = texture(depth_texture, uv).x;
 #if CURRENT_RENDERER == RENDERER_COMPATIBILITY
 	vec3 ndc = vec3(uv * 2.0 - 1.0, raw * 2.0 - 1.0);
@@ -135,8 +135,11 @@ float view_linear_depth(vec2 uv, mat4 inv_proj) {
 	vec3 ndc = vec3(uv * 2.0 - 1.0, raw);
 #endif
 	vec4 view = inv_proj * vec4(ndc, 1.0);
-	view.xyz /= view.w;
-	return -view.z;
+	return view.xyz / view.w;
+}
+
+float view_linear_depth(vec2 uv, mat4 inv_proj) {
+	return -view_depth_position(uv, inv_proj).z;
 }
 
 void vertex() {
@@ -267,7 +270,8 @@ void fragment() {
 	// Compatibility (OpenGL) renderer stores [-1, 1] and needs the remap.
 	// Phase 38B: the reconstruction now lives in view_linear_depth() so the SSR
 	// march below reads the depth buffer with the exact same maths.
-	float bottom_depth = view_linear_depth(SCREEN_UV, INV_PROJECTION_MATRIX);
+	vec3 bottom_view = view_depth_position(SCREEN_UV, INV_PROJECTION_MATRIX);
+	float bottom_depth = -bottom_view.z;
 	float surface_depth = -VERTEX.z;
 	float water_depth = clamp(bottom_depth - surface_depth, 0.0, 12.0);
 	// Open ocean and river mouths beyond the terrain mesh sample the far clip
@@ -334,36 +338,31 @@ void fragment() {
 	float brash_share = 0.0;
 	vec3 ice_col = vec3(0.0);
 	if (winter_factor > 0.01 && bohus_river) {
-		// Shelter varies along the bank. Coves hold ice farther out than
-		// exposed points, with a depth cutoff that leaves the channel clear.
+		// Approximate the local bank by the plane in the opaque depth buffer.
+		// Measure from the water fragment to that plane's waterline in metres.
+		mat3 view_to_world = mat3(INV_VIEW_MATRIX);
+		vec3 bottom_offset = view_to_world * (bottom_view - VERTEX);
+		vec3 bank_normal = view_to_world * normalize(
+			cross(dFdx(bottom_view), dFdy(bottom_view)) + vec3(0.0, 0.0, 0.000001));
+		float bank_slope = clamp(length(bank_normal.xz) / max(abs(bank_normal.y), 0.01), 0.12, 0.85);
+		float shore_distance = abs(dot(bank_normal, bottom_offset)) /
+			max(length(bank_normal.xz), 0.12 * abs(bank_normal.y));
+
 		vec2 warp = vec2(
 			fbm2(p * 0.12 + vec2(4.7, 9.1)),
 			fbm2(p * 0.12 + vec2(8.3, 1.6))
 		) - 0.5;
 		vec2 bank = p + warp * 7.0;
-		float shelter = smoothstep(0.37, 0.67, fbm2(bank * 0.085 + vec2(8.3, 6.1)));
-		float shelf_depth = mix(0.45, 3.6, shelter);
-		float shore = 1.0 - smoothstep(shelf_depth * 0.28, shelf_depth, d_noisy);
-
-		// Rounded FBM peaks form pancakes with raised rims. Smaller fractured
-		// peaks fill the gaps, fading into a soft grey wash at a distance.
-		vec2 drift = bank - advect * 0.12;
-		vec2 pancake_uv = drift * 0.78 + warp * 2.0;
-		float pancake_field = fbm2(pancake_uv);
-		float detail = 1.0 - smoothstep(0.25, 1.15, length(fwidth(pancake_uv)));
-		float pancake = smoothstep(0.53, 0.64, pancake_field);
-		float rim = pancake * (1.0 - smoothstep(0.64, 0.75, pancake_field));
-		float brash = smoothstep(0.46, 0.71, fbm2(drift * 2.45 + vec2(4.1, 7.3)));
-		float cluster = smoothstep(0.35, 0.64, fbm2(bank * 0.26 + vec2(2.1, 5.9)));
-		float fragments = mix(0.42, max(pancake, brash * 0.64), detail);
-		float bank_ice = shore * mix(0.22, 0.90, cluster) * fragments;
-		ice_mask = bank_ice * winter_factor;
-		brash_share = mix(0.5, brash * (1.0 - pancake), detail);
-		ice_col = mix(vec3(0.44, 0.53, 0.62), vec3(0.74, 0.81, 0.87),
-			mix(0.48, max(rim, brash * 0.52), detail));
-
-		water = mix(water, vec3(0.024, 0.039, 0.059),
-			winter_factor * smoothstep(0.40, 0.94, depth_t) * 0.76);
+		float shelter = fbm2(bank * 0.085 + vec2(8.3, 6.1));
+		float ragged = fbm2(bank * 0.63 + vec2(2.1, 5.9));
+		float shelf_width = mix(2.2, 4.8, smoothstep(0.28, 0.73, shelter * 0.73 + ragged * 0.27));
+		float edge = clamp(fwidth(shore_distance) * 0.65, 0.10, 0.65);
+		float shelf = 1.0 - smoothstep(shelf_width - edge, shelf_width, shore_distance);
+		float shallow = 1.0 - smoothstep(shelf_width * bank_slope, 4.5, -bottom_offset.y);
+		ice_mask = shelf * shallow * winter_factor * step(0.001, water_depth)
+			* step(bottom_depth, 2000.0);
+		brash_share = smoothstep(shelf_width * 0.65, shelf_width, shore_distance);
+		ice_col = vec3(0.84, 0.89, 0.94) * mix(0.92, 1.04, ragged);
 	} else if (winter_factor > 0.01) {
 		// Phase 38B: irregular, broken, feathered ice shelf. Low-frequency
 		// world-space noise swings its width between 0 m (exposed rocky points)
@@ -647,23 +646,9 @@ void fragment() {
 	float refl_mix = mix(fres, max(fres, mix(0.46, 0.32, summer_lake)), ssr_hit * (1.0 - ice_mask));
 	vec3 col = mix(water, sky_refl, refl_mix);
 
-	// Phase 27A: under overcast winter skies, pull saturated cobalt water toward
-	// cold Nordic slate-blue so the river harmonises with the snowy landscape.
-	// Phase 28A: stronger Winter desaturation (0.78) toward a deeper cold Nordic
-	// slate (~#4a5a66), so the Winter river loses its saturated cobalt blue and
-	// sits naturally against the overcast snowy landscape.
-	// Phase 29A: the season weight now takes the max of the sky-chroma guess and
-	// the explicit winter_factor from main.gd, so Winter can never be missed.
-	// Phase 30A: the explicit winter_factor alone drives the Winter slate tint,
-	// so Summer keeps its vibrant Nordic blue-teal instead of desaturating.
-	float w_eff = winter_factor;
-	float winter_col_luma = dot(col, vec3(0.299, 0.587, 0.114));
-	vec3 winter_slate = mix(vec3(winter_col_luma) * vec3(0.76, 0.85, 0.92), vec3(0.068, 0.102, 0.132), 0.38);
-	// Phase 39A: a confirmed reflection suppresses part of the slate tint so
-	// frosted trees, snow cliffs and the pale winter sky mirror cleanly in the
-	// dark open winter channel instead of being flattened into grey slate.
-	float slate_w = w_eff * 0.85 * mix(1.0, 0.55, smoothstep(0.10, 0.60, ssr_hit));
-	col = mix(col, winter_slate, slate_w);
+	// Keep the Winter body dark while retaining grazing sky and scene reflections.
+	vec3 winter_water = mix(vec3(0.014, 0.026, 0.048), sky_refl, refl_mix);
+	col = mix(col, winter_water, winter_factor);
 
 	// Phase 38B: close-range river water keeps its dark Nordic slate-navy body
 	// tone instead of washing out to pale periwinkle under direct sun and the
@@ -745,7 +730,7 @@ void fragment() {
 	// The shelves and floes were resolved before the reflection blend above;
 	// only the final composite lands here, on top of the shoreline foam.
 	if (winter_factor > 0.01) {
-		col = mix(col, ice_col, ice_mask * 0.90);
+		col = mix(col, ice_col, ice_mask * (bohus_river ? 1.0 : 0.90));
 	}
 
 	// Phase 43B: cool maritime depth gradient across the open sea. From the
@@ -800,10 +785,8 @@ void fragment() {
 	ROUGHNESS = mix(ROUGHNESS, 0.20, top_down * 0.35);
 	// Phase 37A: matte snowy ice so frosted floes and shelves read crisply
 	// against the dark reflective Winter river instead of glinting like water.
-	if (bohus_river) {
-		ROUGHNESS = mix(ROUGHNESS, 0.08, winter_factor);
-	}
-	ROUGHNESS = mix(ROUGHNESS, mix(0.78, 0.62, brash_share), ice_mask);
+	ROUGHNESS = mix(ROUGHNESS, 0.07, winter_factor);
+	ROUGHNESS = mix(ROUGHNESS, bohus_river ? 0.46 : mix(0.78, 0.62, brash_share), ice_mask);
 	// Phase 42B: a slightly higher overhead specular floor (0.03 -> 0.10) lets
 	// the wind-ripple micro-glints survive the steep Plan Summer down-look.
 	SPECULAR = mix(0.32, 0.10, top_down);
@@ -812,6 +795,7 @@ void fragment() {
 	// Opaque by 0.35 depth so the stepped underwater terrain mesh edge never
 	// shows through the surface as a hard shelf line.
 	ALPHA = clamp(mix(mix(0.74, 0.90, summer_lake), 1.0, smoothstep(0.0, 0.35, max(depth_t, fres * 0.50))) + foam * 0.14, 0.0, 1.0);
+	ALPHA = mix(ALPHA, 1.0, ice_mask);
 	// Ambient light is disabled below (SDFGI cascade boundaries were painting a
 	// circular dark disc around Bagaholmen), so carry the body colour emissively.
 	EMISSION = mix(col * mix(0.28, 0.18, horizon), sky_color.rgb * 0.94, horizon_mist * 0.92);
