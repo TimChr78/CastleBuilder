@@ -26,6 +26,9 @@ render_mode blend_mix, cull_back, depth_draw_never, ambient_light_disabled, diff
 uniform vec4 shallow_color : source_color = vec4(0.10, 0.28, 0.32, 1.0);
 uniform vec4 deep_color : source_color = vec4(0.05, 0.14, 0.20, 1.0);
 uniform vec4 sky_color : source_color = vec4(0.62, 0.72, 0.86, 1.0);
+uniform bool use_sky_panorama = false;
+uniform sampler2D sky_panorama : source_color, filter_linear, repeat_disable;
+uniform mat3 world_to_sky;
 uniform vec4 foam_color : source_color = vec4(0.84, 0.88, 0.84, 1.0);
 
 // World-space ripple field: a few crossed sine waves, no texture fetches.
@@ -411,39 +414,47 @@ void fragment() {
 	// the surface still reads as moving water.
 	vec3 n_refl = normalize(mix(vec3(0.0, 1.0, 0.0), n, 0.35));
 	vec3 refl = reflect(-view_dir, n_refl);
-	float rup = clamp(refl.y, 0.0, 1.0);
+	vec3 sky_refl;
+	if (use_sky_panorama) {
+		vec3 ray = world_to_sky * refl;
+		vec2 uv = vec2(fract(atan(ray.x, -ray.z) / TAU), acos(clamp(ray.y, -1.0, 1.0)) / PI);
+		sky_refl = texture(sky_panorama, uv).rgb;
+	} else {
+		float rup = clamp(refl.y, 0.0, 1.0);
 
-	// Sky gradient along the reflected ray: the synced horizon colour at the
-	// bottom fading into a cool blue zenith, matching the sky shader's dome.
-	vec3 zenith_col = mix(sky_color.rgb, vec3(0.18, 0.36, 0.66), 0.58);
-	vec3 sky_refl = mix(sky_color.rgb, zenith_col, pow(rup, 0.55));
-	// Phase 24A: push the reflection slightly cooler blue so Summer water never
-	// shifts to muddy brown-grey under warm afternoon sun.
-	sky_refl = mix(sky_refl, sky_refl * vec3(0.76, 0.90, 1.08), 0.55);
+		// Sky gradient along the reflected ray: the synced horizon colour at the
+		// bottom fading into a cool blue zenith, matching the sky shader's dome.
+		vec3 zenith_col = mix(sky_color.rgb, vec3(0.18, 0.36, 0.66), 0.58);
+		sky_refl = mix(sky_color.rgb, zenith_col, pow(rup, 0.55));
+		// Phase 24A: push the reflection slightly cooler blue so Summer water never
+		// shifts to muddy brown-grey under warm afternoon sun.
+		sky_refl = mix(sky_refl, sky_refl * vec3(0.76, 0.90, 1.08), 0.55);
 
-	// Fast procedural cumulus reflection: the same domain-warped FBM deck as
-	// the sky shader, projected onto the reflected ray so the water mirrors
-	// real cream-gold sunlit cloudbanks above the castle instead of reading
-	// as dark flat teal.
-	vec2 r_uv = refl.xz / max(refl.y + 0.18, 0.12);
-	vec2 r_warp = vec2(
-		fbm2(r_uv * 0.42 + vec2(3.1, 1.7)),
-		fbm2(r_uv * 0.42 + vec2(7.7, 5.3))
-	) - 0.5;
-	float r_field = fbm2(r_uv * 0.68 + r_warp * 1.25);
-	float cloud_mask = smoothstep(0.52, 0.80, r_field);
-	cloud_mask *= smoothstep(0.02, 0.22, refl.y);
-	// Self-shadow sample toward the sun, so reflected clouds carry the same
-	// lit crowns and slate bellies as the ones in the sky.
-	vec2 sun_step = sun.xz * (0.16 + 0.30 * (1.0 - clamp(sun.y, 0.0, 1.0)));
-	float r_toward_sun = fbm2(r_uv * 0.68 + r_warp * 1.25 + sun_step);
-	float r_lit = smoothstep(0.86, 0.08, r_toward_sun);
-	vec3 r_lit_col = mix(vec3(1.10, 0.98, 0.85), sun_color * 1.00, 0.32);
-	vec3 r_shade_col = mix(zenith_col * 0.92, vec3(0.38, 0.42, 0.50), 0.58);
-	vec3 r_cloud_col = mix(r_shade_col, r_lit_col, r_lit);
-	// Phase 23A: stronger reflected-cloud contrast so the mirrored cream-gold
-	// cloudbanks read clearly on the rippled river instead of a faint smudge.
-	sky_refl = mix(sky_refl, r_cloud_col, cloud_mask * 0.88);
+		// Fast procedural cumulus reflection: the same domain-warped FBM deck as
+		// the sky shader, projected onto the reflected ray so the water mirrors
+		// real cream-gold sunlit cloudbanks above the castle instead of reading
+		// as dark flat teal.
+		vec2 r_uv = refl.xz / max(refl.y + 0.18, 0.12);
+		vec2 r_warp = vec2(
+			fbm2(r_uv * 0.42 + vec2(3.1, 1.7)),
+			fbm2(r_uv * 0.42 + vec2(7.7, 5.3))
+		) - 0.5;
+		float r_field = fbm2(r_uv * 0.68 + r_warp * 1.25);
+		float cloud_mask = smoothstep(0.52, 0.80, r_field);
+		cloud_mask *= smoothstep(0.02, 0.22, refl.y);
+		// Self-shadow sample toward the sun, so reflected clouds carry the same
+		// lit crowns and slate bellies as the ones in the sky.
+		vec2 sun_step = sun.xz * (0.16 + 0.30 * (1.0 - clamp(sun.y, 0.0, 1.0)));
+		float r_toward_sun = fbm2(r_uv * 0.68 + r_warp * 1.25 + sun_step);
+		float r_lit = smoothstep(0.86, 0.08, r_toward_sun);
+		vec3 r_lit_col = mix(vec3(1.10, 0.98, 0.85), sun_color * 1.00, 0.32);
+		vec3 r_shade_col = mix(zenith_col * 0.92, vec3(0.38, 0.42, 0.50), 0.58);
+		vec3 r_cloud_col = mix(r_shade_col, r_lit_col, r_lit);
+		// Phase 23A: stronger reflected-cloud contrast so the mirrored cream-gold
+		// cloudbanks read clearly on the rippled river instead of a faint smudge.
+		sky_refl = mix(sky_refl, r_cloud_col, cloud_mask * 0.88);
+
+	}
 
 	// Phase 37A: grounded dark shoreline/crag reflection. The Bohus island crag
 	// and the wooded banks stand up into the reflected view, so the mirror right
@@ -453,23 +464,12 @@ void fragment() {
 	float bank_shadow = smoothstep(0.0, 5.2, d_noisy);
 	sky_refl *= mix(0.32, 1.0, bank_shadow);
 
-	// Soft golden sun-path shimmer: a wide warm wash of the sun's reflection
-	// lying across the ripples, plus a tighter core broken up by the swell.
-	// Phase 23A: the tight core (36th power, 0.72) makes Bohus's river shimmer
-	// richly under golden-hour light.
-	// Phase 37A: stronger golden shimmer across the open coastal sea.
-	float sun_path = pow(max(dot(refl, sun), 0.0), 36.0);
-	float sun_path_wide = pow(max(dot(refl, sun), 0.0), 6.0);
-	sky_refl += sun_color * (sun_path * 0.85 + sun_path_wide * 0.10);
-
-	// Phase 22A: under a cool, desaturated winter sky the reflection turns
-	// cold dark Nordic steel-blue instead of bright cyan; warm/rich skies
-	// (autumn amber) keep their full colour. Fresnel stays 0.06..0.54.
-	// Phase 30A: season weight comes ONLY from the explicit winter_factor
-	// uniform (main.gd sets 1.0 in Winter, 0.0 in Summer/Autumn). The old
-	// sky-chroma heuristic fired on the Summer Nordic sky as well, turning the
-	// Summer river into the same slate grey as Winter.
-	sky_refl = mix(sky_refl, sky_refl * vec3(0.62, 0.74, 0.92), winter_factor * 0.80);
+	if (!use_sky_panorama) {
+		float sun_path = pow(max(dot(refl, sun), 0.0), 36.0);
+		float sun_path_wide = pow(max(dot(refl, sun), 0.0), 6.0);
+		sky_refl += sun_color * (sun_path * 0.85 + sun_path_wide * 0.10);
+		sky_refl = mix(sky_refl, sky_refl * vec3(0.62, 0.74, 0.92), winter_factor * 0.80);
+	}
 
 	// --- Phase 38B/39A: screen-space reflections ---------------------------
 	// Water is blend_mix / depth_draw_never, so Forward+'s built-in opaque SSR

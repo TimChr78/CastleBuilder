@@ -47,6 +47,9 @@ Keepwright ships only procedural, self-made, MIT, CC0-1.0, CC-BY-4.0, or AI-gene
 | limestone_dressed_albedo.png | `game/assets/textures/pbr/limestone_dressed_albedo.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
 | sandstone_welsh_albedo.png | `game/assets/textures/pbr/sandstone_welsh_albedo.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
 | slate_roof_albedo.png | `game/assets/textures/pbr/slate_roof_albedo.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
+| sky_autumn_amber.exr | `game/assets/textures/sky_autumn_amber.exr` | TimChr78 | CC0-1.0 | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
+| sky_summer_golden.exr | `game/assets/textures/sky_summer_golden.exr` | TimChr78 | CC0-1.0 | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
+| sky_winter_nordic.exr | `game/assets/textures/sky_winter_nordic.exr` | TimChr78 | CC0-1.0 | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
 
 ### Models
 
@@ -71,6 +74,7 @@ Keepwright ships only procedural, self-made, MIT, CC0-1.0, CC-BY-4.0, or AI-gene
 
 | Licence | Shipped entries |
 | --- | ---: |
+| CC0-1.0 | 3 |
 | self-made | 36 |
 
 Manifest schema version 1.

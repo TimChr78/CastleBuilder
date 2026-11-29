@@ -360,6 +360,36 @@
       "url": "https://github.com/TimChr78/CastleBuilder",
       "shipped": true,
       "ai_generated": false
+    },
+    {
+      "path": "game/assets/textures/sky_summer_golden.exr",
+      "kind": "texture",
+      "source": "Procedural NumPy/Blender OpenEXR physical sky generator (assets-src/generators/generate_hdr_skies.py)",
+      "author": "TimChr78",
+      "licence": "CC0-1.0",
+      "url": "https://github.com/TimChr78/CastleBuilder",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/textures/sky_autumn_amber.exr",
+      "kind": "texture",
+      "source": "Procedural NumPy/Blender OpenEXR physical sky generator (assets-src/generators/generate_hdr_skies.py)",
+      "author": "TimChr78",
+      "licence": "CC0-1.0",
+      "url": "https://github.com/TimChr78/CastleBuilder",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/textures/sky_winter_nordic.exr",
+      "kind": "texture",
+      "source": "Procedural NumPy/Blender OpenEXR physical sky generator (assets-src/generators/generate_hdr_skies.py)",
+      "author": "TimChr78",
+      "licence": "CC0-1.0",
+      "url": "https://github.com/TimChr78/CastleBuilder",
+      "shipped": true,
+      "ai_generated": false
     }
   ]
 }

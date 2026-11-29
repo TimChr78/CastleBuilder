@@ -20,6 +20,12 @@ const WATER_SHADER := preload("res://shaders/water.gdshader")
 ## Painterly cloud sky. Loaded defensively in `_setup_environment()` so a fresh
 ## checkout or a parallel edit still falls back to ProceduralSkyMaterial.
 const SKY_CLOUDS_SHADER_PATH := "res://shaders/sky_clouds.gdshader"
+# Scene-linear equator colors from generate_hdr_skies.py, shared by fog and water.
+const HDR_SKIES := {
+	"summer": ["res://assets/textures/sky_summer_golden.exr", Color(0.64, 0.56, 0.46)],
+	"autumn": ["res://assets/textures/sky_autumn_amber.exr", Color(0.71, 0.50, 0.34)],
+	"winter": ["res://assets/textures/sky_winter_nordic.exr", Color(0.74, 0.66, 0.58)],
+}
 const ORBIT_CAMERA_SCRIPT := preload("res://scripts/orbit_camera.gd")
 const DEBUG_HUD_SCRIPT := preload("res://scripts/debug_hud.gd")
 const CONSTRUCTION_FX_SCRIPT := preload("res://scripts/construction_fx.gd")
@@ -96,6 +102,8 @@ var _coplay_layout_hash := ""
 ## True once the guest has applied its first host snapshot; later resyncs must
 ## not reset the build clock or reframe the guest's camera.
 var _coplay_has_snapshot := false
+var _panorama_sky_material: PanoramaSkyMaterial
+var _hdr_sky_textures: Dictionary[String, Texture2D] = {}
 var _sky_material: ProceduralSkyMaterial
 ## Painterly cloud sky, driven in `_apply_sun_time()`. Null when the shader is
 ## unavailable (fresh checkout / parallel edit), in which case the procedural
@@ -517,12 +525,21 @@ func _configure_water(
 		_water_material.set_shader_parameter("foam_color", foam)
 
 
+func _load_hdr_sky_texture(res_path: String) -> Texture2D:
+	if not _hdr_sky_textures.has(res_path):
+		var texture: Texture2D
+		var path := ProjectSettings.globalize_path(res_path)
+		if FileAccess.file_exists(path):
+			var image := Image.load_from_file(path)
+			if image != null and not image.is_empty():
+				texture = ImageTexture.create_from_image(image)
+		if texture == null and ResourceLoader.exists(res_path, "Texture2D"):
+			texture = ResourceLoader.load(res_path, "Texture2D") as Texture2D
+		_hdr_sky_textures[res_path] = texture
+	return _hdr_sky_textures[res_path]
+
+
 func _setup_environment() -> void:
-	# ProceduralSkyMaterial, not PhysicalSkyMaterial: it renders identically and
-	# crisply in BOTH Forward+ and the OpenGL3 Compatibility renderer, so the
-	# Nordic sky never falls back to a flat gradient on low-end targets.
-	# One shared horizon colour for sky and fog: any drift between the two
-	# would show up as a hard seam where the far hills meet the sky.
 	var horizon := Color(0.68, 0.76, 0.84)
 	var top_color := Color(0.22, 0.40, 0.70)
 	var sun_sky_color := Color(1.0, 0.90, 0.74)
@@ -561,6 +578,14 @@ func _setup_environment() -> void:
 		sky_material.use_debanding = true
 		sky.sky_material = sky_material
 		_sky_material = sky_material
+
+	var summer_texture := _load_hdr_sky_texture(HDR_SKIES["summer"][0])
+	if summer_texture != null:
+		_panorama_sky_material = PanoramaSkyMaterial.new()
+		_panorama_sky_material.panorama = summer_texture
+		_panorama_sky_material.filter = true
+		_panorama_sky_material.energy_multiplier = 1.0
+		sky.sky_material = _panorama_sky_material
 
 	var environment := Environment.new()
 	_environment = environment
@@ -851,7 +876,26 @@ func _apply_sun_time(hour: float) -> void:
 		horizon = horizon.lerp(Color(0.52, 0.64, 0.78), 0.55)
 	_sun.light_color = sun_color
 	_sun.light_energy *= _season_energy_scale()
-	if _sky_shader_material != null:
+	var sky_preset: Array = HDR_SKIES.get(_visual_season, HDR_SKIES["summer"])
+	var panorama: Texture2D
+	if _panorama_sky_material != null:
+		panorama = _load_hdr_sky_texture(sky_preset[0])
+	var hdr_sky := _panorama_sky_material != null and panorama != null
+	if hdr_sky:
+		if _panorama_sky_material.panorama != panorama:
+			_panorama_sky_material.panorama = panorama
+		_environment.sky.sky_material = _panorama_sky_material
+		# The baked disc points along +Z at zero yaw, just like the light.
+		# Keep the panorama level so the horizon meets the terrain at every hour.
+		_environment.sky_rotation = Vector3(0.0, deg_to_rad(azimuth), 0.0)
+		var linear_horizon: Color = sky_preset[1]
+		horizon = linear_horizon.linear_to_srgb()
+	elif _environment != null:
+		_environment.sky_rotation = Vector3.ZERO
+		_environment.sky.sky_material = (
+			_sky_shader_material if _sky_shader_material != null else _sky_material
+		)
+	if not hdr_sky and _sky_shader_material != null:
 		# Painterly cumulus sky: drive its zenith, horizon and sun tints in
 		# lockstep with the fog, so horizon == fog == water sky at every hour.
 		_sky_shader_material.set_shader_parameter("sky_top_color", top_color)
@@ -868,7 +912,7 @@ func _apply_sun_time(hour: float) -> void:
 			"spring":
 				cloud_seed_offset = 7.2
 		_sky_shader_material.set_shader_parameter("cloud_seed_offset", cloud_seed_offset)
-	elif _sky_material != null:
+	elif not hdr_sky and _sky_material != null:
 		# Dawn/dusk violet-blue zenith warming into the crisp Nordic noon blue.
 		_sky_material.sky_top_color = top_color
 		_sky_material.sky_horizon_color = horizon
@@ -893,7 +937,8 @@ func _apply_sun_time(hour: float) -> void:
 		# it a muted maritime blue-slate that is slightly darker than the sky
 		# horizon, so the far water darkens naturally instead of bleaching.
 		if _active_site_id == "coastal_headland":
-			fog_color = horizon.lerp(Color(0.28, 0.40, 0.56), 0.62)
+			if not hdr_sky:
+				fog_color = horizon.lerp(Color(0.28, 0.40, 0.56), 0.62)
 			fog_depth_begin = 950.0
 			fog_depth_end = 4800.0
 			# Ultra-light coastal air: even 0.00055 accumulated into a pale
@@ -901,10 +946,10 @@ func _apply_sun_time(hour: float) -> void:
 			# ocean blue all the way to the sky.
 			fog_density = 0.00035
 		_environment.fog_light_color = fog_color
-		_environment.fog_light_energy = 0.95
+		_environment.fog_light_energy = 1.0 if hdr_sky else 0.95
 		# Phase 35B: a little sun scatter makes the horizon haze glow warmly
 		# toward the sun instead of reading as a flat grey-blue wall.
-		_environment.fog_sun_scatter = 0.28
+		_environment.fog_sun_scatter = 0.0 if hdr_sky else 0.28
 		_environment.fog_depth_begin = fog_depth_begin
 		# Phase 15A: winter's snow-bleached horizon needs roughly 35% less
 		# aerial haze, otherwise the snow-blanketed Nordic hills melt into the
@@ -987,6 +1032,9 @@ func _apply_sun_time(hour: float) -> void:
 			_environment.tonemap_exposure = 0.92
 		else:
 			_environment.tonemap_exposure = lerpf(0.98, 1.02, midday)
+		_environment.ambient_light_sky_contribution = 0.90 if hdr_sky else 0.85
+		_environment.glow_hdr_threshold = 1.60 if hdr_sky else 1.15
+		_environment.glow_bloom = 0.04 if hdr_sky else 0.08
 		# Phase 24B: cool crisp Nordic atmospheric mist so Summer and Winter
 		# read as clear northern air rather than sepia haze. Autumn keeps a
 		# soft neutral warmth, but the golden glow now lives in the sunlight.
@@ -1023,6 +1071,12 @@ func _apply_sun_time(hour: float) -> void:
 			_water_material.set_shader_parameter("sun_dir", sun_dir)
 			_water_material.set_shader_parameter("sun_color", sun_color)
 			_water_material.set_shader_parameter("sky_color", horizon)
+			_water_material.set_shader_parameter("use_sky_panorama", hdr_sky)
+			if hdr_sky:
+				_water_material.set_shader_parameter("sky_panorama", panorama)
+				_water_material.set_shader_parameter(
+					"world_to_sky", Basis.from_euler(_environment.sky_rotation).inverse()
+				)
 			# Phase 29B: winter's bleached, low-sun sea needs its own tone in the
 			# water shader, so the live season drives the shared uniform here.
 			_water_material.set_shader_parameter(
