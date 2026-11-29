@@ -10,6 +10,7 @@ Keepwright ships only procedural, self-made, MIT, CC0-1.0, CC-BY-4.0, or AI-gene
 
 | Asset | Path | Author | Licence | Source |
 | --- | --- | --- | --- | --- |
+| foliage_card.gdshader | `game/shaders/foliage_card.gdshader` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
 | masonry.gdshader | `game/shaders/masonry.gdshader` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
 | masonry_cutaway.gdshader | `game/shaders/masonry_cutaway.gdshader` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
 | terrain.gdshader | `game/shaders/terrain.gdshader` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
@@ -37,6 +38,9 @@ Keepwright ships only procedural, self-made, MIT, CC0-1.0, CC-BY-4.0, or AI-gene
 
 | Asset | Path | Author | Licence | Source |
 | --- | --- | --- | --- | --- |
+| foliage_birch_card.png | `game/assets/textures/foliage_birch_card.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
+| foliage_broadleaf_card.png | `game/assets/textures/foliage_broadleaf_card.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
+| foliage_pine_card.png | `game/assets/textures/foliage_pine_card.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
 | brick_baltic_albedo.png | `game/assets/textures/pbr/brick_baltic_albedo.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
 | cliff_granite_albedo.png | `game/assets/textures/pbr/cliff_granite_albedo.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
 | granite_nordic_albedo.png | `game/assets/textures/pbr/granite_nordic_albedo.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
@@ -44,10 +48,24 @@ Keepwright ships only procedural, self-made, MIT, CC0-1.0, CC-BY-4.0, or AI-gene
 | sandstone_welsh_albedo.png | `game/assets/textures/pbr/sandstone_welsh_albedo.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
 | slate_roof_albedo.png | `game/assets/textures/pbr/slate_roof_albedo.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
 
+### Models
+
+| Asset | Path | Author | Licence | Source |
+| --- | --- | --- | --- | --- |
+| birch_0.glb | `game/assets/models/trees/birch_0.glb` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
+| birch_1.glb | `game/assets/models/trees/birch_1.glb` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
+| birch_2.glb | `game/assets/models/trees/birch_2.glb` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
+| oak_0.glb | `game/assets/models/trees/oak_0.glb` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
+| oak_1.glb | `game/assets/models/trees/oak_1.glb` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
+| oak_2.glb | `game/assets/models/trees/oak_2.glb` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
+| pine_0.glb | `game/assets/models/trees/pine_0.glb` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
+| pine_1.glb | `game/assets/models/trees/pine_1.glb` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
+| pine_2.glb | `game/assets/models/trees/pine_2.glb` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
+
 ## Licence summary
 
 | Licence | Shipped entries |
 | --- | ---: |
-| self-made | 18 |
+| self-made | 31 |
 
 Manifest schema version 1.

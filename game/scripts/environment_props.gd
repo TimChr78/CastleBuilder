@@ -141,8 +141,47 @@ const SHRUB_LEAF_TOP := Color(0.26, 0.44, 0.19)
 # Meadow-green grass/heather blades: a deep shaded root rising to a sunlit
 # olive-green tip. The old yellow-brown card colours read as scattered cubes.
 const FOLIAGE_SHADER_PATH := "res://shaders/foliage.gdshader"
+## Alpha-scissor botanical leaf-card shader used by the imported Blender trees.
+## It owns the per-tree wind sway, colour spread and season uniforms, so every
+## imported crown must use it instead of the procedural foliage fallback.
+const FOLIAGE_CARD_SHADER_PATH := "res://shaders/foliage_card.gdshader"
 const GRASS_SHADER_PATH := "res://shaders/grass_blade.gdshader"
 const CLIFF_ROCK_SHADER_PATH := "res://shaders/cliff_rock.gdshader"
+
+# Imported Blender branching tree variants (real-world authored height). Each
+# species ships three deterministic silhouettes that are scattered evenly.
+const PINE_TREE_PATHS: Array[String] = [
+	"res://assets/models/trees/pine_0.glb",
+	"res://assets/models/trees/pine_1.glb",
+	"res://assets/models/trees/pine_2.glb",
+]
+const BIRCH_TREE_PATHS: Array[String] = [
+	"res://assets/models/trees/birch_0.glb",
+	"res://assets/models/trees/birch_1.glb",
+	"res://assets/models/trees/birch_2.glb",
+]
+const BROADLEAF_TREE_PATHS: Array[String] = [
+	"res://assets/models/trees/oak_0.glb",
+	"res://assets/models/trees/oak_1.glb",
+	"res://assets/models/trees/oak_2.glb",
+]
+# Botanical leaf-card textures painted for the imported crowns.
+const PINE_CARD_TEXTURE := "res://assets/textures/foliage_pine_card.png"
+const BIRCH_CARD_TEXTURE := "res://assets/textures/foliage_birch_card.png"
+const BROADLEAF_CARD_TEXTURE := "res://assets/textures/foliage_broadleaf_card.png"
+# Per-species card tuning: crisp cut-out and a gentle breeze amplitude.
+const PINE_CARD_ALPHA_SCISSOR := 0.36
+const PINE_CARD_WIND := 0.06
+const BIRCH_CARD_ALPHA_SCISSOR := 0.34
+const BIRCH_CARD_WIND := 0.10
+const BROADLEAF_CARD_ALPHA_SCISSOR := 0.35
+const BROADLEAF_CARD_WIND := 0.08
+# The glTF trees are authored at real-world height (pine 12-14 m, oak 9-10 m,
+# birch 8.5-10 m), so these multipliers calibrate them against the old
+# procedural trees and the castle massing: grand, but never castle-dwarfing.
+const PINE_MODEL_SCALE := 0.78
+const BIRCH_MODEL_SCALE := 0.94
+const BROADLEAF_MODEL_SCALE := 0.86
 
 # Phase 38B lush tussock ramp: grounded moss shadow at the root, rich meadow
 # green through the blade, and a sunlit warm olive-gold tip. A few blades also
@@ -164,6 +203,20 @@ var _layer_nodes: Array[Node3D] = []
 var _pine_mesh: ArrayMesh
 var _birch_mesh: ArrayMesh
 var _broadleaf_mesh: ArrayMesh
+## Imported Blender GLB variants, loaded once and shared across every scatter
+## instance. Empty when the assets are missing, in which case the procedural
+## tree meshes above remain the fallback.
+var _pine_meshes: Array[Mesh] = []
+var _birch_meshes: Array[Mesh] = []
+var _broadleaf_meshes: Array[Mesh] = []
+## Shared leaf-card shader materials and species bark materials applied to the
+## imported GLB surfaces (surface 0 = Bark, surface 1 = Foliage).
+var _pine_card_mat: Material
+var _birch_card_mat: Material
+var _broadleaf_card_mat: Material
+var _pine_bark_mat: StandardMaterial3D
+var _birch_bark_mat: StandardMaterial3D
+var _broadleaf_bark_mat: StandardMaterial3D
 var _boulder_mesh: ArrayMesh
 var _tuft_mesh: ArrayMesh
 var _grass_clump_mesh: ArrayMesh
@@ -225,6 +278,25 @@ func set_reduced_motion(enabled: bool) -> void:
 		(_grass_material as ShaderMaterial).set_shader_parameter(
 			"wind_strength", 0.0 if enabled else 0.08
 		)
+	# Still the imported leaf cards too: every species' card material shares the
+	# same `wind_strength` uniform, so reduced motion calms the whole forest.
+	_apply_card_wind(enabled)
+
+
+## Push the authored breeze amplitude (or zero for reduced motion) into all
+## three shared leaf-card materials.
+func _apply_card_wind(reduced: bool) -> void:
+	var materials: Array = [
+		[_pine_card_mat, PINE_CARD_WIND],
+		[_birch_card_mat, BIRCH_CARD_WIND],
+		[_broadleaf_card_mat, BROADLEAF_CARD_WIND],
+	]
+	for entry in materials:
+		var material: Material = entry[0]
+		if material is ShaderMaterial:
+			(material as ShaderMaterial).set_shader_parameter(
+				"wind_strength", 0.0 if reduced else float(entry[1])
+			)
 
 
 ## Live visual season for every procedural layer. Updates the canopy, grass,
@@ -435,9 +507,11 @@ func _scatter_pines(
 	var target := _pine_target(site_id)
 	var min_normal_y := 0.44 if site_id == "bohus_bagaholmen" else 0.52
 	# Each tree mesh carries its own bark + leaf-card surface materials, so the
-	# layer must not override them.
-	var mmi := _create_layer("Pines", _pine_mesh, null, target, true)
-	var mm := mmi.multimesh
+	# layers must not override them. GLB variants scatter evenly across three
+	# MultiMesh layers; the procedural mesh is only the missing-asset fallback.
+	var layers := _create_tree_layers("Pines", _pine_meshes, _pine_mesh, target)
+	var counters := PackedInt32Array()
+	counters.resize(layers.size())
 	var placed := 0
 	var attempts := target * 90
 	for _i in range(attempts):
@@ -485,20 +559,23 @@ func _scatter_pines(
 			continue
 		_tree_spots.append(Vector2(spot.x, spot.z))
 		_tree_ground.append(spot)
-		var scale := rng.randf_range(0.55, 1.65)
+		# Calibrated against the old procedural pines so the real branching
+		# silhouettes tower over the meadow without dwarfing the castle.
+		var scale := PINE_MODEL_SCALE * rng.randf_range(0.94, 1.32)
 		# Phase 44B: coastal woodland groves mix saplings and tall sentinels.
 		if site_id == "coastal_headland":
-			scale = rng.randf_range(0.65, 1.45)
-		var transform := _transform_at(spot, scale, rng, 0.045)
-		mm.set_instance_transform(placed, transform)
-		var tint := Color(
-			rng.randf_range(0.86, 1.08),
-			rng.randf_range(0.92, 1.10),
-			rng.randf_range(0.84, 1.04)
+			scale = PINE_MODEL_SCALE * rng.randf_range(0.86, 1.16)
+		var variant := placed % layers.size()
+		var variant_mm := layers[variant].multimesh
+		var slot := counters[variant]
+		if slot >= variant_mm.instance_count:
+			continue
+		variant_mm.set_instance_transform(
+			slot, _transform_at(spot, scale, rng, 0.045)
 		)
-		mm.set_instance_color(placed, tint)
+		counters[variant] = slot + 1
 		placed += 1
-	mm.visible_instance_count = placed
+	_finish_tree_layers(layers, counters)
 	_counts["pines"] = placed
 
 
@@ -512,8 +589,9 @@ func _scatter_birches(
 ) -> void:
 	var target := _birch_target(site_id)
 	var min_normal_y := 0.50 if site_id == "bohus_bagaholmen" else 0.56
-	var mmi := _create_layer("Birches", _birch_mesh, null, target, true)
-	var mm := mmi.multimesh
+	var layers := _create_tree_layers("Birches", _birch_meshes, _birch_mesh, target)
+	var counters := PackedInt32Array()
+	counters.resize(layers.size())
 	var placed := 0
 	for _i in range(target * 80):
 		if placed >= target:
@@ -562,18 +640,20 @@ func _scatter_birches(
 			continue
 		_tree_spots.append(Vector2(spot.x, spot.z))
 		_tree_ground.append(spot)
-		var scale := rng.randf_range(0.58, 1.50)
+		var scale := BIRCH_MODEL_SCALE * rng.randf_range(0.86, 1.32)
 		if site_id == "coastal_headland":
-			scale = rng.randf_range(0.65, 1.45)
-		mm.set_instance_transform(placed, _transform_at(spot, scale, rng, 0.06))
-		var tint := Color(
-			rng.randf_range(0.92, 1.10),
-			rng.randf_range(0.94, 1.08),
-			rng.randf_range(0.82, 1.02)
+			scale = BIRCH_MODEL_SCALE * rng.randf_range(0.80, 1.15)
+		var variant := placed % layers.size()
+		var variant_mm := layers[variant].multimesh
+		var slot := counters[variant]
+		if slot >= variant_mm.instance_count:
+			continue
+		variant_mm.set_instance_transform(
+			slot, _transform_at(spot, scale, rng, 0.06)
 		)
-		mm.set_instance_color(placed, tint)
+		counters[variant] = slot + 1
 		placed += 1
-	mm.visible_instance_count = placed
+	_finish_tree_layers(layers, counters)
 	_counts["birches"] = placed
 
 
@@ -591,8 +671,11 @@ func _scatter_broadleaf(
 ) -> void:
 	var target := _broadleaf_target(site_id)
 	var min_normal_y := 0.46 if site_id == "bohus_bagaholmen" else 0.54
-	var mmi := _create_layer("Broadleaf", _broadleaf_mesh, null, target, true)
-	var mm := mmi.multimesh
+	var layers := _create_tree_layers(
+		"Broadleaf", _broadleaf_meshes, _broadleaf_mesh, target
+	)
+	var counters := PackedInt32Array()
+	counters.resize(layers.size())
 	var placed := 0
 	for _i in range(target * 90):
 		if placed >= target:
@@ -640,19 +723,25 @@ func _scatter_broadleaf(
 			continue
 		_tree_spots.append(Vector2(spot.x, spot.z))
 		_tree_ground.append(spot)
-		var scale := rng.randf_range(0.55, 1.65)
+		var scale := BROADLEAF_MODEL_SCALE * rng.randf_range(0.86, 1.45)
 		# Coastal shrubs and windswept broadleaf stay low and gnarled.
 		if site_id == "coastal_headland":
-			scale = rng.randf_range(0.65, 1.45) * rng.randf_range(0.55, 0.90)
-		mm.set_instance_transform(placed, _transform_at(spot, scale, rng, 0.07))
-		var tint := Color(
-			rng.randf_range(0.88, 1.10),
-			rng.randf_range(0.92, 1.10),
-			rng.randf_range(0.82, 1.02)
+			scale = (
+				BROADLEAF_MODEL_SCALE
+				* rng.randf_range(0.80, 1.15)
+				* rng.randf_range(0.62, 0.92)
+			)
+		var variant := placed % layers.size()
+		var variant_mm := layers[variant].multimesh
+		var slot := counters[variant]
+		if slot >= variant_mm.instance_count:
+			continue
+		variant_mm.set_instance_transform(
+			slot, _transform_at(spot, scale, rng, 0.07)
 		)
-		mm.set_instance_color(placed, tint)
+		counters[variant] = slot + 1
 		placed += 1
-	mm.visible_instance_count = placed
+	_finish_tree_layers(layers, counters)
 	_counts["broadleaf"] = placed
 
 
@@ -1936,9 +2025,24 @@ func _near_zone(point: Vector2, zones: Array, reach: float) -> bool:
 ## Pull the season-owned materials off the cached scatter meshes. Tree canopies
 ## live on surface 1 of the two-surface tree meshes; ivy and shrubs on surface 0.
 func _capture_season_materials() -> void:
-	_pine_canopy_material = _surface_material(_pine_mesh, 1)
-	_birch_canopy_material = _surface_material(_birch_mesh, 1)
-	_broadleaf_canopy_material = _surface_material(_broadleaf_mesh, 1)
+	# Imported GLB crowns share one leaf-card material per species, so pointing
+	# the season slots straight at them re-tints every variant layer at once.
+	# When no GLB variant loaded, fall back to surface 1 of the procedural tree.
+	var pine_cards := _pine_card_mat != null and not _pine_meshes.is_empty()
+	var birch_cards := _birch_card_mat != null and not _birch_meshes.is_empty()
+	var broadleaf_cards := (
+		_broadleaf_card_mat != null and not _broadleaf_meshes.is_empty()
+	)
+	_pine_canopy_material = (
+		_pine_card_mat if pine_cards else _surface_material(_pine_mesh, 1)
+	)
+	_birch_canopy_material = (
+		_birch_card_mat if birch_cards else _surface_material(_birch_mesh, 1)
+	)
+	_broadleaf_canopy_material = (
+		_broadleaf_card_mat if broadleaf_cards
+		else _surface_material(_broadleaf_mesh, 1)
+	)
 	_ivy_season_material = _surface_material(_ivy_patch_mesh, 0)
 	_shrub_season_material = _surface_material(_shrub_mesh, 0)
 	# The chunked blade carpet shares one live material across every chunk, so
@@ -2062,14 +2166,15 @@ func _apply_material_season(
 
 func _create_layer(
 	layer_name: String,
-	mesh: ArrayMesh,
+	mesh: Mesh,
 	material: Material,
 	capacity: int,
-	cast_shadow: bool
+	cast_shadow: bool,
+	use_colors: bool = true
 ) -> MultiMeshInstance3D:
 	var multimesh := MultiMesh.new()
 	multimesh.transform_format = MultiMesh.TRANSFORM_3D
-	multimesh.use_colors = true
+	multimesh.use_colors = use_colors
 	multimesh.mesh = mesh
 	multimesh.instance_count = maxi(capacity, 0)
 	multimesh.visible_instance_count = 0
@@ -2087,6 +2192,40 @@ func _create_layer(
 	add_child(mmi)
 	_layer_nodes.append(mmi)
 	return mmi
+
+
+## Build one MultiMesh layer per imported GLB variant so each species scatters
+## three distinct branching silhouettes. Imported material colours and vertex
+## colours carry the crown palette, so the layers must not use per-instance
+## colors; the procedural mesh fallback keeps its instance tint stream.
+func _create_tree_layers(
+	base_name: String,
+	variants: Array[Mesh],
+	fallback: ArrayMesh,
+	target: int
+) -> Array[MultiMeshInstance3D]:
+	var layers: Array[MultiMeshInstance3D] = []
+	if variants.is_empty():
+		layers.append(_create_layer(base_name, fallback, null, target, true, true))
+		return layers
+	var per_variant := int(ceil(float(target) / float(variants.size())))
+	for i in range(variants.size()):
+		layers.append(
+			_create_layer(
+				"%s_%d" % [base_name, i], variants[i], null,
+				per_variant, true, false
+			)
+		)
+	return layers
+
+
+## Commit the per-layer visible counts after an even variant scatter.
+func _finish_tree_layers(
+	layers: Array[MultiMeshInstance3D], counters: PackedInt32Array
+) -> void:
+	for i in range(layers.size()):
+		layers[i].multimesh.visible_instance_count = counters[i]
+
 
 
 func _make_material() -> StandardMaterial3D:
@@ -4721,7 +4860,187 @@ func _horizon_color(
 	return color
 
 
+## Load and cache every imported tree variant plus the shared leaf-card and bark
+## materials. Runs once: the meshes are reused by every MultiMesh layer.
+func _ensure_tree_meshes() -> void:
+	if _pine_card_mat == null:
+		_pine_card_mat = _make_card_material(
+			PINE_CARD_TEXTURE, PINE_CARD_ALPHA_SCISSOR, PINE_CARD_WIND
+		)
+	if _birch_card_mat == null:
+		_birch_card_mat = _make_card_material(
+			BIRCH_CARD_TEXTURE, BIRCH_CARD_ALPHA_SCISSOR, BIRCH_CARD_WIND
+		)
+	if _broadleaf_card_mat == null:
+		_broadleaf_card_mat = _make_card_material(
+			BROADLEAF_CARD_TEXTURE, BROADLEAF_CARD_ALPHA_SCISSOR, BROADLEAF_CARD_WIND
+		)
+	if _pine_bark_mat == null:
+		# Rich reddish-brown Scots-pine bark over the grayscale baked vertex AO.
+		_pine_bark_mat = _make_tree_bark_material(Color(0.32, 0.18, 0.11))
+	if _birch_bark_mat == null:
+		# Weathered silvery-grey birch bark; baked dark base & lenticels stay visible.
+		_birch_bark_mat = _make_tree_bark_material(Color(0.68, 0.65, 0.60))
+	if _broadleaf_bark_mat == null:
+		# Rich dark-brown weathered oak/ash bark.
+		_broadleaf_bark_mat = _make_tree_bark_material(Color(0.22, 0.16, 0.11))
+	if _pine_meshes.is_empty():
+		_load_tree_variants(
+			PINE_TREE_PATHS, _pine_bark_mat, _pine_card_mat, _pine_meshes
+		)
+	if _birch_meshes.is_empty():
+		_load_tree_variants(
+			BIRCH_TREE_PATHS, _birch_bark_mat, _birch_card_mat, _birch_meshes
+		)
+	if _broadleaf_meshes.is_empty():
+		_load_tree_variants(
+			BROADLEAF_TREE_PATHS, _broadleaf_bark_mat, _broadleaf_card_mat,
+			_broadleaf_meshes
+		)
+	_apply_card_wind(_reduced_motion)
+
+
+## Import every GLB in `paths` and apply the species bark + foliage materials.
+## A failed load simply leaves fewer variants; an empty list triggers the
+## procedural mesh fallback in `_create_tree_layers`.
+func _load_tree_variants(
+	paths: Array[String],
+	bark: Material,
+	foliage: Material,
+	target: Array[Mesh]
+) -> void:
+	for path in paths:
+		var mesh := _load_glb_mesh(path)
+		if mesh == null:
+			continue
+		_apply_tree_materials(mesh, bark, foliage)
+		target.append(mesh)
+
+
+## Runtime GLB loader that works headlessly and on a fresh checkout before the
+## editor has populated `.godot/imported/`. Parses the file through
+## GLTFDocument, extracts the first tree MeshInstance3D's mesh, frees the
+## temporary scene, and returns the mesh resource (which outlives the scene).
+func _load_glb_mesh(res_path: String) -> Mesh:
+	if not FileAccess.file_exists(res_path):
+		return null
+	var document := GLTFDocument.new()
+	var state := GLTFState.new()
+	var error := document.append_from_file(
+		ProjectSettings.globalize_path(res_path), state
+	)
+	if error != OK:
+		return null
+	var scene := document.generate_scene(state)
+	if scene == null:
+		return null
+	var mesh_instance := _find_tree_mesh_instance(scene)
+	var mesh: Mesh = null
+	if mesh_instance != null:
+		mesh = mesh_instance.mesh
+	scene.free()
+	return mesh
+
+
+## Depth-first search for the GLB's TreeMesh instance, preferring a node whose
+## name says TreeMesh and falling back to any mesh instance in the scene.
+func _find_tree_mesh_instance(root: Node) -> MeshInstance3D:
+	var first: MeshInstance3D = null
+	var stack: Array[Node] = [root]
+	while not stack.is_empty():
+		var node: Node = stack.pop_back()
+		if node is MeshInstance3D:
+			var mesh_instance := node as MeshInstance3D
+			if mesh_instance.mesh != null:
+				if mesh_instance.name.to_lower().contains("tree"):
+					return mesh_instance
+				if first == null:
+					first = mesh_instance
+		for child in node.get_children():
+			stack.append(child)
+	return first
+
+
+## Surface 0 (Bark) receives the matte species bark material; surface 1
+## (Foliage) receives the species leaf-card shader. Surface names are honoured
+## when present so a reordered export can never swap bark and leaves.
+func _apply_tree_materials(mesh: Mesh, bark: Material, foliage: Material) -> void:
+	var array_mesh := mesh as ArrayMesh
+	if array_mesh == null:
+		return
+	var surface_count := array_mesh.get_surface_count()
+	if surface_count == 0:
+		return
+	var bark_at := 0
+	var foliage_at := surface_count - 1
+	for surface in range(surface_count):
+		var label := ""
+		var existing := array_mesh.surface_get_material(surface)
+		if existing != null:
+			label = String(existing.resource_name).to_lower()
+		if label.contains("foliage") or label.contains("leaf"):
+			foliage_at = surface
+		elif (
+			label.contains("bark")
+			or label.contains("trunk")
+			or label.contains("wood")
+		):
+			bark_at = surface
+	array_mesh.surface_set_material(bark_at, bark)
+	if foliage_at != bark_at:
+		array_mesh.surface_set_material(foliage_at, foliage)
+
+
+## Matte species bark: vertex colours carry the baked bark AO and lenticels,
+## while `albedo_color` adds a clean warm/silvery species tint on top.
+func _make_tree_bark_material(tint: Color) -> StandardMaterial3D:
+	var material := StandardMaterial3D.new()
+	material.vertex_color_use_as_albedo = true
+	material.albedo_color = tint
+	material.roughness = 0.94
+	material.metallic = 0.0
+	material.cull_mode = BaseMaterial3D.CULL_BACK
+	return material
+
+
+## Alpha-scissor botanical leaf-card material bound to the imported GLB crowns.
+## Falls back to the procedural leaf-card material only if the shader is absent.
+func _make_card_material(
+	texture_path: String, alpha_scissor: float, wind_strength: float
+) -> Material:
+	var texture := _load_surface_texture(texture_path)
+	if ResourceLoader.exists(FOLIAGE_CARD_SHADER_PATH):
+		var shader := load(FOLIAGE_CARD_SHADER_PATH) as Shader
+		if shader != null:
+			var material := ShaderMaterial.new()
+			material.shader = shader
+			material.set_shader_parameter("leaf_tex", texture)
+			material.set_shader_parameter("alpha_scissor", alpha_scissor)
+			material.set_shader_parameter("wind_strength", wind_strength)
+			material.set_shader_parameter("season_tint", Vector3.ONE)
+			material.set_shader_parameter("snow_cover", 0.0)
+			material.set_shader_parameter("autumn_warmth", 0.0)
+			return material
+	return _make_leaf_card_material(false)
+
+
+## Load a PNG straight from disk so it works before the editor import cache
+## exists, with a ResourceLoader fallback once the texture is imported.
+func _load_surface_texture(res_path: String) -> Texture2D:
+	if not FileAccess.file_exists(res_path):
+		if ResourceLoader.exists(res_path):
+			return ResourceLoader.load(res_path) as Texture2D
+		return null
+	var image := Image.load_from_file(ProjectSettings.globalize_path(res_path))
+	if image != null and not image.is_empty():
+		return ImageTexture.create_from_image(image)
+	if ResourceLoader.exists(res_path):
+		return ResourceLoader.load(res_path) as Texture2D
+	return null
+
+
 func _ensure_meshes() -> void:
+	_ensure_tree_meshes()
 	if _pine_mesh == null:
 		_pine_mesh = _build_pine_mesh()
 	if _birch_mesh == null:
