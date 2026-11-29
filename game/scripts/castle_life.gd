@@ -38,6 +38,9 @@ const EDWARDIAN_CRIMSON := Color(0.76, 0.11, 0.13)  # vivid crimson
 const EDWARDIAN_GOLD := Color(0.96, 0.78, 0.20)  # royal gold
 const EDWARDIAN_TRIM := Color(0.18, 0.08, 0.07)
 const BALTIC_CREAM := Color(0.875, 0.855, 0.804)  # #DFDACD
+## Subtle soot/age multiplier for dressed coping and merlon limestone so ledges
+## and caps read as weathered medieval stone instead of freshly cut cream.
+const WEATHERED_STONE_TINT := Color(0.88, 0.87, 0.84)
 const BALTIC_CRIMSON := Color(0.541, 0.137, 0.137)  # #8A2323
 const BALTIC_FIMBRIATION := Color(0.78, 0.62, 0.28)
 const STONE := Color(0.55, 0.54, 0.50)
@@ -95,6 +98,11 @@ var _coping_material: StandardMaterial3D
 ## foreground wall-top into a flat beige slab. This dedicated material binds the
 ## authored granite PBR triple so the wall-tops read as chiselled speckled stone.
 var _bohus_coping_material: StandardMaterial3D
+## Site-matched masonry for the curtain-wall buttress piers. Reusing the pale
+## limestone coping here turned every pier into a mismatched light strip against
+## the brick/sandstone/granite walls, so the piers get their own weathered
+## material bound to the active site's authored PBR triple.
+var _buttress_material: StandardMaterial3D
 var _limestone_material: StandardMaterial3D
 var _cloth_material: StandardMaterial3D
 var _iron_material: StandardMaterial3D
@@ -193,7 +201,7 @@ func _apply_ashlar_textures() -> void:
 		# hand-dressed stone relief.
 		_limestone_material.ao_enabled = false
 		_limestone_material.normal_scale = 0.18
-		_limestone_material.albedo_color = Color(0.56, 0.53, 0.48)
+		_limestone_material.albedo_color = Color(0.56, 0.53, 0.48) * WEATHERED_STONE_TINT
 		_limestone_material.roughness = 0.92
 		_limestone_material.metallic_specular = 0.24
 	if _coping_material != null:
@@ -201,7 +209,7 @@ func _apply_ashlar_textures() -> void:
 		# basin walls sit in the same limestone family as the merlons.
 		# Phase 19A: ground it ~20% darker so the Bohus coping ledges and the
 		# broad walkway caps stop glaring bright cream at Hero distance.
-		_coping_material.albedo_color = Color(0.40, 0.39, 0.36)
+		_coping_material.albedo_color = Color(0.40, 0.39, 0.36) * WEATHERED_STONE_TINT
 		_coping_material.roughness = 0.92
 	if _plinth_material != null:
 		# Phase 15A: tighter world-space courses so the Headland plinth reads
@@ -246,7 +254,9 @@ func _apply_pbr_textures() -> void:
 		)
 		# Warm neutral dress so the limestone sits with the sandstone rather
 		# than turning the albedo map's own tone grey-violet.
-		_limestone_material.albedo_color = Color(0.86, 0.84, 0.80)
+		_limestone_material.albedo_color = (
+			Color(0.86, 0.84, 0.80) * WEATHERED_STONE_TINT
+		)
 	if _coping_material != null:
 		# Merlon caps and trims on the Baltic/Edwardian sites: crisp pitted
 		# dressed limestone with a slightly deeper weathered tint so the
@@ -267,7 +277,7 @@ func _apply_pbr_textures() -> void:
 		_coping_material.texture_filter = (
 			BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 		)
-		_coping_material.albedo_color = Color(0.68, 0.66, 0.62)
+		_coping_material.albedo_color = Color(0.68, 0.66, 0.62) * WEATHERED_STONE_TINT
 	# Phase 23B: Bohus wall-tops are granite, not dressed limestone.
 	_configure_bohus_coping_material()
 	if _plinth_material != null:
@@ -372,6 +382,56 @@ func _ensure_bohus_coping_material() -> void:
 	_configure_bohus_coping_material()
 
 
+## Site-matched weathered masonry for the curtain-wall buttress piers. Baltic
+## brick, Headland sandstone and Bohus granite each bind their authored PBR
+## triple so every pier reads as the same stone as the wall it braces instead of
+## a pale limestone strip pasted onto the masonry.
+func _ensure_buttress_material() -> void:
+	var prefix := "pbr_limestone"
+	var tint := Color(0.72, 0.70, 0.67)
+	var map_scale := 0.34
+	match _style_id:
+		"baltic_brick":
+			prefix = "pbr_brick"
+			tint = Color(0.82, 0.78, 0.75)
+			map_scale = 0.28
+		"edwardian_welsh":
+			prefix = "pbr_sandstone"
+			# Match the weathered grey-buff sandstone curtain wall + plinth.
+			tint = Color(0.58, 0.60, 0.60)
+			map_scale = 0.52
+		"nordic_granite":
+			prefix = "pbr_granite"
+			# Match the Nordic granite plinth so Bohus piers stay cool grey.
+			tint = Color(0.86, 0.86, 0.86)
+			map_scale = 0.30
+	if _buttress_material == null:
+		_buttress_material = _make_material(tint, 0.94, 0.0)
+	_buttress_material.albedo_color = tint
+	_buttress_material.roughness = 1.0
+	_buttress_material.metallic_specular = 0.26
+	_buttress_material.ao_enabled = false
+	_buttress_material.uv1_triplanar = true
+	_buttress_material.uv1_world_triplanar = true
+	_buttress_material.uv1_scale = Vector3(map_scale, map_scale, map_scale)
+	_buttress_material.uv1_triplanar_sharpness = 12.0
+	_buttress_material.texture_filter = (
+		BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	)
+	var albedo: Variant = _textures.get(prefix + "_albedo", null)
+	if albedo == null:
+		# Binaries may be absent on a bare checkout; the flat weathered tint
+		# above still keeps the piers in the wall's colour family.
+		_buttress_material.albedo_texture = null
+		_buttress_material.normal_enabled = false
+		return
+	_buttress_material.albedo_texture = albedo
+	_buttress_material.normal_texture = _textures.get(prefix + "_normal", null)
+	_buttress_material.roughness_texture = _textures.get(prefix + "_roughness", null)
+	_buttress_material.normal_enabled = true
+	_buttress_material.normal_scale = 0.80
+
+
 func _process(delta: float) -> void:
 	_time += delta
 	if _reduced_motion:
@@ -394,6 +454,7 @@ func rebuild(elements: Array, style_id: String, terrain_mesh: ArrayMesh = null) 
 		_plinth_material = null
 		_chimney_material = null
 		_bohus_coping_material = null
+		_buttress_material = null
 	# A rebuild must preserve the active season: freshly ensured roof materials
 	# start bare, so re-apply the snow/frost state before any caps are built.
 	_apply_roof_season()
@@ -1339,6 +1400,21 @@ func _rib_vertex_color(rib_tint: Color, height_t: float) -> Color:
 	return color.lerp(Color(0.66, 0.80, 0.72), patina)
 
 
+## Meter-scaled planar UV for a flat masonry face, projected down the dominant
+## axis of its normal. Without this a hand-built ArrayMesh (buttresses, plinths,
+## roof shells, rowboat hull) carries no TEX_UV at all, so a normal-mapped
+## StandardMaterial3D renders diagonal smeared streaks across the face.
+func _solid_face_uv(v: Vector3, normal: Vector3) -> Vector2:
+	var ax := absf(normal.x)
+	var ay := absf(normal.y)
+	var az := absf(normal.z)
+	if ay >= ax and ay >= az:
+		return Vector2(v.x, v.z) * 0.5
+	if ax >= az:
+		return Vector2(v.z, v.y) * 0.5
+	return Vector2(v.x, v.y) * 0.5
+
+
 ## Emit a triangle guaranteed to face `outward`. Godot renders clockwise
 ## triangles as front faces, so the right-hand normal (b−a)×(c−a) of a front
 ## face points *into* the solid; swap two vertices whenever it points out. The
@@ -1368,12 +1444,15 @@ func _add_outward_tri(
 		cc = swap_color
 	st.set_color(color)
 	st.set_normal(normal)
+	st.set_uv(_solid_face_uv(a, normal))
 	st.add_vertex(a)
 	st.set_color(cb)
 	st.set_normal(normal)
+	st.set_uv(_solid_face_uv(b, normal))
 	st.add_vertex(b)
 	st.set_color(cc)
 	st.set_normal(normal)
+	st.set_uv(_solid_face_uv(c, normal))
 	st.add_vertex(c)
 
 
@@ -1406,6 +1485,7 @@ func _build_hipped_roof(width: float, depth: float, height: float) -> ArrayMesh:
 		_add_solid_quad(st, b1, b2, r1, r0, interior)  # right slope
 		_add_solid_tri(st, b0, b1, r0, interior)  # back hip
 		_add_solid_tri(st, b3, b2, r1, interior)  # front hip
+	st.generate_tangents()
 	return st.commit()
 
 
@@ -1423,6 +1503,7 @@ func _build_roof_soffit(width: float, depth: float) -> ArrayMesh:
 	var b3 := Vector3(-half_w, 0.0, half_d)
 	_add_outward_tri(st, b0, b1, b2, down, white)
 	_add_outward_tri(st, b0, b2, b3, down, white)
+	st.generate_tangents()
 	return st.commit()
 
 
@@ -1446,6 +1527,17 @@ func _add_solid_quad(
 ) -> void:
 	_add_solid_tri(st, a, b, c, interior)
 	_add_solid_tri(st, a, c, d, interior)
+
+
+## Emit a planar quad with an explicit flat face normal. Hand-built masonry
+## wedges (buttresses) use this so every face keeps a crisp faceted normal and
+## real UVs instead of the approximate centroid normal `_add_solid_quad`
+## derives from an interior point.
+func _add_flat_quad(
+	st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, normal: Vector3
+) -> void:
+	_add_outward_tri(st, a, b, c, normal, Color.WHITE)
+	_add_outward_tri(st, a, c, d, normal, Color.WHITE)
 
 
 # ---------------------------------------------------------------------------
@@ -2885,6 +2977,7 @@ func _build_window_frame_mesh() -> ArrayMesh:
 			Vector3(0.22, 0.20, 0.32),
 			a - PI * 0.5
 		)
+	st.generate_tangents()
 	return st.commit()
 
 
@@ -2894,6 +2987,7 @@ func _build_dormer_frame_mesh() -> ArrayMesh:
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	_append_box(st, Vector3(0.0, -0.48, 0.18), Vector3(0.95, 0.12, 0.30))
 	_append_box(st, Vector3(0.0, 0.0, 0.04), Vector3(0.86, 0.94, 0.14))
+	st.generate_tangents()
 	return st.commit()
 
 
@@ -2903,6 +2997,7 @@ func _build_mullion_cross_mesh(width: float, height: float, depth: float) -> Arr
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	_append_box(st, Vector3.ZERO, Vector3(0.055, height, depth))
 	_append_box(st, Vector3.ZERO, Vector3(width, 0.055, depth))
+	st.generate_tangents()
 	return st.commit()
 
 
@@ -2922,6 +3017,7 @@ func _build_corbel_ring_mesh(radius: float, count: int, phase: float) -> ArrayMe
 			0.0,
 			atan2(dir.x, dir.y)
 		)
+	st.generate_tangents()
 	return st.commit()
 
 
@@ -3108,13 +3204,14 @@ func _add_wall_buttresses(elements: Array) -> void:
 
 	var cap_mesh := BoxMesh.new()
 	cap_mesh.size = Vector3(1.05, 0.16, 0.62)
-	# Phase 20A: on Baltic brick the old pale-grey coping piers read as a light
-	# grey vertical stripe pasted onto the red keep face. Warm the piers to the
-	# same weathered dark-red brick as the flues so they integrate with the wall.
+	# Phase 27B: site-matched piers. Baltic brick, Headland sandstone and Bohus
+	# granite each reuse the wall's own authored PBR masonry so the buttresses
+	# read as the same stone as the curtain wall instead of a pale limestone
+	# strip pasted onto it.
 	var pier_material: Material = _coping_material
-	if _style_id == "baltic_brick":
-		_ensure_chimney_material()
-		pier_material = _chimney_material
+	if _style_id in ["baltic_brick", "edwardian_welsh", "nordic_granite"]:
+		_ensure_buttress_material()
+		pier_material = _buttress_material
 	var index := 0
 	for wall in walls:
 		var length := float(wall["length"])
@@ -3558,6 +3655,7 @@ func _build_round_plinth_mesh(
 			st, bottom_centre, bottom[s], bottom[nxt], Vector3.DOWN,
 			Color(0.90, 0.90, 0.90), Color(0.90, 0.90, 0.90), Color(0.90, 0.90, 0.90)
 		)
+	st.generate_tangents()
 	return st.commit()
 
 
@@ -3624,6 +3722,7 @@ func _build_plinth_mesh(
 	_add_solid_quad(st, b1, b2, t2, t1, interior)
 	_add_solid_quad(st, b2, b3, t3, t2, interior)
 	_add_solid_quad(st, b3, b0, t0, t3, interior)
+	st.generate_tangents()
 	return st.commit()
 
 
@@ -3645,13 +3744,17 @@ func _build_buttress_mesh(
 	var t1 := Vector3(half_w, height, 0.0)
 	var t2 := Vector3(half_w, height, top_depth)
 	var t3 := Vector3(-half_w, height, top_depth)
-	var interior := Vector3(0.0, height * 0.25, maxf(base_depth, top_depth) * 0.22)
-	_add_solid_quad(st, b0, b1, b2, b3, interior)
-	_add_solid_quad(st, t0, t1, t2, t3, interior)
-	_add_solid_quad(st, b0, b1, t1, t0, interior)
-	_add_solid_quad(st, b3, b2, t2, t3, interior)
-	_add_solid_quad(st, b0, b3, t3, t0, interior)
-	_add_solid_quad(st, b1, b2, t2, t1, interior)
+	# Exact flat face normals: the front batter leans between the grounded foot
+	# and the head, so the centroid-derived normal would tilt off the face and
+	# shimmer under the wall's normal-mapped masonry.
+	var front_n := Vector3(0.0, base_depth - top_depth, height + sink).normalized()
+	_add_flat_quad(st, b0, b1, b2, b3, Vector3.DOWN)
+	_add_flat_quad(st, t0, t1, t2, t3, Vector3.UP)
+	_add_flat_quad(st, b0, b1, t1, t0, Vector3(0.0, 0.0, -1.0))
+	_add_flat_quad(st, b3, b2, t2, t3, front_n)
+	_add_flat_quad(st, b0, b3, t3, t0, Vector3(-1.0, 0.0, 0.0))
+	_add_flat_quad(st, b1, b2, t2, t1, Vector3(1.0, 0.0, 0.0))
+	st.generate_tangents()
 	return st.commit()
 
 
@@ -4066,6 +4169,7 @@ func _build_rowboat_hull(length: float, beam: float, depth: float) -> ArrayMesh:
 	var bow: Dictionary = rings[rings.size() - 1]
 	_add_solid_quad(st, stern["br"], stern["bl"], stern["tl"], stern["tr"], interior)
 	_add_solid_quad(st, bow["bl"], bow["br"], bow["tr"], bow["tl"], interior)
+	st.generate_tangents()
 	return st.commit()
 
 

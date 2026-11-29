@@ -303,8 +303,14 @@ void fragment() {
 	// Phase 37A: stronger grazing Fresnel. Open river bends and the coastal sea
 	// now gleam with real sky/cloud mirror colour, while steep down-looks stay
 	// dark and deep because the Fresnel term collapses there.
-	float fres = pow(1.0 - ndv, 3.6);
-	fres = mix(0.08, 0.78, fres);
+	// Phase 39A: the old (1.0 - ndv)^3.6 curve collapsed to ~0.13 at the ~30°
+	// Hero grazing angle, so reflections were effectively invisible. A lower
+	// exponent plus a much higher floor/ceiling makes the river read as a real
+	// mirror of the castle, cliffs and trees at the angles the Hero and Headland
+	// cameras actually use, while the far_sea damping below still keeps the
+	// extreme ocean horizon from turning into a white bar.
+	float fres = pow(1.0 - ndv, 2.3);
+	fres = mix(0.16, 0.86, fres);
 	// Phase 23A: crisp maritime horizon. Very far, nearly edge-on ocean pixels
 	// carry an almost saturated grazing Fresnel term, which washed the whole
 	// distant sea into a pale white bar that merged into the sky.
@@ -316,7 +322,13 @@ void fragment() {
 	fres *= mix(1.0, 0.54, far_sea);
 
 	// Reflected ray: what a mirror at this pixel would look at.
-	vec3 refl = reflect(-view_dir, n);
+	// Phase 39A: the full ripple normal is far too noisy for a mirror ray — a
+	// single shaken normal shreds any distant hit into smeared streaks. The
+	// reflection ray now uses a normal only 35% perturbed toward the animated
+	// ripple field, so the distant castle, domes and cliffs mirror cleanly while
+	// the surface still reads as moving water.
+	vec3 n_refl = normalize(mix(vec3(0.0, 1.0, 0.0), n, 0.35));
+	vec3 refl = reflect(-view_dir, n_refl);
 	float rup = clamp(refl.y, 0.0, 1.0);
 
 	// Sky gradient along the reflected ray: the synced horizon colour at the
@@ -377,47 +389,91 @@ void fragment() {
 	// Summer river into the same slate grey as Winter.
 	sky_refl = mix(sky_refl, sky_refl * vec3(0.62, 0.74, 0.92), winter_factor * 0.80);
 
-	// --- Phase 38B: lightweight screen-space reflections -------------------
+	// --- Phase 38B/39A: screen-space reflections ---------------------------
 	// Water is blend_mix / depth_draw_never, so Forward+'s built-in opaque SSR
-	// pass skips it entirely. A short 14-step view-space march along the
-	// reflected ray compares each step's linear depth against the scene depth
-	// buffer, so castle towers, cliffs and trees mirror in the river and sea;
+	// pass skips it entirely. A view-space march along the reflected ray
+	// compares each step's linear depth against the scene depth buffer, so
+	// castle towers, copper domes, cliffs and trees mirror in the river and sea;
 	// every miss falls straight back to the procedural sky+cloud mirror above.
-	// The step is clipped in front of the camera and to the safe screen inset.
-	vec3 view_n = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
+	//
+	// Phase 39A: the old march was 14 x 0.60 m = only 8.4 m of reach, so from
+	// the Hero and Headland cameras (25..140 m to the castle, cliffs and wooded
+	// banks) the ray NEVER reached anything and reflections never appeared.
+	// The march now steps exponentially (0.85 m growing by 1.17x per step,
+	// reaching ~400 m by step 28) and then binary-refines the last span 4 times
+	// to nail the exact hit point, which removes the stepping/smearing that a
+	// coarse far march would otherwise show on distant geometry.
+	vec3 view_n = normalize((VIEW_MATRIX * vec4(n_refl, 0.0)).xyz);
 	vec3 view_dir_v = normalize(-VERTEX);
 	vec3 refl_v = reflect(-view_dir_v, view_n);
 	float ssr_hit = 0.0;
 	vec3 ssr_col = vec3(0.0);
-	if (refl_v.z < -0.02 && far_sea < 0.65) {
-		vec3 sample_v = VERTEX + refl_v * 0.30;
-		for (int i = 0; i < 14; i++) {
-			sample_v += refl_v * 0.60;
+	// far_sea is relaxed to 0.88 so mid-river and coastal reflections survive
+	// across the full Hero and Headland frames; only the extreme horizon, where
+	// the water plane itself is a sliver, skips the march.
+	if (refl_v.z < -0.02 && far_sea < 0.88) {
+		vec3 prev_v = VERTEX + refl_v * 0.45;
+		for (int i = 0; i < 28; i++) {
+			float step_len = 0.85 * pow(1.17, float(i));
+			vec3 sample_v = prev_v + refl_v * step_len;
 			vec4 clip = PROJECTION_MATRIX * vec4(sample_v, 1.0);
 			if (clip.w <= 0.0) {
 				break;
 			}
 			vec2 suv = clip.xy / clip.w * 0.5 + 0.5;
-			if (suv.x < 0.01 || suv.x > 0.99 || suv.y < 0.01 || suv.y > 0.99) {
+			if (suv.x < 0.005 || suv.x > 0.995 || suv.y < 0.005 || suv.y > 0.995) {
 				break;
 			}
 			float sample_depth = -sample_v.z;
 			float scene_depth = view_linear_depth(suv, INV_PROJECTION_MATRIX);
-			if (sample_depth > scene_depth && (sample_depth - scene_depth) < 12.0) {
-				float edge_fade =
-					smoothstep(0.01, 0.10, suv.x) * smoothstep(0.01, 0.10, 1.0 - suv.x)
-					* smoothstep(0.01, 0.10, suv.y) * smoothstep(0.01, 0.10, 1.0 - suv.y);
-				ssr_col = textureLod(screen_tex, suv, 1.4).rgb;
-				ssr_hit = edge_fade;
+			float diff = sample_depth - scene_depth;
+			// A hit is a sample that has crossed in front of the opaque scene by
+			// a plausible amount: anything deeper than the step's own thickness
+			// is a ray that flew over a silhouette gap, not a surface it struck.
+			float thickness = max(2.0, step_len * 2.2);
+			if (diff > 0.05 && diff < thickness && scene_depth < 4500.0) {
+				// 4-step binary refinement between the last miss and this hit.
+				vec3 lo = prev_v;
+				vec3 hi = sample_v;
+				for (int j = 0; j < 4; j++) {
+					vec3 mid = mix(lo, hi, 0.5);
+					vec4 mclip = PROJECTION_MATRIX * vec4(mid, 1.0);
+					if (mclip.w <= 0.0) {
+						break;
+					}
+					vec2 muv = mclip.xy / mclip.w * 0.5 + 0.5;
+					float mid_depth = -mid.z;
+					float mid_scene = view_linear_depth(muv, INV_PROJECTION_MATRIX);
+					if (mid_depth > mid_scene) {
+						hi = mid;
+					} else {
+						lo = mid;
+					}
+				}
+				vec3 hit_v = mix(lo, hi, 0.5);
+				vec4 hclip = PROJECTION_MATRIX * vec4(hit_v, 1.0);
+				if (hclip.w > 0.0) {
+					vec2 huv = hclip.xy / hclip.w * 0.5 + 0.5;
+					float edge_fade =
+						smoothstep(0.005, 0.08, huv.x) * smoothstep(0.005, 0.08, 1.0 - huv.x)
+						* smoothstep(0.005, 0.08, huv.y) * smoothstep(0.005, 0.08, 1.0 - huv.y);
+					ssr_col = textureLod(screen_tex, huv, 0.65).rgb;
+					ssr_hit = edge_fade;
+				}
 				break;
 			}
+			prev_v = sample_v;
 		}
 	}
-	sky_refl = mix(sky_refl, ssr_col * 0.88, ssr_hit * 0.72 * (1.0 - ice_mask));
+	sky_refl = mix(sky_refl, ssr_col * 0.92, ssr_hit * 0.88 * (1.0 - ice_mask));
 
 	// Deep teal troughs survive at steep view angles because Fresnel is tiny
 	// there; grazing pixels become a bright sky/cloud mirror.
-	vec3 col = mix(water, sky_refl, fres);
+	// Phase 39A: a confirmed SSR hit pulls the reflection mix up toward a true
+	// mirror, so the inverted castle, copper domes, cliffs and sunlit trees read
+	// unmistakably in the dark Nordic river instead of a faint tint.
+	float refl_mix = mix(fres, max(fres, 0.46), ssr_hit * (1.0 - ice_mask));
+	vec3 col = mix(water, sky_refl, refl_mix);
 
 	// Phase 27A: under overcast winter skies, pull saturated cobalt water toward
 	// cold Nordic slate-blue so the river harmonises with the snowy landscape.
@@ -431,7 +487,11 @@ void fragment() {
 	float w_eff = winter_factor;
 	float winter_col_luma = dot(col, vec3(0.299, 0.587, 0.114));
 	vec3 winter_slate = mix(vec3(winter_col_luma) * vec3(0.76, 0.85, 0.92), vec3(0.068, 0.102, 0.132), 0.38);
-	col = mix(col, winter_slate, w_eff * 0.85);
+	// Phase 39A: a confirmed reflection suppresses part of the slate tint so
+	// frosted trees, snow cliffs and the pale winter sky mirror cleanly in the
+	// dark open winter channel instead of being flattened into grey slate.
+	float slate_w = w_eff * 0.85 * mix(1.0, 0.55, smoothstep(0.10, 0.60, ssr_hit));
+	col = mix(col, winter_slate, slate_w);
 
 	// Phase 38B: close-range river water keeps its dark Nordic slate-navy body
 	// tone instead of washing out to pale periwinkle under direct sun and the

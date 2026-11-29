@@ -308,6 +308,22 @@ vec3 weathered_stone(vec3 albedo, vec3 wp, vec3 wn, float fresh_lift, out float 
 	float drift_cool = smoothstep(0.38, 0.72, 1.0 - stone_drift);
 	albedo = mix(albedo, albedo * vec3(0.83, 0.92, 1.16), drift_cool * 0.60 * stone_patina);
 
+	// --- Phase 40A: broad organic medieval grime & age patina -----------
+	// Two smooth 3D world-space FBM layers weave warm-charcoal soot and
+	// rain-beaten dirt across every wall at 12-22% strength. Both fields are
+	// low-frequency (0.24 and 0.62 cycles/m), so centuries of accumulated
+	// soot, dust and damp dirt read as organic washes rather than the
+	// high-frequency speckle that used to stipple the Baltic brick keep.
+	// Upward-facing coping and wall-walk tops are gated out here; they keep
+	// their own dusty-lichen edge patina at the end of the shader.
+	float grime_low = fbm3(wp * 0.24 + vec3(4.2, 1.7, 9.1));
+	float grime_mid = fbm3(wp * 0.62 + vec3(11.3, 6.4, 2.8));
+	float grime_field = clamp(grime_low * 0.62 + grime_mid * 0.38, 0.0, 1.0);
+	float grime_gate = smoothstep(0.34, 0.78, grime_field)
+		* (1.0 - smoothstep(0.55, 0.88, abs(wn.y)));
+	float grime_amt = grime_gate * mix(0.12, 0.22, smoothstep(0.35, 0.72, grime_mid));
+	albedo = mix(albedo, vec3(0.28, 0.26, 0.23), grime_amt);
+
 	// Subtle warm mossy-grass bounce where the wall meets the meadow, so the
 	// base feels grounded into the turf instead of floating on it.
 	albedo = mix(albedo, albedo * vec3(1.06, 1.02, 0.86), damp * 0.22);
@@ -347,6 +363,21 @@ vec3 weathered_stone(vec3 albedo, vec3 wp, vec3 wn, float fresh_lift, out float 
 	float runoff = smoothstep(0.54, 0.78, runoff_field) * (1.0 - clamp(wn.y, 0.0, 1.0));
 	albedo *= 1.0 - runoff * 0.11 * weather;
 
+	// --- Phase 40A: stronger rainwater & soot runoff ---------------------
+	// Rain sheds off parapets, merlons and sills in soft vertical runs. The
+	// field is fast in XZ and very slow in Y, and vertical gating keeps
+	// walkway tops clean. Albedo darkens 14-22% inside each run and picks up a
+	// warm umber-charcoal cast, so soot-stained rain wash reads clearly from
+	// both Close-up and Hero cameras without turning into hard painted bands.
+	float soot_field = fbm3(vec3(wp.x * 1.15, wp.y * 0.14, wp.z * 1.15) + vec3(2.7, 8.3, 4.9));
+	float soot_run = smoothstep(0.46, 0.72, soot_field)
+		* (1.0 - smoothstep(0.55, 0.90, wn.y));
+	float soot_depth = soot_run * mix(0.14, 0.22, smoothstep(0.42, 0.74, soot_field));
+	albedo *= 1.0 - soot_depth;
+	// Warm umber-charcoal (0.42, 0.39, 0.35) ratio: warm the runs without
+	// lifting them back out of the dark wash.
+	albedo = mix(albedo, albedo * vec3(1.10, 1.02, 0.88), soot_run * 0.30);
+
 	// Damp dirt band at the foot of the wall, strongest where the wall meets
 	// soil. This is the band that stops the base reading like a clean CAD solid.
 	// Phase 17B: deepened to ~28% at the default weather so curtain walls and
@@ -375,6 +406,20 @@ vec3 weathered_stone(vec3 albedo, vec3 wp, vec3 wn, float fresh_lift, out float 
 	float crevice = 1.0 - smoothstep(0.0, 0.34, abs(crevice_field - 0.5));
 	float summer_moss = soak * crevice * (1.0 - smoothstep(0.05, 0.30, winter_frost));
 	albedo = mix(albedo, albedo * vec3(0.82, 0.88, 0.74), summer_moss * 0.22 * weather);
+
+	// --- Phase 40A: grounded earth-splash & damp moss collar -------------
+	// Turf splash and rising damp stain the lowest 0..2.4 m with a ragged
+	// world-space edge, deepening the footing to 72% of its value. Patchy dark
+	// olive moss/algae then clings to the damp lower masonry in summer, fading
+	// out entirely once winter_frost rises, so cold stone never glows green.
+	float splash_wobble = (fbm3(wp * 0.85 + vec3(6.3, 1.9, 8.7)) - 0.5) * 0.55;
+	float splash_above = max(above_base + splash_wobble, 0.0);
+	float base_grime = 1.0 - smoothstep(0.0, 2.4, splash_above);
+	albedo *= mix(1.0, 0.72, base_grime);
+	float collar_patch = smoothstep(0.44, 0.78, fbm3(wp * 1.15 + vec3(2.9, 7.2, 4.1)));
+	float collar_moss = base_grime * collar_patch
+		* (1.0 - smoothstep(0.05, 0.30, winter_frost));
+	albedo = mix(albedo, vec3(0.18, 0.23, 0.12), collar_moss * 0.30 * weather);
 	// --- Height-based weathering gradient ------------------------------
 	// Centuries-old masonry reads as a vertical gradient: a damp, mossy,
 	// near-black base (0.0..2.8 m above the wet base) easing smoothly into
@@ -411,12 +456,17 @@ vec3 weathered_stone(vec3 albedo, vec3 wp, vec3 wn, float fresh_lift, out float 
 	);
 	// Subtle sun-bleached stone lift on the tall upper walls above ~6 m.
 	albedo *= mix(1.0, 1.06, smoothstep(6.0, 10.0, above_base));
-	// Pale lichen speckle gathers on the sunlit upper courses, never a flat
-	// pasted band: the FBM field breaks it into organic colonies. Phase 12B:
+	// Pale lichen gathers on the sunlit upper courses, never a flat pasted
+	// band: the FBM field breaks it into organic colonies. Phase 12B:
 	// lichen_scale < 1 (brick and dressed trim) turns the old chalky white
 	// "bird-dropping" blotches into soft olive-grey moss/soot weathering.
-	float lichen_field = fbm3(wp * 1.7 + vec3(21.3, 6.1, 3.7));
-	float pale_lichen = smoothstep(0.62, 0.80, lichen_field) * bleached * weather * lichen_scale;
+	// Phase 40A: the field frequency now follows lichen_scale, so Baltic brick
+	// (0.35) samples a broad ~1.5 m soot/lichen wash instead of the old
+	// 1.7 cycles/m field that stippled the keep's upper third with dark
+	// high-contrast speckle. Granite keeps its crisp pale lichen colonies.
+	float lichen_freq = mix(0.62, 1.7, smoothstep(0.30, 0.90, clamp(lichen_scale, 0.0, 1.0)));
+	float lichen_field = fbm3(wp * lichen_freq + vec3(21.3, 6.1, 3.7));
+	float pale_lichen = smoothstep(0.52, 0.86, lichen_field) * bleached * weather * lichen_scale;
 	vec3 lichen_tone = mix(vec3(0.66, 0.68, 0.60), vec3(0.38, 0.41, 0.33), 1.0 - clamp(lichen_scale, 0.0, 1.0));
 	albedo = mix(albedo, lichen_tone, pale_lichen * 0.26);
 	// Strong 0.0-2.0 m ground-contact AO band so walls sit with weighty contact
@@ -1667,6 +1717,24 @@ void fragment() {
 		ALBEDO,
 		ALBEDO * vec3(1.02, 0.99, 0.93) + vec3(0.012, 0.010, 0.006),
 		pale_coping * (0.05 + 0.03 * coping_dust)
+	);
+
+	// --- Phase 40A: dusty-lichen & grime coping edge patina ---------------
+	// Every horizontal/upward coping, merlon cap, ledge and walkway edge
+	// gathers 12-18% warm grey-olive grime in organic dusty patches. The same
+	// patches lift roughness by up to +0.06, so worn stone reads matte, dusty
+	// and centuries old instead of polished. Vertical faces are unaffected.
+	float coping_patch = smoothstep(
+		0.40, 0.74,
+		fbm2(v_world_pos.xz * 0.58 + vec2(4.7, 9.3))
+	);
+	float coping_up = smoothstep(0.52, 0.82, up_n_w.y);
+	float coping_grime = coping_up * (0.35 + 0.65 * coping_patch);
+	ALBEDO *= 1.0 - coping_grime * mix(0.12, 0.18, coping_dust);
+	ALBEDO = mix(ALBEDO, ALBEDO * vec3(1.04, 1.02, 0.92), coping_grime * 0.28);
+	ROUGHNESS = clamp(
+		ROUGHNESS + coping_grime * 0.06 * (0.5 + 0.5 * coping_dust),
+		0.0, 1.0
 	);
 
 	// --- Winter frost / snow caps (M3.2 + Phase 8A) -------------------

@@ -84,6 +84,37 @@ float fbm3(vec3 p) {
 	return sum;
 }
 
+// Phase 40A: 2D surface-aligned FBM for roof lichen and soot patches. Roof
+// weathering is a plan-space field, so a cheap 2D tap is plenty and keeps the
+// extra cost negligible across every dome and pitched cap.
+float hash12(vec2 p) {
+	vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+	p3 += dot(p3, p3.yzx + 33.33);
+	return fract((p3.x + p3.y) * p3.z);
+}
+
+float value_noise2(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	vec2 u = f * f * (3.0 - 2.0 * f);
+	float a = hash12(i);
+	float b = hash12(i + vec2(1.0, 0.0));
+	float c = hash12(i + vec2(0.0, 1.0));
+	float d = hash12(i + vec2(1.0, 1.0));
+	return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+float fbm2(vec2 p) {
+	float sum = 0.0;
+	float amp = 0.5;
+	for (int i = 0; i < 4; i++) {
+		sum += amp * value_noise2(p);
+		p *= 2.07;
+		amp *= 0.5;
+	}
+	return sum;
+}
+
 void vertex() {
 	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_world_normal = normalize(MODEL_NORMAL_MATRIX * NORMAL);
@@ -135,6 +166,36 @@ void fragment() {
 		float grain = fbm3(wp * 1.9 + vec3(5.1, 2.7, 9.3));
 		slate *= mix(0.90, 1.12, grain);
 
+		// --- Phase 40A: roof lichen/moss & chimney soot wash ------------
+		// Pale olive and ochre lichen colonies gather across the slate in two
+		// smooth plan-space FBM layers. They are heavier toward the lower eaves
+		// where rainwater lingers, so a close-up Keep roof never reads as one
+		// clean uniform blue-grey sheet.
+		float lichen_broad = fbm2(wp.xz * 0.45 + vec2(3.1, 8.7));
+		float lichen_fine = fbm2(wp.xz * 1.35 + vec2(11.9, 2.4));
+		float lichen_field = lichen_broad * 0.62 + lichen_fine * 0.38;
+		float roof_lichen = smoothstep(0.54, 0.80, lichen_field);
+		float eave_wet = 1.0 - smoothstep(0.0, 3.2, height);
+		float lichen_amt = roof_lichen * (0.45 + 0.55 * eave_wet);
+		vec3 lichen_tone = mix(
+			vec3(0.30, 0.32, 0.20),
+			vec3(0.42, 0.34, 0.17),
+			smoothstep(0.35, 0.75, lichen_fine)
+		);
+		slate = mix(slate, lichen_tone, lichen_amt * 0.42);
+
+		// Dark charcoal-brown chimney/ridge soot drifts organically across the
+		// pitch (10-18%), with slightly higher roughness in the dusty patches
+		// so the slate reads rain-washed and genuinely old.
+		float roof_soot = smoothstep(
+			0.44, 0.80,
+			fbm2(wp.xz * 0.22 + vec2(6.4, 1.3)) * 0.60
+			+ fbm2(wp.xz * 0.68 + vec2(2.8, 9.6)) * 0.40
+		);
+		float soot_amt = roof_soot * mix(0.10, 0.18, smoothstep(0.40, 0.75, lichen_broad));
+		slate *= 1.0 - soot_amt;
+		slate = mix(slate, slate * vec3(0.90, 0.86, 0.78), roof_soot * 0.45);
+
 		// Shadowed underside of every course plus a hairline vertical joint.
 		float shadow = 1.0 - smoothstep(0.0, 0.16 + course_px * 1.5, course_frac);
 		shadow *= 1.0 - smoothstep(0.22, 0.55, course_px);
@@ -147,7 +208,9 @@ void fragment() {
 		wn = normalize(wn - vec3(0.0, 1.0, 0.0) * lip * 0.35);
 
 		albedo = slate;
-		roughness = 0.58;
+		// Dusty, lichen-crusted patches read matte; wet eave-run slate stays a
+		// touch sleeker from lingering rainwater.
+		roughness = clamp(0.58 + soot_amt * 0.55 + lichen_amt * 0.14 - eave_wet * 0.05, 0.40, 0.94);
 		metallic = 0.05;
 		specular = 0.42;
 	} else {
@@ -179,6 +242,19 @@ void fragment() {
 		float drip_mask = smoothstep(0.48, 0.82, drip);
 		copper = mix(copper, copper_oxidized.rgb * 1.10, drip_mask * 0.38);
 
+		// --- Phase 40A: aged verdigris streaking & dark oxidized grime ---
+		// A lower-frequency patina field stretched vertically down the dome
+		// slope lays authentic rainwater streaks: pale verdigris runs where the
+		// wash carries copper salts, dark oxidized grime where soot and dirt
+		// collect. Seams gather their own grime, so the standing-seam metal
+		// reads decades old rather than freshly installed.
+		float verd_field = fbm3(vec3(wp.x * 0.55, wp.y * 0.18, wp.z * 0.55) + vec3(4.2, 9.3, 1.6));
+		float verd_run = smoothstep(0.46, 0.74, verd_field);
+		copper = mix(copper, copper_bright.rgb * 1.06, verd_run * 0.28);
+		float oxid_field = fbm3(vec3(wp.x * 0.55, wp.y * 0.16, wp.z * 0.55) + vec3(8.8, 2.1, 5.4));
+		float oxid_run = smoothstep(0.50, 0.80, oxid_field) * (1.0 - verd_run * 0.45);
+		copper = mix(copper, copper_oxidized.rgb * 0.78, oxid_run * 0.34);
+
 		// Darker weathered bronze-green near the eaves, where water collects.
 		// The cap mesh also authors an eave gradient in COLOR, so this stays
 		// gentle instead of doubling up into a black rim.
@@ -187,6 +263,11 @@ void fragment() {
 
 		// Seam relief: bright raised rib, shadowed groove beside it.
 		copper *= 1.0 + seam_hi * 0.40 - groove * 0.35;
+		// Phase 40A: seam darkening where soot and rain dirt settle against the
+		// raised rib, so every seam carries a weathered dark line.
+		float seam_grime = (seam_hi * 0.55 + groove * 0.90)
+			* smoothstep(0.40, 0.78, verd_field);
+		copper = mix(copper, copper * 0.80, seam_grime * 0.55);
 		// Tilt the normal around the roof axis so the ribs read as real metal.
 		vec3 radial = normalize(vec3(cos(angle), 0.0, sin(angle)));
 		vec3 tangent = cross(wn, radial);
