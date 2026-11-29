@@ -167,19 +167,20 @@ void fragment() {
 	albedo = mix(albedo, vec3(0.32, 0.35, 0.14), smoothstep(0.42, 1.0, t));
 
 	if (coastal_heath) {
-		// The warm tail of this broad FBM field carries dry sedge and bracken.
-		// A smaller low tail shelters shadowed heather and moss. Patch colour
-		// follows the blade ramp so stems still emerge from dark, earthy roots.
-		float drift = comm_a * 0.74 + comm_b * 0.20 + mix(comm_c, 0.47, far_mix) * 0.06;
-		float dry = smoothstep(0.502, 0.546, drift);
-		float hollow = 1.0 - smoothstep(0.284, 0.320, drift);
-		float bracken = smoothstep(0.40, 0.55, comm_b * 0.77 + comm_c * 0.23);
-		float tip = smoothstep(0.12, 0.92, t);
-		vec3 sedge = mix(vec3(0.14, 0.105, 0.048), vec3(0.51, 0.39, 0.16), tip);
-		vec3 bronze = mix(vec3(0.105, 0.093, 0.044), vec3(0.35, 0.285, 0.115), tip);
-		vec3 moss = mix(vec3(0.046, 0.057, 0.028), vec3(0.145, 0.173, 0.074), tip);
-		albedo = mix(albedo, mix(sedge, bronze, bracken), dry * 0.93);
-		albedo = mix(albedo, moss, hollow * 0.85);
+		// Warp the broad communities in world space. Keep their colour
+		// contrast at wide-shot distance and soften only the small-scale grain.
+		vec2 heath_pos = wp + (vec2(comm_b, comm_a) - 0.5) * 7.0;
+		float exposure = fbm2(heath_pos / 24.0 + vec2(11.3, 5.7));
+		float bracken_field = fbm2(heath_pos / 14.0 + vec2(3.1, 19.4));
+		float grain = (comm_c - 0.47) * (1.0 - far_mix) * 0.06;
+		float dry = smoothstep(0.39, 0.54, exposure + grain);
+		float bracken = smoothstep(0.38, 0.56, bracken_field + grain);
+		float tip = smoothstep(0.03, 0.83, t);
+		vec3 sedge = mix(vec3(0.17, 0.12, 0.050), vec3(0.54, 0.40, 0.16), tip);
+		vec3 bronze = mix(vec3(0.115, 0.076, 0.034), vec3(0.36, 0.245, 0.105), tip);
+		vec3 turf = mix(vec3(0.042, 0.069, 0.032), vec3(0.15, 0.225, 0.083), tip);
+		albedo = mix(turf, bronze, bracken * 0.91);
+		albedo = mix(albedo, sedge, dry * (1.0 - bracken * 0.55));
 	} else {
 		comm_a = mix(0.5, comm_a, 1.0 - far_mix);
 		comm_b = mix(0.5, comm_b, 1.0 - far_mix);
@@ -207,7 +208,7 @@ void fragment() {
 	albedo = mix(
 		albedo,
 		mix(vec3(0.30, 0.25, 0.12), vec3(0.42, 0.34, 0.16), smoothstep(0.15, 0.90, t)),
-		straw_blade * (coastal_heath ? 0.39 : 0.85)
+		straw_blade * (coastal_heath ? 0.25 : 0.85)
 	);
 
 	// Authored COLOR nudges the biome shade without flattening it. Only the

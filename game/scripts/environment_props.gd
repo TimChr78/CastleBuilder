@@ -2116,7 +2116,8 @@ func _apply_tree_season(
 	# Near GLB variants share cards by species. Horizon bands still use the
 	# procedural mesh and need their own seasonal update even when GLBs load.
 	_apply_material_season(cards, tint, snow, warmth)
-	_apply_material_season(_surface_material(procedural_mesh, 1), tint, snow, warmth)
+	var horizon_snow := 0.92 if _season == "winter" else snow
+	_apply_material_season(_surface_material(procedural_mesh, 1), tint, horizon_snow, warmth)
 
 
 func _apply_material_season(
@@ -3007,9 +3008,8 @@ func _scatter_cliff_outcrops(
 ## ground/plinth band (0.25-2.8 m above the wall or tower base), never floating
 ## as an isolated mid-wall polka dot. Flowering mossy shrubs still nestle along
 ## wall feet, tower corners and rocky cliff rims. Everything is seeded from the
-## per-site RNG so a reload shows the identical dressing and no vine ever
-## z-fights with the masonry: each cluster is pushed just proud of the stone
-## (radius + 0.28 m on drums) and leans back as it climbs.
+## per-site RNG so a reload shows the identical dressing. Each patch is
+## anchored on the masonry face and carries a shallow relief of folded leaves.
 func _scatter_wall_ivy_and_shrubs(
 	elements: Array,
 	terrain_mesh: ArrayMesh,
@@ -3094,10 +3094,7 @@ func _scatter_wall_ivy_and_shrubs(
 				var side := 1.0 if rng.randf() < 0.84 else -1.0
 				var outward := perp * side
 				var thickness := float(wall.get("thickness", 1.0))
-				# Cling just proud of the face (0.26 m) so the tapering cards
-				# never clip inside the battered stone; they lean back so the
-				# tendrils return to the wall as they climb.
-				var offset := thickness * 0.5 + 0.26
+				var offset := thickness * 0.5
 				var base_y := lerpf(
 					float(wall.get("start_y", wall.get("base_y", 0.0))),
 					float(wall.get("end_y", wall.get("base_y", 0.0))),
@@ -3117,7 +3114,7 @@ func _scatter_wall_ivy_and_shrubs(
 				var angle := rng.randf_range(0.0, TAU)
 				var outward := Vector2(cos(angle), sin(angle))
 				var base_y := float(tower.get("base_y", 0.0))
-				var offset := radius + 0.28
+				var offset := radius
 				on_round_plinth = str(tower.get("plan", "round")) == "round"
 				base_position = Vector3(
 					centre.x + outward.x * offset,
@@ -3155,15 +3152,15 @@ func _scatter_wall_ivy_and_shrubs(
 				var lateral := (
 					frac * rng.randf_range(0.55, 1.20) + rng.randf_range(-0.10, 0.10)
 				)
-				var basis := Basis(Vector3.UP, yaw + rng.randf_range(-0.13, 0.13))
-				basis = basis * Basis(Vector3.RIGHT, rng.randf_range(-0.14, -0.04))
+				var basis := Basis(Vector3.UP, yaw)
+				basis = basis * Basis(Vector3.BACK, rng.randf_range(-0.13, 0.13))
 				# Cluster-scale variation with a little per-shoot jitter keeps
 				# every column's silhouette genuinely different.
 				var across_scale := cluster_x_scale * rng.randf_range(0.94, 1.06)
-				basis = basis.scaled(Vector3(
+				basis = basis.scaled_local(Vector3(
 					across_scale,
 					cluster_y_scale * rng.randf_range(0.92, 1.08),
-					across_scale
+					1.0
 				))
 				var piece := base_position + Vector3(
 					tangent.x * lateral,
@@ -3176,9 +3173,8 @@ func _scatter_wall_ivy_and_shrubs(
 	# Dedicated round-tower pass: 2-3 clustered growths per drum, spread across
 	# the CAMERA-FACING half so Fars Hatt, the Bohus front towers and the
 	# Headland front drums all wear unmistakable vine patches. Each cluster is
-	# 2-3 shoots rooted together at the drum base, hugging radius + 0.28 m
-	# outside the battered spur, and every one is rolled to follow the curved
-	# stone face cleanly. The rest of the drum stays bare stone.
+	# 2-3 shoots rooted together at the drum base and aligned with the
+	# tangent of the curved stone face. The rest of the drum stays bare stone.
 	for tower in towers:
 		var tower_centre: Vector2 = tower.get("center", tower.get("centre", Vector2.ZERO))
 		var radius := float(tower.get("radius", 1.0))
@@ -3194,7 +3190,7 @@ func _scatter_wall_ivy_and_shrubs(
 			var angle := front_angle + spread
 			var outward := Vector2(cos(angle), sin(angle))
 			var tangent := Vector2(-outward.y, outward.x)
-			var offset := radius + 0.28
+			var offset := radius
 			var base_position := Vector3(
 				tower_centre.x + outward.x * offset,
 				base_y,
@@ -3225,15 +3221,13 @@ func _scatter_wall_ivy_and_shrubs(
 				var lateral := (
 					frac * rng.randf_range(0.45, 0.95) + rng.randf_range(-0.08, 0.08)
 				)
-				var basis := Basis(Vector3.UP, yaw + rng.randf_range(-0.12, 0.12))
-				# A slight roll tilts the vine diagonally up the drum so it hugs
-				# the curvature instead of standing as a flat billboard.
-				basis = basis * Basis(Vector3.RIGHT, rng.randf_range(-0.16, -0.04))
+				var basis := Basis(Vector3.UP, yaw + rng.randf_range(-0.025, 0.025))
+				basis = basis * Basis(Vector3.BACK, rng.randf_range(-0.10, 0.10))
 				var across_scale := cluster_x_scale * rng.randf_range(0.94, 1.06)
-				basis = basis.scaled(Vector3(
+				basis = basis.scaled_local(Vector3(
 					across_scale,
 					cluster_y_scale * rng.randf_range(0.92, 1.08),
-					across_scale
+					1.0
 				))
 				var piece := base_position + Vector3(
 					tangent.x * lateral,
@@ -3508,52 +3502,48 @@ func _scatter_bohus_heath(
 	_counts["bohus_heath_tufts"] = tuft_placed
 
 
-## Scatter broken drift-ice clusters on the island shallows and in the channel.
+## Gather small pancake ice plates in the island shallows and beside the jetty.
 func _scatter_bohus_ice(verts: PackedVector3Array, water_level: float) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = _site_seed("bohus_bagaholmen") + 197
 	var shore := PackedVector3Array()
-	var channel := PackedVector3Array()
 	var jetty := PackedVector3Array()
 	for point in verts:
 		var depth := water_level - point.y
-		if depth < 0.45 or absf(point.z) > 74.0 or absf(point.x) > 105.0:
+		if depth < 0.30 or depth > 2.0 or absf(point.z) > 69.0 or absf(point.x) > 96.0:
 			continue
 		var planar := Vector2(point.x, point.z)
 		var jetty_local := (planar - Vector2(18.0, 44.0)).rotated(deg_to_rad(18.0))
-		if jetty_local.y > -2.0 and jetty_local.y < 16.0:
+		if jetty_local.y > -2.0 and jetty_local.y < 13.0:
 			if absf(jetty_local.x) < 3.6:
 				continue
-			if absf(jetty_local.x) < 12.0:
+			if absf(jetty_local.x) < 8.5:
 				jetty.append(point)
 				continue
-		if depth < 3.2:
-			shore.append(point)
-		elif depth > 3.8:
-			channel.append(point)
+		shore.append(point)
 
 	var material := StandardMaterial3D.new()
 	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	material.albedo_color = Color(0.68, 0.76, 0.84, 0.54)
+	material.albedo_color = Color(0.72, 0.78, 0.85, 0.42)
 	material.vertex_color_use_as_albedo = true
 	material.roughness = 0.28
 	material.metallic = 0.0
 	material.metallic_specular = 0.28
 	# The transparent water plane must blend before the plates above it.
 	material.render_priority = 1
-	var capacity := 115
+	var capacity := 64
 	_bohus_ice = _create_layer("BohusWinterIce", _build_ice_floe(rng), material, capacity, false, false)
 	var mm := _bohus_ice.multimesh
 	var used: Array[Vector3] = []
-	var pools := [shore, jetty, channel]
-	var cluster_counts := [12, 3, 15]
+	var pools := [jetty, shore]
+	var cluster_counts := [3, 9]
 	for group in range(pools.size()):
 		var pool: PackedVector3Array = pools[group]
 		if pool.is_empty():
 			continue
 		for _cluster in range(cluster_counts[group]):
 			var anchor := pool[rng.randi_range(0, pool.size() - 1)]
-			var radius := rng.randf_range(5.0, 12.0)
+			var radius := rng.randf_range(3.5, 7.0)
 			var candidates := PackedVector3Array()
 			for point in pool:
 				if Vector2(point.x - anchor.x, point.z - anchor.z).length_squared() < radius * radius:
@@ -3565,7 +3555,7 @@ func _scatter_bohus_ice(verts: PackedVector3Array, water_level: float) -> void:
 					break
 				var point := candidates[rng.randi_range(0, candidates.size() - 1)]
 				var planar := Vector2(point.x, point.z)
-				var scale_xz := rng.randf_range(0.9, 2.2)
+				var scale_xz := rng.randf_range(0.40, 1.0)
 				var width := 2.4 * scale_xz
 				var clear := true
 				for occupied in used:
@@ -3575,9 +3565,9 @@ func _scatter_bohus_ice(verts: PackedVector3Array, water_level: float) -> void:
 						break
 				if not clear:
 					continue
-				var scale := Vector3(width / 2.4, rng.randf_range(0.84, 1.16), width / 2.4)
+				var scale := Vector3(width / 2.4, rng.randf_range(0.18, 0.36), width / 2.4)
 				var basis := Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(scale)
-				point.y = water_level + 0.015
+				point.y = water_level + 0.01
 				mm.set_instance_transform(used.size(), Transform3D(basis, point))
 				used.append(Vector3(planar.x, width, planar.y))
 				placed += 1
@@ -4522,10 +4512,10 @@ func _scatter_horizon_trees(
 	var pine_target := 1560
 	var leaf_target := 1092
 	var pine_layer := _create_layer(
-		"HorizonPines", _pine_mesh, null, pine_target + (300 if bohus else 0), true
+		"HorizonPines", _pine_mesh, null, pine_target + (296 if bohus else 0), true
 	)
 	var leaf_layer := _create_layer(
-		"HorizonBroadleaf", _broadleaf_mesh, null, leaf_target + (180 if bohus else 0), true
+		"HorizonBroadleaf", _broadleaf_mesh, null, leaf_target + (184 if bohus else 0), true
 	)
 	# Phase 22B: one shared set of grove centres so pines and broadleaf crowns
 	# interlock into the same natural forested banks and woodland clumps.
@@ -4544,8 +4534,8 @@ func _scatter_horizon_trees(
 		var ridge_rng := RandomNumberGenerator.new()
 		ridge_rng.seed = _site_seed(site_id) + 179
 		var ridges := _bohus_ridge_centres(horizon_points, centre, water_level, ridge_rng)
-		_place_bohus_ridge_trees(pine_layer, ridges, horizon_points, centre, water_level, ridge_rng)
-		_place_bohus_ridge_trees(leaf_layer, ridges, horizon_points, centre, water_level, ridge_rng)
+		_place_bohus_ridge_trees(pine_layer, ridges, 37, horizon_points, centre, water_level, ridge_rng)
+		_place_bohus_ridge_trees(leaf_layer, ridges, 23, horizon_points, centre, water_level, ridge_rng)
 
 
 ## Phase 22B: deterministic grove centres around the horizon perimeter. The old
@@ -4720,19 +4710,17 @@ func _sample_horizon_surface(point: Vector2, centre: Vector2, rows: Array) -> fl
 	return a.y + (b.y - a.y) * offset.cross(ac) / area + (c.y - a.y) * ab.cross(offset) / area
 
 
-## Select elevated stands around both banks, then stretch each into an
-## irregular belt along the hillside with a softer, deeper inland edge.
+## Find one elevated copse site in each of eight sectors around the valley.
 func _bohus_ridge_centres(
 	rows: Array, centre: Vector2, water_level: float, rng: RandomNumberGenerator
 ) -> PackedVector2Array:
 	var ridges := PackedVector2Array()
-	for sector in range(18):
-		var angle := TAU * (float(sector) + rng.randf_range(0.12, 0.88)) / 18.0
-		var outward := Vector2.from_angle(angle)
+	for sector in range(8):
 		var best_height := water_level + 6.0
 		var best := Vector2.ZERO
-		for _sample in range(9):
-			var point := centre + outward * rng.randf_range(163.0, 327.0)
+		for _sample in range(32):
+			var angle := TAU * (float(sector) + rng.randf_range(0.12, 0.88)) / 8.0
+			var point := centre + Vector2.from_angle(angle) * rng.randf_range(163.0, 327.0)
 			if absf(point.y + 0.12 * point.x) < 38.0:
 				continue
 			var height := _sample_horizon_surface(point, centre, rows)
@@ -4745,32 +4733,34 @@ func _bohus_ridge_centres(
 
 
 func _place_bohus_ridge_trees(
-	layer: MultiMeshInstance3D, ridges: PackedVector2Array, rows: Array,
-	centre: Vector2, water_level: float, rng: RandomNumberGenerator
+	layer: MultiMeshInstance3D, ridges: PackedVector2Array, trees_per_copse: int,
+	rows: Array, centre: Vector2, water_level: float, rng: RandomNumberGenerator
 ) -> void:
-	if ridges.is_empty():
-		return
 	var mm := layer.multimesh
 	var placed := mm.visible_instance_count
-	var target := mm.instance_count
-	for attempt in range((target - placed) * 12):
-		if placed >= target:
-			break
-		var ridge := ridges[attempt % ridges.size()]
-		var outward := (ridge - centre).normalized()
-		var offset := Vector2.from_angle(rng.randf_range(0.0, TAU)) * sqrt(rng.randf())
-		var point := ridge + outward * offset.x * 17.0 + outward.orthogonal() * offset.y * 45.0
-		var radius := point.distance_to(centre)
-		if radius < 130.0 or radius > 360.0:
-			continue
-		var height := _sample_horizon_surface(point, centre, rows)
-		if height < water_level + 5.0:
-			continue
-		var spot := Vector3(point.x, height - 0.35, point.y)
-		mm.set_instance_transform(placed, _transform_at(spot, rng.randf_range(0.76, 1.58), rng, 0.045))
-		var tint := rng.randf_range(0.84, 1.05)
-		mm.set_instance_color(placed, Color(tint * 0.94, tint, tint * 0.96))
-		placed += 1
+	for ridge in ridges:
+		var axis := (ridge - centre).normalized()
+		var cross := axis.orthogonal()
+		var copse_count := 0
+		for attempt in range(trees_per_copse * 12):
+			if copse_count >= trees_per_copse:
+				break
+			# Two overlapping lobes give the copse an irregular outline and
+			# enough depth for crowns to stack when seen from the island.
+			var lobe := -1.0 if attempt % 2 == 0 else 1.0
+			var jitter := Vector2.from_angle(rng.randf_range(0.0, TAU)) * sqrt(rng.randf())
+			var point := ridge + axis * (jitter.x * 16.0 + lobe * 4.0)
+			point += cross * (jitter.y * 20.0 + lobe * 8.0)
+			var height := _sample_horizon_surface(point, centre, rows)
+			if height < water_level + 5.0:
+				continue
+			var spot := Vector3(point.x, height - 0.35, point.y)
+			var tree_scale := rng.randf_range(0.72, 1.45)
+			mm.set_instance_transform(placed, _transform_at(spot, tree_scale, rng, 0.045))
+			var tint := rng.randf_range(0.84, 1.05)
+			mm.set_instance_color(placed, Color(tint * 0.94, tint, tint * 0.96))
+			placed += 1
+			copse_count += 1
 	mm.visible_instance_count = placed
 
 
@@ -5955,7 +5945,7 @@ func _build_flower_clump_mesh() -> ArrayMesh:
 	return st.commit()
 
 
-## Three branching shoots carry 23 folded leaf cards, with an opaque woody
+## Three branching shoots carry 32 folded leaf cards, with an opaque woody
 ## framework tucked against the wall (local +Z points away from the masonry).
 func _build_ivy_patch_mesh() -> ArrayMesh:
 	var leaves := SurfaceTool.new()
@@ -5974,26 +5964,26 @@ func _build_ivy_patch_mesh() -> ArrayMesh:
 			var node := Vector3(
 				root_x * (1.0 + 0.62 * t) + rng.randf_range(-0.24, 0.24),
 				top * t,
-				rng.randf_range(0.05, 0.16)
+				rng.randf_range(0.04, 0.08)
 			)
 			_add_ivy_stem(stems, previous, node, lerpf(0.045, 0.012, t), bark)
 			previous = node
 			var side := -1.0 if (step + shoot) % 2 == 0 else 1.0
 			var spread := lerpf(1.0, 0.52, t)
-			var centre := node + Vector3(side * 0.25 * spread, -0.10, rng.randf_range(0.16, 0.34))
+			var centre := node + Vector3(side * 0.25 * spread, -0.10, rng.randf_range(0.03, 0.07))
 			_add_ivy_stem(stems, node, centre, 0.014, bark)
 			_add_ivy_card(leaves, centre, rng.randf_range(0.74, 1.17) * spread, side, rng)
-			if step == 0 or (step == 1 and shoot != 1):
+			if step < 4 or (step == 4 and shoot != 1):
 				# Cross the outer sprigs with lower leaves tucked close to the wall.
-				var inner := node + Vector3(-side * 0.23, -0.41, 0.12)
+				var inner := node + Vector3(-side * 0.23 * spread, -0.46, 0.025)
 				_add_ivy_stem(stems, node, inner, 0.014, bark)
-				_add_ivy_card(leaves, inner, rng.randf_range(0.75, 1.08), -side, rng)
+				_add_ivy_card(leaves, inner, rng.randf_range(0.75, 1.08) * spread, -side, rng)
 	var mesh := leaves.commit()
 	var material := _make_card_material(
 		BROADLEAF_CARD_TEXTURE, 0.38, 0.0 if _reduced_motion else IVY_CARD_WIND
 	)
 	if material is ShaderMaterial:
-		material.set_shader_parameter("base_tint", Vector3(0.46, 0.56, 0.36))
+		material.set_shader_parameter("base_tint", Vector3(0.54, 0.66, 0.42))
 	mesh.surface_set_material(0, material)
 	_ivy_season_material = material
 	stems.commit(mesh)
@@ -6004,8 +5994,8 @@ func _build_ivy_patch_mesh() -> ArrayMesh:
 func _add_ivy_card(
 	st: SurfaceTool, centre: Vector3, size: float, side: float, rng: RandomNumberGenerator
 ) -> void:
-	var yaw := side * rng.randf_range(0.22, 0.86)
-	var pitch := rng.randf_range(-0.92, 0.46)
+	var yaw := side * rng.randf_range(0.12, 0.42)
+	var pitch := rng.randf_range(-0.28, 0.22)
 	var roll := side * rng.randf_range(0.16, 0.85)
 	var basis := Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, pitch) * Basis(Vector3.BACK, roll)
 	var right := basis.x * size * 0.5
@@ -6023,6 +6013,11 @@ func _add_ivy_card(
 		var edge_top := edge + up
 		var mid_normal := (basis.z + Vector3.BACK * 0.26 + Vector3.UP * 0.14).normalized()
 		var edge_normal := (mid_normal + basis.x * sign_x * 0.55).normalized()
+		# Keep the relief shallow even where the two wings tilt and fold.
+		mid_bottom.z = clampf(mid_bottom.z, 0.04, 0.18)
+		mid_top.z = clampf(mid_top.z, 0.04, 0.18)
+		edge_bottom.z = clampf(edge_bottom.z, 0.04, 0.18)
+		edge_top.z = clampf(edge_top.z, 0.04, 0.18)
 		var u := float(wing)
 		var c0 := _ivy_card_channels(mid_bottom, 0.08, jitter)
 		var c1 := _ivy_card_channels(edge_bottom, 0.20, jitter)
@@ -6039,7 +6034,7 @@ func _add_ivy_card(
 
 
 func _ivy_card_channels(point: Vector3, sway: float, jitter: float) -> Color:
-	var ao := lerpf(0.22, 1.0, smoothstep(0.0, 0.56, point.z))
+	var ao := lerpf(0.55, 1.0, smoothstep(0.04, 0.18, point.z))
 	return Color(ao, sway, jitter)
 
 

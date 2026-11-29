@@ -331,9 +331,40 @@ void fragment() {
 	// It is computed here because the screen-space reflection blend below must
 	// be suppressed over ice.
 	float ice_mask = 0.0;
-	float slush_share = 0.0;
+	float brash_share = 0.0;
 	vec3 ice_col = vec3(0.0);
-	if (winter_factor > 0.01) {
+	if (winter_factor > 0.01 && bohus_river) {
+		// Shelter varies along the bank. Coves hold ice farther out than
+		// exposed points, with a depth cutoff that leaves the channel clear.
+		vec2 warp = vec2(
+			fbm2(p * 0.12 + vec2(4.7, 9.1)),
+			fbm2(p * 0.12 + vec2(8.3, 1.6))
+		) - 0.5;
+		vec2 bank = p + warp * 7.0;
+		float shelter = smoothstep(0.37, 0.67, fbm2(bank * 0.085 + vec2(8.3, 6.1)));
+		float shelf_depth = mix(0.45, 3.6, shelter);
+		float shore = 1.0 - smoothstep(shelf_depth * 0.28, shelf_depth, d_noisy);
+
+		// Rounded FBM peaks form pancakes with raised rims. Smaller fractured
+		// peaks fill the gaps, fading into a soft grey wash at a distance.
+		vec2 drift = bank - advect * 0.12;
+		vec2 pancake_uv = drift * 0.78 + warp * 2.0;
+		float pancake_field = fbm2(pancake_uv);
+		float detail = 1.0 - smoothstep(0.25, 1.15, length(fwidth(pancake_uv)));
+		float pancake = smoothstep(0.53, 0.64, pancake_field);
+		float rim = pancake * (1.0 - smoothstep(0.64, 0.75, pancake_field));
+		float brash = smoothstep(0.46, 0.71, fbm2(drift * 2.45 + vec2(4.1, 7.3)));
+		float cluster = smoothstep(0.35, 0.64, fbm2(bank * 0.26 + vec2(2.1, 5.9)));
+		float fragments = mix(0.42, max(pancake, brash * 0.64), detail);
+		float bank_ice = shore * mix(0.22, 0.90, cluster) * fragments;
+		ice_mask = bank_ice * winter_factor;
+		brash_share = mix(0.5, brash * (1.0 - pancake), detail);
+		ice_col = mix(vec3(0.44, 0.53, 0.62), vec3(0.74, 0.81, 0.87),
+			mix(0.48, max(rim, brash * 0.52), detail));
+
+		water = mix(water, vec3(0.024, 0.039, 0.059),
+			winter_factor * smoothstep(0.40, 0.94, depth_t) * 0.76);
+	} else if (winter_factor > 0.01) {
 		// Phase 38B: irregular, broken, feathered ice shelf. Low-frequency
 		// world-space noise swings its width between 0 m (exposed rocky points)
 		// and 4.2 m (sheltered coves); the old even-width rim is gone. A soft
@@ -377,46 +408,6 @@ void fragment() {
 		float floe_sel = clamp(floe_ice / max(max(shore_ice, floe_ice), 1e-4), 0.0, 1.0);
 		ice_col = mix(shelf_col, floe_col, floe_sel);
 		ice_mask = clamp(max(shore_ice * 0.93, floe_ice), 0.0, 1.0) * winter_factor;
-
-		if (bohus_river) {
-			// Drift the ice slower than the wave field. In current space, the
-			// cross-current frequency is much higher, leaving dark lanes
-			// between long ribbons that meander sideways through slow eddies.
-			vec2 drift = p - advect * 0.45;
-			vec2 ice_flow = vec2(dot(drift, flow), dot(drift, cross_flow));
-			float bend = (fbm2(ice_flow * vec2(0.07, 0.19)) - 0.5) * 3.8;
-			vec2 ribbon_pos = ice_flow + vec2(0.0, bend);
-			float ribbon = fbm2(ribbon_pos * vec2(0.065, 0.48));
-			float eddy = smoothstep(0.42, 0.72, fbm2(p * 0.09 + vec2(8.3, 6.1)));
-			float shallows = 1.0 - smoothstep(2.0, 10.0, d_noisy);
-			float density = max(shallows, eddy * 0.55);
-			float ribbons = smoothstep(0.53, 0.68, ribbon + density * 0.16);
-
-			// Irregular rounded pancakes with pale raised rims plus small
-			// brash fragments. Fade cell detail as its pixel footprint grows.
-			vec2 pancake_uv = ribbon_pos * vec2(0.90, 1.18);
-			vec2 cell = floor(pancake_uv);
-			float seed = hash12(cell);
-			vec2 center = vec2(seed, hash12(cell + vec2(9.3, 4.1)));
-			vec2 local = fract(pancake_uv) - mix(vec2(0.41), vec2(0.59), center);
-			float grit = value_noise2(ribbon_pos * vec2(4.1, 7.3));
-			float radius = mix(0.19, 0.36, seed);
-			float rim_distance = length(local) + (grit - 0.5) * 0.06 - radius;
-			float footprint = length(fwidth(pancake_uv));
-			float aa = clamp(footprint, 0.025, 0.12);
-			float pancake = 1.0 - smoothstep(-aa, 0.0, rim_distance);
-			float rim = smoothstep(-0.095, -0.025, rim_distance);
-			float brash = smoothstep(0.49, 0.83, grit) * 0.68;
-			float fragments = max(pancake, brash);
-			float detail = 1.0 - smoothstep(0.35, 1.15, footprint);
-			float slush_mask = ribbons * mix(0.36, fragments, detail)
-				* mix(0.62, 1.0, density) * winter_factor * (1.0 - ice_mask);
-			vec3 slush_col = mix(vec3(0.42, 0.50, 0.58), vec3(0.79, 0.84, 0.87),
-				mix(0.52, max(rim * pancake, brash) * 0.75 + grit * 0.25, detail));
-			ice_mask += slush_mask;
-			slush_share = slush_mask / max(ice_mask, 1e-4);
-			ice_col = mix(ice_col, slush_col, slush_share);
-		}
 	}
 
 	// --- Phase 42B: open-water wind streaks --------------------------------
@@ -812,11 +803,11 @@ void fragment() {
 	if (bohus_river) {
 		ROUGHNESS = mix(ROUGHNESS, 0.08, winter_factor);
 	}
-	ROUGHNESS = mix(ROUGHNESS, mix(0.78, 0.62, slush_share), ice_mask);
+	ROUGHNESS = mix(ROUGHNESS, mix(0.78, 0.62, brash_share), ice_mask);
 	// Phase 42B: a slightly higher overhead specular floor (0.03 -> 0.10) lets
 	// the wind-ripple micro-glints survive the steep Plan Summer down-look.
 	SPECULAR = mix(0.32, 0.10, top_down);
-	SPECULAR = mix(SPECULAR, mix(0.14, 0.25, slush_share), ice_mask);
+	SPECULAR = mix(SPECULAR, mix(0.14, 0.25, brash_share), ice_mask);
 	METALLIC = 0.0;
 	// Opaque by 0.35 depth so the stepped underwater terrain mesh edge never
 	// shows through the surface as a hard shelf line.
