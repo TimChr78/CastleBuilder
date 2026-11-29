@@ -1514,7 +1514,7 @@ func _scatter_cliff_outcrops(
 		var positions: Array[Vector3] = []
 		if bohus:
 			var slabs := rng.randi_range(3, 4)
-			var lateral_step := rng.randf_range(3.2, 5.5)
+			var lateral_step := rng.randf_range(2.2, 3.6)
 			var terrace_y := spot.y
 			var start_offset := -lateral_step * float(slabs - 1) * 0.5
 			for s in range(slabs):
@@ -1553,18 +1553,16 @@ func _scatter_cliff_outcrops(
 			var mesh_height: float = float((profile["heights"] as Array)[-1])
 			var mesh_width: float = float(profile["half_x"]) * 2.0
 			var mesh_depth: float = float(profile["half_z"]) * 2.0
-			# Target size in metres, independent of the silhouette's own scale.
-			# Bohus terraces are deliberately wide and low-slung (6.5-11.5 m x
-			# 1.6-2.8 m) so the stratified granite bands read as continuous
-			# horizontal shelves; the Headland shore keeps its 2.8-5.0 x 1.6-2.8 m
-			# blocks.
+			# Bohus interlocking bedrock ribs: varied but tight sizes step only
+			# 2.2-3.6 m laterally so adjacent outcrops overlap into continuous,
+			# rugged fractured bedrock bands that follow the island contour.
 			var target_width := rng.randf_range(2.4, 5.0)
 			var target_height := rng.randf_range(1.3, 2.8)
 			var target_depth := 0.0
 			if bohus:
-				target_width = rng.randf_range(6.5, 11.5)
-				target_height = rng.randf_range(1.6, 2.8)
-				target_depth = rng.randf_range(3.2, 5.2)
+				target_width = rng.randf_range(4.2, 7.6)
+				target_height = rng.randf_range(1.8, 3.0)
+				target_depth = rng.randf_range(2.8, 4.4)
 			elif coastal:
 				target_width = rng.randf_range(2.8, 5.0)
 				target_height = rng.randf_range(1.6, 2.8)
@@ -1574,12 +1572,10 @@ func _scatter_cliff_outcrops(
 			if bohus:
 				sz = target_depth / maxf(mesh_depth, 0.1)
 			var slab_scale := Vector3(sx, sy, sz)
-			# Keep the ledges horizontally terraced, like real Bohuslän granite
-			# strata: the flat top faces up, only a slight 10% tilt on Bohus (14%
-			# elsewhere) beds it into the slope, and the yaw is applied AFTER the
-			# tilt so the deliberately oriented slope never rotates away from the
-			# crag face.
-			var up_tilt := 0.10 if bohus else 0.14
+			# Phase 11B: Bohus slabs tilt 40% into the crag slope so their tops
+			# follow the granite's natural dip instead of reading as flat,
+			# floating lilypads; other sites keep their subtle 14% bed.
+			var up_tilt := 0.40 if bohus else 0.14
 			var up := Vector3.UP.lerp(normal, up_tilt).normalized()
 			var align := Basis.IDENTITY
 			var tilt_axis := Vector3.UP.cross(up)
@@ -1587,14 +1583,16 @@ func _scatter_cliff_outcrops(
 				align = Basis(tilt_axis.normalized(), Vector3.UP.angle_to(up))
 			var yaw := atan2(normal.x, normal.z) + rng.randf_range(-0.35, 0.35)
 			var basis := (align * Basis(Vector3.UP, yaw)).scaled(slab_scale)
-			# Shallow sink (18-28% of height) leaves most of each ledge proud of
-			# the turf, and every Bohus / Headland ledge is pushed OUTWARD along
-			# the downslope so its flat mossy top and sheer granite face jut
-			# boldly out of the crag instead of hiding flush in it.
+			# Phase 11B: Bohus outcrops sink DEEP into the crag (44-58% of their
+			# height + 0.25 m) and only creep a subtle 0.35-0.85 m downslope, so
+			# each rock emerges organically from the granite instead of
+			# cantilevering out like a mushroom-cap disc. The Headland shore
+			# keeps its prouder 0.8-1.4 m push.
 			var sink := target_height * rng.randf_range(0.18, 0.28)
 			var outward_push := 0.0
 			if bohus:
-				outward_push = rng.randf_range(1.5, 2.2)
+				sink = target_height * rng.randf_range(0.44, 0.58) + 0.25
+				outward_push = rng.randf_range(0.35, 0.85)
 			elif coastal:
 				outward_push = rng.randf_range(0.8, 1.4)
 			var slab_position := position + Vector3(

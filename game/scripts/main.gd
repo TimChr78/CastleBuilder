@@ -386,16 +386,17 @@ func _apply_site_look(site_id: String) -> void:
 			water_shallow = Color(0.05, 0.17, 0.26)
 			water_deep = Color(0.02, 0.08, 0.16)
 			water_foam = Color(0.78, 0.84, 0.84)
-			# Loop 17B: the Headland's wide panorama needs a 165 m cascade, and
-			# the longer 0.06 / 0.18 / 0.45 splits plus the razor 0.22 blur and
-			# 0.45 normal offset keep every tree shadow crisp and matched to its
-			# silhouette instead of dissolving into a blurry blob at distance.
-			_site_shadow_max_distance = 165.0
+			# Loop 17B / Phase 11B: the Headland's wide panorama keeps a 135 m
+			# cascade so the near 0.045 / 0.14 / 0.36 splits concentrate shadow
+			# resolution right where the foreground trees are; the razor 0.22
+			# blur and 0.45 normal offset keep every tree shadow crisp and
+			# matched to its silhouette instead of smearing into a soft blob.
+			_site_shadow_max_distance = 135.0
 			_site_shadow_blur = 0.22
 			_site_shadow_normal_bias = 0.45
-			_site_shadow_split_1 = 0.06
-			_site_shadow_split_2 = 0.18
-			_site_shadow_split_3 = 0.45
+			_site_shadow_split_1 = 0.045
+			_site_shadow_split_2 = 0.14
+			_site_shadow_split_3 = 0.36
 		"lake_island":
 			# Lush damp island grass rising out of a blue-green lake.
 			grass_tint = Color(0.94, 1.12, 0.84)
@@ -574,13 +575,13 @@ func _setup_environment() -> void:
 	# Strong contact occlusion: the shaded inner faces of courtyards, the foot
 	# of every wall and the plan-view parapets need real depth or the massing
 	# reads as flat cut-outs from above.
-	environment.ssao_radius = 1.5
-	environment.ssao_intensity = 1.45
+	environment.ssao_radius = 2.4
+	environment.ssao_intensity = 2.15
 	environment.ssao_power = 1.5
-	environment.ssao_detail = 0.6
+	environment.ssao_detail = 0.85
 	environment.ssao_horizon = 0.06
 	environment.ssao_sharpness = 0.98
-	environment.ssao_light_affect = 0.22
+	environment.ssao_light_affect = 0.42
 
 	# Screen-space indirect lighting: short-range colour bleed from sunlit
 	# stone onto the shaded faces and courtyard floors right next to it.

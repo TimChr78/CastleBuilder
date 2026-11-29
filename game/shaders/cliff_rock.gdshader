@@ -6,10 +6,11 @@
 // terrain uses so the island rim reads as massive interlocking Nordic granite.
 //
 // World-space triplanar sampling keeps vertical fractured faces, overhangs and
-// flat shelves equally detailed with no UV stretching. Upward slab tops blend
-// into a lush moss cap so the outcrops tie seamlessly into the grassy plateau,
-// and the lowest band above the waterline darkens and glosses over as wet,
-// water-lapped coastal granite.
+// flat shelves equally detailed with no UV stretching. The bare rock matches
+// the terrain's weathered grey granite and upward slab tops carry only broken,
+// crevice-hugging dark moss, so the outcrops merge into the crag instead of
+// reading as bright mushroom-cap discs. The lowest band above the waterline
+// darkens and glosses over as wet, water-lapped coastal granite.
 //
 // UV contract: this shader reads world position only; mesh vertex COLOR and the
 // MultiMesh instance COLOR are both treated as sRGB encodings of a granite
@@ -121,23 +122,42 @@ void fragment() {
 		warm = smoothstep(0.36, 0.78, broad);
 	}
 
-	vec3 albedo = mix(rock_base.rgb, rock_warm.rgb, smoothstep(0.30, 0.78, warm));
-	// Crisp dark joints between stratified blocks.
-	albedo *= mix(0.52, 1.0, crevice);
-	albedo = mix(albedo, lichen_color.rgb, lichen * 0.48);
+	// Bare rock base matched in linear space to terrain.gdshader's source_color
+	// Bohus granite (sRGB 0.44..0.47 -> linear 0.16..0.18) so 3D outcrops merge
+	// seamlessly into the crag bedrock instead of popping as pale grey discs.
+	vec3 bare_rock = vec3(0.155, 0.170, 0.180);
+	float mineral_low = fbm2(wp.xz * 0.55 + wp.y * 0.11);
+	float mineral_mid = fbm2(wp.xz * 2.10 + vec2(13.7, 4.9));
+	bare_rock *= 0.84 + 0.26 * mineral_low;
+	bare_rock *= 0.90 + 0.20 * mineral_mid;
+	float feldspar = smoothstep(0.55, 0.86, mineral_mid * 0.6 + mineral_low * 0.4);
+	bare_rock = mix(bare_rock, vec3(0.215, 0.190, 0.155), feldspar * 0.30);
+	float slate_seam = smoothstep(0.52, 0.84, 1.0 - mineral_mid);
+	bare_rock = mix(bare_rock, vec3(0.090, 0.105, 0.120), slate_seam * 0.24);
+	// Crisp dark joints between stratified blocks (cliff detail G crevices).
+	bare_rock *= mix(0.58, 1.0, crevice);
+	bare_rock = mix(
+		bare_rock,
+		bare_rock * vec3(1.10, 1.04, 0.94),
+		smoothstep(0.30, 0.78, warm) * 0.24
+	);
+	vec3 albedo = bare_rock;
+	albedo = mix(albedo, lichen_color.rgb * 0.86, lichen * 0.32);
 
-	// Mossy top shelves: upwards-facing slab tops gather a lush Nordic moss cap
-	// so the 3D outcrops melt into the grassy island plateau.
-	float moss_field = fbm2(wp.xz * 0.13 + wp.y * 0.09);
-	float top = smoothstep(0.55, 0.85, n.y);
-	float moss = top * smoothstep(0.34, 0.72, moss_field);
-	moss = clamp(moss, 0.0, 1.0);
-	albedo = mix(albedo, moss_cap.rgb * season_grass_tint * (0.86 + 0.28 * moss_field), moss);
+	// Broken, crevice-hugging dark Nordic moss on upwards-facing slab tops.
+	// Deliberately sparse and dark: the old bright green/tan blanket read as a
+	// flat "mushroom cap" disc; this retreats into the joints instead.
+	float moss_field = fbm2(wp.xz * 0.65 + vec2(5.0, 11.0));
+	float top_moss = smoothstep(0.62, 0.88, n.y)
+		* smoothstep(0.42, 0.78, moss_field) * 0.45;
+	vec3 dark_moss = vec3(0.14, 0.19, 0.09);
+	albedo = mix(albedo, dark_moss, top_moss * mix(0.55, 1.0, crevice));
 
-	// Autumn warmth: the mossy ledge cap turns russet-amber on the autumn crag.
+	// Autumn: keep the bare granite cool grey; only the subtle mossy crevices
+	// shift toward a dark olive-umber, never bright tan slab tops.
 	if (autumn_warmth > 0.001) {
-		vec3 russet_moss = vec3(0.42, 0.28, 0.10) * (0.86 + 0.28 * moss_field);
-		albedo = mix(albedo, russet_moss, moss * autumn_warmth * 0.78);
+		vec3 autumn_crack_moss = vec3(0.18, 0.14, 0.07);
+		albedo = mix(albedo, autumn_crack_moss, top_moss * autumn_warmth * 0.65);
 	}
 
 	// Underside overhang shadow: every jutting stepped granite ledge casts a
@@ -169,7 +189,7 @@ void fragment() {
 	albedo = clamp(albedo * tint, vec3(0.0), vec3(1.0));
 	ALBEDO = albedo;
 
-	float roughness = mix(0.86, 0.92, moss);
+	float roughness = mix(0.86, 0.92, top_moss);
 	roughness = mix(roughness, 0.24, wet);
 	roughness = mix(roughness, 0.62, snow_mask);
 	ROUGHNESS = roughness;

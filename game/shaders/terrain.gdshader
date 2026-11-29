@@ -665,9 +665,21 @@ void fragment() {
 	// craggy triplanar cliff relief on the steep rock. Both fade naturally via
 	// their masks so the mossy plateau rim stays a soft roll-off.
 	if (use_terrain_textures) {
+		// Foreground turf micro-relief: two rotated world-space XZ normal taps
+		// (0.14 and a 43-degree-rotated 0.095) give Headland's near lawn crisp
+		// micro-relief. Only the close grass receives it and it fades fully by
+		// 44 m, so no distant moiré is introduced.
+		vec3 mn_a = texture(meadow_normal_tex, wp.xz * 0.14).xyz * 2.0 - 1.0;
+		mat2 meadow_nrot = mat2(vec2(0.7314, -0.6820), vec2(0.6820, 0.7314));
+		vec3 mn_b = texture(meadow_normal_tex, meadow_nrot * wp.xz * 0.095).xyz * 2.0 - 1.0;
+		vec2 mn_xy = (mn_a.xy + mn_b.xy) * 0.5;
+		vec3 grass_pert = vec3(mn_xy.x, 0.0, mn_xy.y);
+		grass_pert -= n * dot(grass_pert, n);
+		float meadow_near = 1.0 - smoothstep(26.0, 44.0, length(wp - CAMERA_POSITION_WORLD));
+		bumped = normalize(bumped + grass_pert * 0.36 * meadow_near * grass_mask);
+
 		float cliff_w = smoothstep(0.25, 0.62, bedrock_mask);
-		// Keep meadow normals completely smooth (zero brushed slope streaks);
-		// cliffs retain full craggy triplanar normal relief.
+		// Cliffs retain full craggy triplanar normal relief.
 		vec3 cn = triplanar_cliff_normal(wp, n);
 		vec3 cliff_pert = cn - n * dot(cn, n);
 		bumped = normalize(bumped + cliff_pert * 0.85 * cliff_w);

@@ -268,6 +268,19 @@ vec3 weathered_stone(vec3 albedo, vec3 wp, vec3 wn, float fresh_lift, out float 
 	// Stronger damp, mossy-dark footing over the lowest 2.8 m so the base sits
 	// distinctly darker and greener than the sun-bleached upper wall.
 	albedo *= mix(0.66, 1.0, smoothstep(0.0, 2.8, above_base));
+	// --- Organic wall-to-ground moss skirt -------------------------------
+	// Below ~2.2 m the stone/turf join is broken by a world-space FBM offset so
+	// the base of walls and towers creeps into damp dark earth instead of
+	// meeting the turf along a harsh straight line.
+	float skirt_field = fbm3(wp * 0.65);
+	float skirt_above = max(above_base + (skirt_field - 0.5) * 1.30, 0.0);
+	float earth_skirt = 1.0 - smoothstep(0.0, 2.2, skirt_above);
+	albedo *= mix(0.62, 1.0, 1.0 - earth_skirt);
+	// Creeping olive-moss lichen; in winter/frost it dulls to a muted russet-
+	// brown so the snowline skirt never glows green against the cold stone.
+	vec3 skirt_moss = mix(vec3(0.14, 0.19, 0.09), vec3(0.20, 0.15, 0.09), clamp(max(winter_frost, snow_cover), 0.0, 1.0));
+	float skirt_moss_amt = smoothstep(0.40, 0.72, skirt_field) * earth_skirt;
+	albedo = mix(albedo, skirt_moss, skirt_moss_amt * 0.42 * weather);
 	float bleached = smoothstep(2.0, 6.0, above_base);
 	albedo = mix(
 		albedo,
@@ -476,7 +489,7 @@ void fragment() {
 		vec3 wp = v_world_pos;
 		vec3 wn = normalize(v_world_normal);
 		float cam_dist = length(wp - CAMERA_POSITION_WORLD);
-		float normal_dist_fade = 1.0 - smoothstep(24.0, 62.0, cam_dist);
+		float normal_dist_fade = 1.0 - smoothstep(26.0, 58.0, cam_dist);
 		float grain_dist_fade = 1.0 - smoothstep(35.0, 75.0, cam_dist);
 		// LOD shells keep the roof-tile flag in CUSTOM0.a.
 		bool is_roof = v_custom.a < 0.0;
@@ -565,7 +578,7 @@ void fragment() {
 		if (ashlar_surface) {
 			// Real mipmapped course/bevel relief on vertical walls; upward
 			// parapet tops read as clean dressed flagstone with zero crosshatch.
-			float ashlar_n = abs(wn.y) > 0.7 ? 0.0 : -0.50;
+			float ashlar_n = abs(wn.y) > 0.7 ? -0.30 : -0.66;
 			vec3 n_tex_w = triplanar_ashlar_normal(wp, wn);
 			vec3 n_tex_t = n_tex_w - wn * dot(n_tex_w, wn);
 			NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(n_tex_t, 0.0)).xyz * ashlar_n * normal_dist_fade);
@@ -650,9 +663,17 @@ void fragment() {
 			albedo = mix(albedo, palette_mortar() * (0.88 + 0.24 * d.b), (1.0 - d.g) * mortar_dist_fade * 0.58 * wall_mask);
 			albedo *= 1.0 + (d.b - 0.5) * 0.24 * mix(0.35, 1.0, wall_mask);
 			albedo *= 0.90 + 0.16 * d.a;
+			albedo *= mix(0.84, 1.04, patches);
 		}
 		float contact_ao = 1.0;
 		albedo = weathered_stone(albedo, wp, wn, fresh_lift, contact_ao);
+
+		// --- Softened 90-degree architectural corners (edge wear) ---------
+		// Screen-space normal curvature peaks on sharp arrises (merlons,
+		// parapets, keeps, buttresses). Lift and slightly polish them so every
+		// right-angle corner reads as centuries of worn stone, not a CAD edge.
+		float corner_wear = clamp(length(fwidth(wn)) * 1.15, 0.0, 1.0) * (1.0 - smoothstep(18.0, 48.0, cam_dist));
+		albedo = mix(albedo, albedo * vec3(1.12, 1.10, 1.06), corner_wear * 0.42);
 
 		ALBEDO = albedo;
 		ROUGHNESS = clamp(
@@ -663,6 +684,7 @@ void fragment() {
 		if (is_roof) {
 			ROUGHNESS = clamp(roof_rough, 0.0, 1.0);
 		}
+		ROUGHNESS = mix(ROUGHNESS, 0.56, corner_wear * 0.35);
 		SPECULAR = 0.32;
 		METALLIC = 0.0;
 
@@ -777,12 +799,12 @@ void fragment() {
 	vec3 wp = v_world_pos;
 	vec3 wn = normalize(v_world_normal);
 	float cam_dist = length(wp - CAMERA_POSITION_WORLD);
-	float normal_dist_fade = 1.0 - smoothstep(24.0, 62.0, cam_dist);
+	float normal_dist_fade = 1.0 - smoothstep(26.0, 58.0, cam_dist);
 	float grain_dist_fade = 1.0 - smoothstep(35.0, 75.0, cam_dist);
 	if (ashlar_surface) {
 		// Real mipmapped course/bevel relief. Upward-facing parapet tops get a
 		// gentle 0.22 strength so coping stays crisp with zero speckle.
-		float ashlar_n = abs(wn.y) > 0.7 ? 0.0 : -0.50;
+		float ashlar_n = abs(wn.y) > 0.7 ? -0.30 : -0.66;
 		vec3 n_tex_w = triplanar_ashlar_normal(wp, wn);
 		vec3 n_tex_t = n_tex_w - wn * dot(n_tex_w, wn);
 		NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(n_tex_t, 0.0)).xyz * ashlar_n * normal_dist_fade);
@@ -878,13 +900,22 @@ void fragment() {
 		albedo = mix(albedo, palette_mortar() * (0.88 + 0.24 * d.b), (1.0 - d.g) * mortar_dist_fade * 0.58 * wall_mask);
 		albedo *= 1.0 + (d.b - 0.5) * 0.24 * mix(0.35, 1.0, wall_mask);
 		albedo *= 0.90 + 0.16 * d.a;
+		albedo *= mix(0.84, 1.04, patches_mix);
 	}
 	float contact_ao = 1.0;
 	albedo = weathered_stone(albedo, wp, wn, fresh_lift, contact_ao);
 
+	// --- Softened 90-degree architectural corners (edge wear) -------------
+	// Screen-space normal curvature peaks on sharp arrises (merlons, parapets,
+	// keeps, buttresses). Lift and slightly polish them so every right-angle
+	// corner reads as centuries of worn stone instead of a razor CAD edge.
+	float corner_wear = clamp(length(fwidth(wn)) * 1.15, 0.0, 1.0) * (1.0 - smoothstep(18.0, 48.0, cam_dist));
+	albedo = mix(albedo, albedo * vec3(1.12, 1.10, 1.06), corner_wear * 0.42);
+
 	ALBEDO = albedo;
 	ROUGHNESS = clamp(0.58 + 0.16 * grain_mix + 0.18 * mortar + 0.12 * age - streaks * 0.10 * weathering_strength, 0.0, 1.0);
 	ROUGHNESS = mix(ROUGHNESS, clamp(roof_rough, 0.0, 1.0), slate);
+	ROUGHNESS = mix(ROUGHNESS, 0.56, corner_wear * 0.35);
 	SPECULAR = 0.32;
 	METALLIC = 0.0;
 

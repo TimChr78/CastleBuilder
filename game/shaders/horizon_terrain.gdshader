@@ -122,19 +122,22 @@ void fragment() {
 	// umber, peat-ochre and leftover mossy-green stubble.
 	if (autumn_warmth > 0.001) {
 		float autumn_field = fbm2(wp.xz * 0.026 + vec2(9.1, 4.3));
-		// Deep umber-olive stubble against warm damp peat-ochre ground.
-		vec3 autumn_meadow = mix(
-			vec3(0.15, 0.13, 0.055),
-			vec3(0.21, 0.13, 0.048),
-			smoothstep(0.35, 0.75, autumn_field)
+		// Preserve strong woodland / heathland / clearing tonal contrast across
+		// the distant hills instead of flattening into one uniform mustard.
+		// Muted golden-ochre meadow clearings against rich russet-umber heath.
+		vec3 autumn_valley = mix(
+			vec3(0.24, 0.13, 0.05),
+			vec3(0.26, 0.19, 0.08),
+			clearing
 		);
-		// ~35% of the fields keep leftover cool mossy-green meadow patches.
-		float autumn_moss = smoothstep(0.36, 0.66, autumn_field);
-		// Low ground and riverbanks retain green far longer.
-		float autumn_low = 1.0 - smoothstep(1.0, 3.5, wp.y);
-		autumn_moss = clamp(autumn_moss + autumn_low * 0.55, 0.0, 1.0);
-		autumn_meadow = mix(autumn_meadow, vec3(0.10, 0.16, 0.065), autumn_moss * 0.70);
-		albedo = mix(albedo, autumn_meadow, autumn_warmth * 0.82);
+		// Deep dark-olive pine woodland patches.
+		autumn_valley = mix(autumn_valley, vec3(0.08, 0.13, 0.06), woodland * 0.85);
+		// Leftover cool mossy-green hollows along the riverbanks.
+		float river_hollow = 1.0 - smoothstep(0.5, 3.5, wp.y);
+		autumn_valley = mix(autumn_valley, vec3(0.10, 0.16, 0.065), river_hollow * 0.70);
+		// Broad organic tonal drift so the valley never reads as a flat sheet.
+		autumn_valley *= 0.88 + 0.26 * autumn_field;
+		albedo = mix(albedo, autumn_valley, autumn_warmth * 0.84);
 	}
 
 	// Winter snow: slope + elevation-driven, so distant hills read as coherent
