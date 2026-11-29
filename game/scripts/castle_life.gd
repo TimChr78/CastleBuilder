@@ -32,6 +32,14 @@ const NORDIC_BLUE := Color(0.16, 0.29, 0.52)
 # blue field with a bold golden-yellow cross.
 const SWEDISH_BLUE := Color(0.06, 0.28, 0.56)
 const SWEDISH_YELLOW := Color(0.95, 0.78, 0.14)
+# Phase 20A: crisp period heraldry for the Edwardian and Baltic banners. These
+# are painted as flat woven pixels, never as a blurry purple-to-orange gradient.
+const EDWARDIAN_CRIMSON := Color(0.549, 0.114, 0.141)  # #8C1D24
+const EDWARDIAN_GOLD := Color(0.831, 0.643, 0.220)  # #D4A438
+const EDWARDIAN_TRIM := Color(0.18, 0.08, 0.07)
+const BALTIC_CREAM := Color(0.875, 0.855, 0.804)  # #DFDACD
+const BALTIC_CRIMSON := Color(0.541, 0.137, 0.137)  # #8A2323
+const BALTIC_FIMBRIATION := Color(0.78, 0.62, 0.28)
 const STONE := Color(0.55, 0.54, 0.50)
 # Cool dressed limestone for Edwardian battlement merlons: distinct from the
 # warmer rubble wall stone so the crenellated rim reads crisply from above.
@@ -1163,11 +1171,22 @@ func _add_banner(candidate: Dictionary, index: int, style_id: String = "") -> vo
 
 	var cloth: Dictionary
 	var cloth_material: Material = _cloth_material
-	if style_id == "nordic_granite":
-		# 1771 Bohus flew the Swedish flag, not a generic heraldic pennant.
-		# The texture is painted in code (32x20 px), so no external asset ships.
+	var flag_texture: Texture2D = null
+	# Phase 20A: every heraldic site flies its own crisp painted cloth instead
+	# of a generic banded pennant. `nordic_granite` keeps the 1771 Swedish flag;
+	# the Edwardian and Baltic sites get their own period heraldry.
+	match style_id:
+		"nordic_granite":
+			flag_texture = _make_swedish_flag_texture()
+		"edwardian_welsh":
+			flag_texture = _make_edwardian_flag_texture()
+		"baltic_brick":
+			flag_texture = _make_baltic_flag_texture()
+	if flag_texture != null:
 		var flag_material := StandardMaterial3D.new()
-		flag_material.albedo_texture = _make_swedish_flag_texture()
+		flag_material.albedo_texture = flag_texture
+		# White albedo so the painted heraldry is never muddied by a site tint.
+		flag_material.albedo_color = Color.WHITE
 		flag_material.vertex_color_use_as_albedo = false
 		flag_material.cull_mode = BaseMaterial3D.CULL_DISABLED
 		flag_material.roughness = 0.84
@@ -1232,6 +1251,77 @@ func _make_swedish_flag_texture() -> ImageTexture:
 			if vertical or horizontal:
 				image.set_pixel(x, y, SWEDISH_YELLOW)
 	return ImageTexture.create_from_image(image)
+
+
+## Phase 20A: crisp medieval quartering for the Edwardian Headland — crimson
+## and royal gold in four flat quadrants inside a dark border trim. No blurry
+## purple-to-orange gradient anywhere; every pixel stays a clean heraldic hue.
+func _make_edwardian_flag_texture() -> ImageTexture:
+	var width := 32
+	var height := 20
+	var image := Image.create(width, height, false, Image.FORMAT_RGBA8)
+	for y in range(height):
+		for x in range(width):
+			var top := y * 2 < height
+			var left := x * 2 < width
+			var color := EDWARDIAN_CRIMSON if top == left else EDWARDIAN_GOLD
+			if x == 0 or y == 0 or x == width - 1 or y == height - 1:
+				color = EDWARDIAN_TRIM
+			image.set_pixel(x, y, _weave_flag_pixel(color, x, y))
+	return ImageTexture.create_from_image(image)
+
+
+## Phase 20A: Baltic brick-era banner — a cream field with a bold crimson
+## Nordic/Teutonic cross and a thin gold fimbriation tracing the cross arms.
+func _make_baltic_flag_texture() -> ImageTexture:
+	var width := 32
+	var height := 20
+	var image := Image.create(width, height, false, Image.FORMAT_RGBA8)
+	image.fill(BALTIC_CREAM)
+	var cross_x := int(round(float(width) * 0.32))
+	var cross_w := 5
+	var bar_y := int(round(float(height) * 0.5))
+	var bar_h := 4
+	var arm_half := floori(float(cross_w) * 0.5)
+	var bar_half := floori(float(bar_h) * 0.5)
+	var vertical_left := cross_x - arm_half
+	var vertical_right := vertical_left + cross_w
+	var bar_top := bar_y - bar_half
+	var bar_bottom := bar_top + bar_h
+	for y in range(height):
+		for x in range(width):
+			var vertical := x >= vertical_left and x < vertical_right
+			var horizontal := y >= bar_top and y < bar_bottom
+			if vertical or horizontal:
+				image.set_pixel(x, y, _weave_flag_pixel(BALTIC_CRIMSON, x, y))
+				continue
+			# One-pixel gold fimbriation hugging the crimson cross.
+			var touches_cross := (
+				(x > 0 and x - 1 >= vertical_left and x - 1 < vertical_right)
+				or (x + 1 < width and x + 1 >= vertical_left and x + 1 < vertical_right)
+				or (y > 0 and y - 1 >= bar_top and y - 1 < bar_bottom)
+				or (y + 1 < height and y + 1 >= bar_top and y + 1 < bar_bottom)
+			)
+			if touches_cross:
+				image.set_pixel(x, y, _weave_flag_pixel(BALTIC_FIMBRIATION, x, y))
+			else:
+				image.set_pixel(x, y, _weave_flag_pixel(BALTIC_CREAM, x, y))
+	return ImageTexture.create_from_image(image)
+
+
+## Faint plain-weave modulation shared by the painted banners: alternating
+## warp/weft threads keep the flat pixels reading as cloth at banner scale
+## without softening the crisp heraldic edges.
+func _weave_flag_pixel(color: Color, x: int, y: int) -> Color:
+	var shade := 1.0
+	shade += 0.035 if (x % 2) == 0 else -0.035
+	shade += 0.025 if (y % 2) == 0 else -0.025
+	return Color(
+		clampf(color.r * shade, 0.0, 1.0),
+		clampf(color.g * shade, 0.0, 1.0),
+		clampf(color.b * shade, 0.0, 1.0),
+		color.a
+	)
 
 
 func _build_cloth(
@@ -2644,6 +2734,13 @@ func _add_wall_buttresses(elements: Array) -> void:
 
 	var cap_mesh := BoxMesh.new()
 	cap_mesh.size = Vector3(1.05, 0.16, 0.62)
+	# Phase 20A: on Baltic brick the old pale-grey coping piers read as a light
+	# grey vertical stripe pasted onto the red keep face. Warm the piers to the
+	# same weathered dark-red brick as the flues so they integrate with the wall.
+	var pier_material: Material = _coping_material
+	if _style_id == "baltic_brick":
+		_ensure_chimney_material()
+		pier_material = _chimney_material
 	var index := 0
 	for wall in walls:
 		var length := float(wall["length"])
@@ -2671,9 +2768,9 @@ func _add_wall_buttresses(elements: Array) -> void:
 			root.rotation.y = atan2(outward.x, outward.y)
 			add_child(root)
 			_detail_nodes.append(root)
-			_add_mesh_instance(root, mesh, _coping_material, Vector3.ZERO, "Pier", true)
+			_add_mesh_instance(root, mesh, pier_material, Vector3.ZERO, "Pier", true)
 			_add_mesh_instance(
-				root, cap_mesh, _coping_material, Vector3(0.0, rise, 0.17), "Cap", true
+				root, cap_mesh, pier_material, Vector3(0.0, rise, 0.17), "Cap", true
 			)
 			index += 1
 

@@ -787,7 +787,15 @@ func _apply_sun_time(hour: float) -> void:
 		# Loop 15B 320..920 m curve pushes the haze back so the far woodland
 		# and layered ridge stay crisp while the citadel is never fogged at
 		# all; sky affect stays zero because depth fog must never tint the sky.
-		_environment.fog_light_color = horizon
+		var fog_color := horizon
+		var fog_density := 0.01
+		# Phase 20A: the Headland's 3.6 km ocean used to end in a hard bright
+		# white fog bar at the horizon. Pulling the haze toward a soft maritime
+		# blue and halving the density lets the sea melt into the coastal sky.
+		if _active_site_id == "coastal_headland":
+			fog_color = horizon.lerp(Color(0.46, 0.56, 0.68), 0.52)
+			fog_density = 0.0045
+		_environment.fog_light_color = fog_color
 		_environment.fog_light_energy = 0.95
 		_environment.fog_depth_begin = 320.0
 		# Phase 15A: winter's snow-bleached horizon needs roughly 35% less
@@ -797,7 +805,7 @@ func _apply_sun_time(hour: float) -> void:
 		# lightens the density field to keep both knobs in agreement.
 		var winter_fog_scale := 0.68 if _visual_season == "winter" else 1.0
 		_environment.fog_depth_end = 920.0 / winter_fog_scale
-		_environment.fog_density = 0.01 * winter_fog_scale
+		_environment.fog_density = fog_density * winter_fog_scale
 		_environment.fog_depth_curve = 1.10
 		_environment.fog_sky_affect = 0.0
 		# Sky-sourced ambient at low energy: SDFGI/SSIL supply the multi-bounce

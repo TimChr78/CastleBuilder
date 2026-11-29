@@ -603,8 +603,9 @@ void fragment() {
 		fresh_lift = (1.0 - smoothstep(0.0, 0.08, behind)) * step(0.0, behind);
 	}
 
-	// Phase 15B: fractional coverage of the matte paved M2 Baltic wall-walk.
-	// Set inside each LOD branch below; zero for every other palette/surface.
+	// Phase 15B/20B: fractional coverage of the matte flagstone-paved wall-walk.
+	// Set inside each LOD branch below for every stone palette; roofs opt out
+	// because they carry their own tile detail.
 	float walk_pave = 0.0;
 
 	if (lod_level >= 1) {
@@ -616,7 +617,8 @@ void fragment() {
 		float grain_dist_fade = 1.0 - smoothstep(35.0, 75.0, cam_dist);
 		// LOD shells keep the roof-tile flag in CUSTOM0.a.
 		bool is_roof = v_custom.a < 0.0;
-		if (material_palette == 1 && !is_roof) {
+		// Phase 20B: every stone palette paves its wall-walks; roofs keep tiles.
+		if (!is_roof) {
 			walk_pave = smoothstep(0.72, 0.84, wn.y);
 		}
 		bool ashlar_surface = use_ashlar_textures && !is_roof;
@@ -885,7 +887,8 @@ void fragment() {
 	// Roof tiles carry a negative encoded height; only real wall/plinth
 	// surfaces take the mipmapped ashlar stone detail.
 	bool ashlar_surface = use_ashlar_textures && custom.a >= 0.0;
-	if (material_palette == 1 && custom.a >= 0.0) {
+	// Phase 20B: every stone palette paves its wall-walks; roofs keep tiles.
+	if (custom.a >= 0.0) {
 		walk_pave = smoothstep(0.72, 0.84, normalize(v_world_normal).y);
 	}
 
@@ -1193,12 +1196,13 @@ void fragment() {
 #endif
 	}
 
-	// --- Phase 15B/16B: crisp grey flagstone M2 Baltic wall-walk ---------
+	// --- Phase 15B/16B/20B: crisp weathered flagstone wall-walk -----------
 	// The parapet deck between the merlons used to shade as glossy smooth
-	// orange-red brick (and later as flat salmon-pink plaster). It now reads
-	// as cool weathered grey paving stone laid as staggered flagstone courses
-	// with crisp dark mortar grooves: matte, tactile and unmistakably a
-	// hand-laid walked surface.
+	// brick or a flat beige slab. It now reads as weathered paving stone laid
+	// as staggered flagstone courses with crisp dark mortar grooves: matte,
+	// tactile and unmistakably a hand-laid walked surface. Phase 20B extends
+	// the paving from Baltic brick to every stone palette so Bohus granite and
+	// Edwardian sandstone wall-walks stop reading as smooth plain slabs.
 	if (walk_pave > 0.001) {
 		vec3 wpave = v_world_pos;
 		// Staggered courses: alternate rows shift half a flagstone so the deck
@@ -1211,12 +1215,20 @@ void fragment() {
 		vec2 fedge = min(fract(fuv), 1.0 - fract(fuv));
 		float joint = 1.0 - smoothstep(0.0, 0.06 + joint_px, min(fedge.x, fedge.y));
 		// Average the crisp grooves away once they fall below a pixel so the
-		// wall-walk never shimmers at distance.
+		// wall-walk never shimmers at distance (critical for the plan view).
 		joint *= 1.0 - smoothstep(0.30, 0.75, joint_px);
 		float flag_id = hash21(fcell + vec2(7.3, 11.9));
 		float flag_grain = fbm3(vec3(wpave.x * 1.7, wpave.z * 1.7, 3.1));
-		// Cool weathered paving stone with per-flagstone tone (0.86..1.14).
-		vec3 pave = vec3(0.22, 0.22, 0.20) * (0.86 + 0.28 * flag_id);
+		// Per-palette weathered flagstone tint so the deck always belongs to the
+		// wall beneath it instead of bolted-on generic grey slabs.
+		vec3 pave_tint = vec3(0.22, 0.22, 0.20);        // Baltic cool grey flags
+		if (material_palette == 2) {
+			pave_tint = vec3(0.20, 0.21, 0.21);          // Nordic cool granite
+		} else if (material_palette == 0) {
+			pave_tint = vec3(0.26, 0.24, 0.20);          // Edwardian Welsh sandstone
+		}
+		// Weathered paving stone with per-flagstone tone (0.86..1.14).
+		vec3 pave = pave_tint * (0.86 + 0.28 * flag_id);
 		pave *= 0.94 + 0.12 * flag_grain;
 		pave *= mix(0.48, 1.0, joint);
 		ALBEDO = mix(ALBEDO, pave, walk_pave);

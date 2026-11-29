@@ -104,11 +104,18 @@ void fragment() {
 	float macro_land = fbm2(wp.xz * 0.0055 + vec2(5.1, 13.7));
 	float macro_forest = smoothstep(0.42, 0.72, macro_land);
 	float macro_pasture = smoothstep(0.44, 0.78, 1.0 - macro_land);
+	// Phase 20B: the rock outcrops are gated above the wet riverbank so the
+	// banks keep their lush dark-green cover while the upper distant flanks
+	// show the exposed granite. The old 0.24..0.27 grey was authored by eye as
+	// if it were sRGB; decoded to linear in Forward+ it rendered as pale
+	// chalk-white on the steep left bank, so it is now a true dark linear
+	// weathered Nordic granite tone.
 	float ridge_rock = smoothstep(0.08, 0.24, 1.0 - n.y)
-		* smoothstep(0.38, 0.70, fbm2(wp.xz * 0.022 + vec2(17.0, 2.3)));
+		* smoothstep(0.38, 0.70, fbm2(wp.xz * 0.022 + vec2(17.0, 2.3)))
+		* smoothstep(4.0, 12.0, wp.y);
 	albedo = mix(albedo, albedo * vec3(0.48, 0.60, 0.48), macro_forest * 0.55);
 	albedo = mix(albedo, albedo * vec3(1.16, 1.10, 0.82), macro_pasture * 0.40);
-	albedo = mix(albedo, vec3(0.24, 0.26, 0.27), ridge_rock * 0.70);
+	albedo = mix(albedo, vec3(0.068, 0.076, 0.084), ridge_rock * 0.70);
 
 	// Subtle grey-mossy hilltops: higher ground loses saturation toward a cool
 	// granite-moss tone while keeping its luminance, so ridges read sculptural
@@ -180,7 +187,9 @@ void fragment() {
 		// blanket so the Winter distance reads as dramatic snow-covered ridges
 		// rather than one continuous white wall.
 		snow *= 1.0 - ridge_rock * 0.65;
-		snow *= mix(1.0, 0.62, max(woodland, macro_forest) * 0.55);
+		// Phase 20B: stronger pine-belt / bare-ridge contrast so Winter reads as
+		// unmistakable dark forest belts and exposed slate instead of white wall.
+		snow *= mix(1.0, 0.45, max(woodland, macro_forest) * 0.75);
 		// Desaturate the underlying valley albedo before laying snow so no
 		// faint green tint bleeds through the Winter distant hills.
 		albedo = mix(albedo, vec3(dot(albedo, vec3(0.2126, 0.7152, 0.0722))), snow_cover * 0.75);
