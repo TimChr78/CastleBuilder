@@ -358,6 +358,25 @@ void fragment() {
 		);
 	}
 
+	// Phase 35A: exponential height-weighted aerial blue-mist perspective so
+	// the distant Bohus hills and ridges recede into layered atmospheric depth
+	// instead of terminating on a hard line against the sky.
+	float cam_dist = length(CAMERA_POSITION_WORLD - wp);
+	float aerial = 1.0 - exp(-max(cam_dist - 240.0, 0.0) * 0.00145);
+	// Low valleys gather a little more mist than high exposed hill crests.
+	float h_weight = 1.0 - smoothstep(4.0, 48.0, wp.y) * 0.32;
+	float aerial_mix = clamp(aerial * h_weight, 0.0, 0.82);
+	// Season-driven mist palette: cool Nordic horizon blue-grey in Summer,
+	// slightly warmed in Autumn, bright winter-morning ice mist under snow.
+	vec3 aerial_summer = vec3(0.42, 0.54, 0.68);
+	vec3 aerial_autumn = mix(aerial_summer, vec3(0.56, 0.54, 0.52), autumn_warmth * 0.55);
+	vec3 aerial_winter = vec3(0.76, 0.82, 0.88);
+	vec3 aerial_col = mix(aerial_autumn, aerial_winter, clamp(snow_cover, 0.0, 1.0));
+	albedo = mix(albedo, aerial_col, aerial_mix * 0.65);
+	// Faint in-scattered light so far ridges genuinely dissolve into the mist
+	// rather than merely darkening toward it.
+	EMISSION = aerial_col * aerial_mix * 0.22;
+
 	ALBEDO = albedo;
 
 	// Matte landscape PBR: fully rough ground with a faint dielectric sheen.

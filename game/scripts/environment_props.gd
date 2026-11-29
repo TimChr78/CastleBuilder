@@ -131,6 +131,9 @@ var _ivy_season_material: Material
 var _shrub_season_material: Material
 var _cliff_season_material: Material
 var _horizon_season_material: Material
+## Phase 35B: dark cool pine-slate material for the distant coastal peninsulas
+## that frame the Headland estuary. Owned here so a season switch can frost it.
+var _peninsula_season_material: StandardMaterial3D
 ## Season-tinted StandardMaterial3D for the tree-root tufts and the mossy
 ## wall-foot cobbles: they sit outside the grass shader, so they carry their
 ## own live tint slot instead of being rebuilt on a season switch.
@@ -296,6 +299,9 @@ func rebuild(
 		_scatter_horizon_trees(site_id, water_level, terrain_centre)
 	else:
 		_build_coastal_distant_isles(water_level)
+		# Phase 35B: 3 staggered low wooded peninsulas / estuary headlands far
+		# out across the water frame the sea horizon behind the castle.
+		_build_coastal_peninsulas(water_level)
 
 	# Adopt the current live season on every freshly built layer, so a rebuild
 	# (site switch, edit) never snaps back to plain summer.
@@ -1072,6 +1078,15 @@ func _apply_season_tints() -> void:
 	_apply_material_season(_shrub_season_material, shrub, shrub_snow, warmth)
 	_apply_material_season(_cliff_season_material, cliff, cliff_snow, warmth)
 	_apply_material_season(_horizon_season_material, horizon, horizon_snow, warmth)
+	# Phase 35B: the distant peninsulas keep their dark pine-slate base and only
+	# take a little autumn warmth or winter frost from the horizon palette.
+	if _peninsula_season_material != null:
+		var peninsula := Color(0.16, 0.24, 0.22)
+		if warmth > 0.0:
+			peninsula = peninsula.lerp(Color(0.34, 0.27, 0.16), warmth * 0.45)
+		if horizon_snow > 0.0:
+			peninsula = peninsula.lerp(Color(0.80, 0.85, 0.90), horizon_snow * 0.55)
+		_peninsula_season_material.albedo_color = peninsula
 	# Phase 12C: the wall-foot fringe and tree-root tufts share the same live
 	# season palette, so winter rimes them and autumn turns them warm amber.
 	_apply_material_season(_tuft_season_material, shrub, shrub_snow * 0.70, warmth)
@@ -3160,6 +3175,115 @@ func _build_coastal_distant_isles(water_level: float) -> void:
 	instance.mesh = mesh
 	_horizon_season_material = _make_horizon_material()
 	instance.material_override = _horizon_season_material
+	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	instance.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+	add_child(instance)
+	_layer_nodes.append(instance)
+
+
+## Phase 35B: the Headland Close-up look wants 2–3 staggered, low wooded coastal
+## peninsulas / distant estuary shores framing the far water behind the castle
+## instead of one empty straight ocean horizon. Each is a wide, low FBM headland
+## sitting 500..1400 m out across the sea (never inside the >480 m keep-out, so
+## it can never clip the playable headland) on the left-rear and right-rear arcs,
+## 12..34 m tall and 220..520 m wide, shaded dark cool coastal pine-slate so it
+## dissolves naturally into the maritime blue haze in both headland presets.
+func _build_coastal_peninsulas(water_level: float) -> void:
+	# Bearing (deg), distance (m), footprint radius (m), peak height above sea.
+	var peninsulas := [
+		[-44.0, 640.0, 240.0, 22.0],
+		[16.0, 990.0, 255.0, 26.0],
+		[64.0, 1390.0, 180.0, 16.0],
+	]
+	var seed_value := _site_seed("coastal_headland") % 7919
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var segments := 32
+	var rings := 12
+	for peninsula in peninsulas:
+		var bearing := deg_to_rad(float(peninsula[0]))
+		var distance := float(peninsula[1])
+		var footprint := float(peninsula[2])
+		var peak := float(peninsula[3])
+		# Hard guard: never let a distant shore creep inside the playable
+		# headland's keep-out radius.
+		if distance - footprint * 0.35 < 480.0:
+			continue
+		var centre := Vector2(cos(bearing), sin(bearing)) * distance
+		var ridge_seed := seed_value + int(distance) * 13
+		var rows: Array = []
+		var row_normals: Array = []
+		var row_colors: Array = []
+		for ring in range(rings + 1):
+			var q := float(ring) / float(rings)
+			var radius := maxf(footprint * q, 0.35)
+			var row_points: Array = []
+			var row_norms: Array = []
+			var row_cols: Array = []
+			for seg in range(segments):
+				var angle := TAU * float(seg) / float(segments)
+				var dir := Vector2(cos(angle), sin(angle))
+				var x := centre.x + dir.x * radius
+				var z := centre.y + dir.y * radius
+				var height := _coastal_isle_height(
+					x, z, radius, footprint, peak, water_level, ridge_seed
+				)
+				var rx := Vector2(x + 3.0 - centre.x, z - centre.y).length()
+				var rz := Vector2(x - centre.x, z + 3.0 - centre.y).length()
+				var hx := _coastal_isle_height(
+					x + 3.0, z, rx, footprint, peak, water_level, ridge_seed
+				)
+				var hz := _coastal_isle_height(
+					x, z + 3.0, rz, footprint, peak, water_level, ridge_seed
+				)
+				var normal := Vector3(height - hx, 3.0, height - hz).normalized()
+				var dome := pow(maxf(1.0 - q * q, 0.0), 1.4)
+				# Near-white vertex colours so the dark pine-slate albedo stays
+				# authoritative: a hair lighter on the wooded crest, sinking
+				# toward a wet darker skirt at the waterline.
+				var color := Color(1.0, 1.0, 1.0).lerp(Color(1.22, 1.18, 1.10), dome * 0.45)
+				color = color.lerp(Color(0.62, 0.68, 0.70), (1.0 - dome) * 0.50)
+				row_points.append(Vector3(x, height, z))
+				row_norms.append(normal)
+				row_cols.append(color)
+			rows.append(row_points)
+			row_normals.append(row_norms)
+			row_colors.append(row_cols)
+
+		for ring in range(rings):
+			var row0_points: Array = rows[ring]
+			var row1_points: Array = rows[ring + 1]
+			var row0_normals: Array = row_normals[ring]
+			var row1_normals: Array = row_normals[ring + 1]
+			var row0_colors: Array = row_colors[ring]
+			var row1_colors: Array = row_colors[ring + 1]
+			for seg in range(segments):
+				var next := (seg + 1) % segments
+				_add_isle_tri(
+					st,
+					row0_points[seg], row0_points[next], row1_points[seg],
+					row0_normals[seg], row0_normals[next], row1_normals[seg],
+					row0_colors[seg], row0_colors[next], row1_colors[seg]
+				)
+				_add_isle_tri(
+					st,
+					row0_points[next], row1_points[next], row1_points[seg],
+					row0_normals[next], row1_normals[next], row1_normals[seg],
+					row0_colors[next], row1_colors[next], row1_colors[seg]
+				)
+
+	var mesh := st.commit()
+	if mesh == null or mesh.get_surface_count() == 0:
+		return
+	var instance := MeshInstance3D.new()
+	instance.name = "CoastalPeninsulas"
+	instance.mesh = mesh
+	_peninsula_season_material = StandardMaterial3D.new()
+	_peninsula_season_material.albedo_color = Color(0.16, 0.24, 0.22)
+	_peninsula_season_material.roughness = 0.95
+	_peninsula_season_material.metallic = 0.0
+	_peninsula_season_material.vertex_color_use_as_albedo = true
+	instance.material_override = _peninsula_season_material
 	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	instance.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	add_child(instance)

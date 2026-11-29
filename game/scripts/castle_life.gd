@@ -4167,15 +4167,16 @@ func _ensure_materials() -> void:
 		_lantern_glass_material.emission = Color(1.0, 0.68, 0.26)
 		_lantern_glass_material.emission_energy_multiplier = 3.2
 	if _window_lit_material == null:
-		# Warm candlelit leaded glass: bright enough that AgX's soft shoulder
-		# blooms it into a Tiny-Glade window dot rather than a flat pale pane.
+		# Phase 35B: real medieval windows in daylight are dark leaded glass, not
+		# glowing yellow bulbs. Deep near-black glass with a faint warm candle
+		# depth inside, plus a subtle metallic sky glint on the panes.
 		_window_lit_material = StandardMaterial3D.new()
-		_window_lit_material.albedo_color = Color(1.0, 0.80, 0.48)
-		_window_lit_material.roughness = 0.25
-		_window_lit_material.metallic = 0.0
+		_window_lit_material.albedo_color = Color(0.14, 0.13, 0.12)
+		_window_lit_material.roughness = 0.18
+		_window_lit_material.metallic = 0.15
 		_window_lit_material.emission_enabled = true
-		_window_lit_material.emission = Color(1.0, 0.68, 0.28)
-		_window_lit_material.emission_energy_multiplier = 1.75
+		_window_lit_material.emission = Color(0.85, 0.62, 0.34)
+		_window_lit_material.emission_energy_multiplier = 0.12
 	if _window_dark_material == null:
 		# Unlit leaded glass in deep shadow: dark, slightly metallic and glossy
 		# so it reads as recessed glazing instead of a painted black rectangle.
