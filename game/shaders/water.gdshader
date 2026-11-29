@@ -235,7 +235,7 @@ void fragment() {
 	// lower with distance so the far water keeps its rich deep sapphire-navy
 	// tone all the way to a crisp, unmistakable sea-to-sky horizon line.
 	float far_sea = smoothstep(140.0, 500.0, cam_dist);
-	fres *= mix(1.0, 0.58, far_sea);
+	fres *= mix(1.0, 0.32, far_sea);
 
 	// Reflected ray: what a mirror at this pixel would look at.
 	vec3 refl = reflect(-view_dir, n);
@@ -245,6 +245,9 @@ void fragment() {
 	// bottom fading into a cool blue zenith, matching the sky shader's dome.
 	vec3 zenith_col = mix(sky_color.rgb, vec3(0.18, 0.36, 0.66), 0.58);
 	vec3 sky_refl = mix(sky_color.rgb, zenith_col, pow(rup, 0.55));
+	// Phase 24A: push the reflection slightly cooler blue so Summer water never
+	// shifts to muddy brown-grey under warm afternoon sun.
+	sky_refl = mix(sky_refl, sky_refl * vec3(0.76, 0.90, 1.08), 0.55);
 
 	// Fast procedural cumulus reflection: the same domain-warped FBM deck as
 	// the sky shader, projected onto the reflected ray so the water mirrors

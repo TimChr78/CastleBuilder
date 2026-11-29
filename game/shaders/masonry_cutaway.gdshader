@@ -553,17 +553,17 @@ vec3 pbr_wall_albedo_tri(vec3 wp, vec3 wn) {
 	return cx * w.x + cy * w.y + cz * w.z;
 }
 
-// Phase 22A/23A: the shared 2K wall map is a warm orange sandstone. Headland
-// (material_palette == 0) is weathered Welsh sandstone/limestone, so pull 52%
-// of the chroma out toward its own luminance and lay a cooler weathered
-// grey-buff cast over it. Under warm 4200 K golden-hour sun this reads as
-// authentic salt-bleached Welsh stone instead of tan/orange cardboard.
+// Phase 22A/23A/24A: the shared 2K wall map is a warm orange sandstone.
+// Headland (material_palette == 0) is weathered Welsh sandstone/limestone, so
+// pull 62% of the chroma out toward its own luminance and lay a cooler
+// weathered grey-buff cast over it. Under warm 4200 K golden-hour sun this
+// reads as authentic salt-bleached Welsh stone instead of tan/orange cardboard.
 vec3 pbr_wall_albedo_for_palette(vec3 wp, vec3 wn) {
 	vec3 a = pbr_wall_albedo_tri(wp, wn);
 	if (material_palette == 0) {
 		float lum = dot(a, vec3(0.299, 0.587, 0.114));
-		a = mix(a, vec3(lum), 0.52);
-		a *= vec3(0.88, 0.87, 0.84);
+		a = mix(a, vec3(lum), 0.62);
+		a *= vec3(0.84, 0.85, 0.84);
 	}
 	return a;
 }
@@ -1130,13 +1130,14 @@ void fragment() {
 	);
 	float bevel = 1.0 - smoothstep(0.0, max(bevel_width, aa_edge), edge_distance);
 	bevel *= bevel_visible;
-	// Phase 23A: the 1024x1024 pbr_sandstone albedo already carries crisp
+	// Phase 24A: the 1024x1024 pbr_sandstone albedo already carries crisp
 	// coursed ashlar mortar joints, so Headland's oversized per-block
 	// procedural grooves fought it: giant grooved curtain blocks sat beside
-	// finely coursed drum towers. Soften the procedural block-edge darkening
-	// by 60% on PBR sandstone walls so the curtain wall and the curved towers
-	// share ONE consistent sandstone block scale.
-	float pbr_edge_soften = (use_pbr_albedo && material_palette == 0) ? 0.40 : 1.0;
+	// finely coursed drum towers. Cut the procedural block-edge darkening by
+	// 88% on PBR sandstone walls so the 1.5 m curtain-wall grid disappears and
+	// the curtain wall and curved drum towers share ONE seamless, finely
+	// coursed Welsh sandstone scale.
+	float pbr_edge_soften = (use_pbr_albedo && material_palette == 0) ? 0.12 : 1.0;
 	mortar *= pbr_edge_soften;
 	bevel *= pbr_edge_soften;
 

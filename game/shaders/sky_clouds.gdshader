@@ -13,12 +13,16 @@ shader_type sky;
 uniform vec4 sky_top_color : source_color = vec4(0.32, 0.56, 0.88, 1.0);
 uniform vec4 sky_horizon_color : source_color = vec4(0.84, 0.88, 0.92, 1.0);
 uniform vec4 sun_color : source_color = vec4(1.0, 0.90, 0.72, 1.0);
-// Phase 23A: 40% coverage leaves clean deep-blue sky between billowing
-// golden-hour cumulus cloudbanks instead of a 70% flat knitted blanket.
-uniform float cloud_coverage : hint_range(0.0, 1.0) = 0.40;
-uniform float cloud_softness : hint_range(0.02, 0.50) = 0.22;
+// Phase 24A: 36% coverage and a tighter 0.16 softness edge mean individual
+// billowing cumulus clouds stand out cleanly against deep sky blue instead of
+// merging into one soft knitted sheet.
+uniform float cloud_coverage : hint_range(0.0, 1.0) = 0.36;
+uniform float cloud_softness : hint_range(0.02, 0.50) = 0.16;
 uniform float cloud_shadow_strength : hint_range(0.0, 1.0) = 0.78;
 uniform float atmosphere_glow : hint_range(0.0, 1.0) = 0.78;
+// Phase 24A: shifts the whole cloud field in the dome projection so Summer,
+// Autumn and Winter each display a unique sculptural cumulus layout.
+uniform float cloud_seed_offset = 0.0;
 
 float hash12(vec2 p) {
 	vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -86,6 +90,8 @@ void sky() {
 		// low-elevation cloudbanks wide, layered and horizontal all the way to
 		// the horizon with zero vertical stretching.
 		vec2 dome_uv = EYEDIR.xz / (up + 0.38) * 1.45 + vec2(TIME * 0.0025, 0.0);
+		// Phase 24A: per-season seed offset gives each season its own cloud map.
+		dome_uv += vec2(cloud_seed_offset * 3.7, cloud_seed_offset * 2.1);
 		float d_main = cumulus_density(dome_uv, cloud_coverage, cloud_softness);
 		// Second high-altitude wisps/tops layer for layered sky depth.
 		float d_high = cumulus_density(dome_uv * 1.65 + vec2(17.3, -9.2), cloud_coverage * 0.72, cloud_softness * 1.25) * 0.45;
@@ -103,10 +109,10 @@ void sky() {
 
 		// Respect seasonal palette: warm golden-cream in Summer/Autumn, crisp
 		// cool silver-white in Winter when sky_top_color/sun_color cool down.
-		// Phase 23A: dramatic 3D light-vs-shadow separation. Every cumulus puff
-		// has a warm cream-gold sunlit crown and a cool grey-slate shadowed base.
-		vec3 lit_col = mix(vec3(1.18, 0.94, 0.72), sun_color.rgb * 1.12, 0.50);
-		vec3 shade_col = mix(sky_top_color.rgb * 0.55, vec3(0.32, 0.36, 0.44), 0.65);
+		// Phase 24A: dramatic 3D light-vs-shadow separation. Every cumulus puff
+		// has a bright warm sunlit crown against a deep cool-slate base.
+		vec3 lit_col = mix(vec3(1.18, 0.98, 0.80), sun_color.rgb * 1.12, 0.45);
+		vec3 shade_col = mix(sky_top_color.rgb * 0.48, vec3(0.28, 0.32, 0.42), 0.68);
 		vec3 cloud_col = mix(shade_col, lit_col, crown);
 		// Silver-gold rim on thin sun-facing cloud edges.
 		float rim = pow(sun_dot, 5.0) * (1.0 - density * 0.65) * 0.45 * atmosphere_glow;

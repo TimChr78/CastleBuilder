@@ -34,8 +34,8 @@ const SWEDISH_BLUE := Color(0.06, 0.28, 0.56)
 const SWEDISH_YELLOW := Color(0.95, 0.78, 0.14)
 # Phase 20A: crisp period heraldry for the Edwardian and Baltic banners. These
 # are painted as flat woven pixels, never as a blurry purple-to-orange gradient.
-const EDWARDIAN_CRIMSON := Color(0.549, 0.114, 0.141)  # #8C1D24
-const EDWARDIAN_GOLD := Color(0.831, 0.643, 0.220)  # #D4A438
+const EDWARDIAN_CRIMSON := Color(0.76, 0.09, 0.11)  # vivid medieval crimson
+const EDWARDIAN_GOLD := Color(0.95, 0.72, 0.14)  # bright royal gold
 const EDWARDIAN_TRIM := Color(0.18, 0.08, 0.07)
 const BALTIC_CREAM := Color(0.875, 0.855, 0.804)  # #DFDACD
 const BALTIC_CRIMSON := Color(0.541, 0.137, 0.137)  # #8A2323
@@ -293,10 +293,11 @@ func _apply_pbr_textures() -> void:
 				# Phase 22B: Headland's flared plinths sit under desaturated
 				# weathered grey-buff sandstone walls, so match them instead of
 				# glowing pale cream, with finer courses to suit the flare.
-				# Phase 23B: cool the dress a touch further to grey-buff so the
-				# plinth reads as the same desaturated Welsh stone as the walls.
-				_plinth_material.uv1_scale = Vector3(0.38, 0.38, 0.38)
-				_plinth_material.albedo_color = Color(0.68, 0.68, 0.66)
+				# Phase 24B: cool the dress to weathered grey-buff and tighten
+				# the courses (0.38 -> 0.48) so the plinth reads as the same
+				# cool Welsh sandstone as the walls above it.
+				_plinth_material.uv1_scale = Vector3(0.48, 0.48, 0.48)
+				_plinth_material.albedo_color = Color(0.60, 0.62, 0.63)
 			else:
 				_plinth_material.uv1_scale = Vector3(0.30, 0.30, 0.30)
 				_plinth_material.albedo_color = Color(0.86, 0.86, 0.86)
@@ -349,7 +350,9 @@ func _configure_bohus_coping_material() -> void:
 	_bohus_coping_material.texture_filter = (
 		BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	)
-	_bohus_coping_material.albedo_color = Color(0.76, 0.76, 0.74)
+	# Phase 24B: a cooler, darker granite (0.76 -> 0.58) so Bohus's wall-top
+	# copings and overhangs separate crisply from the warm sunlit walls.
+	_bohus_coping_material.albedo_color = Color(0.58, 0.60, 0.62)
 
 
 ## Phase 23B: the style-specific materials are dropped when `_style_id` changes,
@@ -357,7 +360,7 @@ func _configure_bohus_coping_material() -> void:
 ## segment is placed.
 func _ensure_bohus_coping_material() -> void:
 	if _bohus_coping_material == null:
-		_bohus_coping_material = _make_material(Color(0.76, 0.76, 0.74), 1.0, 0.0)
+		_bohus_coping_material = _make_material(Color(0.58, 0.60, 0.62), 1.0, 0.0)
 	_configure_bohus_coping_material()
 
 
@@ -823,6 +826,12 @@ func _add_konsten_basin(terrain_mesh: ArrayMesh = null) -> void:
 	# Real basin walls, not a floating rim: four 1.8 m deep inner faces rise to
 	# the coping top and sink well below the water line, so stone encloses the
 	# water on all four sides and the surface visibly sits down inside the tank.
+	# Phase 24B: the inner-ward reservoir rim walls are now textured Nordic
+	# granite too, matching Bohus's copings instead of plain beige limestone.
+	_ensure_bohus_coping_material()
+	var basin_wall_material: Material = (
+		_bohus_coping_material if _bohus_coping_material != null else _coping_material
+	)
 	var wall_depth := 1.8
 	var wall_thickness := 0.6
 	var wall_y := rim_height - wall_depth * 0.5
@@ -834,16 +843,16 @@ func _add_konsten_basin(terrain_mesh: ArrayMesh = null) -> void:
 	var inner_z := size.y * 0.5 - wall_thickness * 0.5 - 0.02
 	var inner_x := size.x * 0.5 - wall_thickness * 0.5 - 0.02
 	_add_mesh_instance(
-		root, long_wall, _coping_material, Vector3(0.0, wall_y, -inner_z), "BasinWallN", true
+		root, long_wall, basin_wall_material, Vector3(0.0, wall_y, -inner_z), "BasinWallN", true
 	)
 	_add_mesh_instance(
-		root, long_wall, _coping_material, Vector3(0.0, wall_y, inner_z), "BasinWallS", true
+		root, long_wall, basin_wall_material, Vector3(0.0, wall_y, inner_z), "BasinWallS", true
 	)
 	_add_mesh_instance(
-		root, short_wall, _coping_material, Vector3(-inner_x, wall_y, 0.0), "BasinWallW", true
+		root, short_wall, basin_wall_material, Vector3(-inner_x, wall_y, 0.0), "BasinWallW", true
 	)
 	_add_mesh_instance(
-		root, short_wall, _coping_material, Vector3(inner_x, wall_y, 0.0), "BasinWallE", true
+		root, short_wall, basin_wall_material, Vector3(inner_x, wall_y, 0.0), "BasinWallE", true
 	)
 
 	# Dark wet-slate bed two metres below the rim: the reservoir has a real
@@ -1367,7 +1376,9 @@ func _add_banner(candidate: Dictionary, index: int, style_id: String = "") -> vo
 			flag_material.emission_enabled = true
 			flag_material.emission = Color.WHITE
 			flag_material.emission_texture = flag_texture
-			flag_material.emission_energy_multiplier = 0.14
+			# Phase 24B: 0.14 -> 0.24 so the crimson-and-gold quarterly heraldry
+			# reads unmistakably as heraldry rather than pale grey/beige checks.
+			flag_material.emission_energy_multiplier = 0.24
 		cloth_material = flag_material
 		cloth = _build_cloth(2.35, 1.35, Color.WHITE, Color.WHITE, Color.WHITE)
 	else:
@@ -3865,7 +3876,7 @@ func _ensure_materials() -> void:
 		# Phase 23B: Bohus's broad curtain-wall copings are local granite. A
 		# dedicated material keeps the foreground wall-tops chiselled stone
 		# instead of flat beige dressed-limestone slabs.
-		_bohus_coping_material = _make_material(Color(0.76, 0.76, 0.74), 1.0, 0.0)
+		_bohus_coping_material = _make_material(Color(0.58, 0.60, 0.62), 1.0, 0.0)
 	if _limestone_material == null:
 		_limestone_material = _make_material(LIMESTONE, 0.92, 0.0)
 	if _cloth_material == null:

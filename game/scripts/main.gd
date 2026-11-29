@@ -647,12 +647,12 @@ func _setup_environment() -> void:
 	environment.fog_sky_affect = 0.0
 
 	environment.volumetric_fog_enabled = true
-	# Loop 15B kept the hero shot clear of overcast haze. Phase 22B nudges the
-	# density back up slightly (0.00075 -> 0.00105) with a warm golden albedo,
-	# so the distant forested hills carry a subtle golden valley mist while the
-	# citadel itself stays crisp.
-	environment.volumetric_fog_density = 0.00105
-	environment.volumetric_fog_albedo = Color(0.96, 0.91, 0.82)
+	# Phase 24B: back off the Phase 22B sepia haze (0.00105 -> 0.00068) and
+	# tint the mist cool crisp Nordic blue instead of warm golden, so Summer's
+	# meadows stay green. The warm glow belongs to the directional sunlight,
+	# not to the atmosphere the whole frame breathes through.
+	environment.volumetric_fog_density = 0.00068
+	environment.volumetric_fog_albedo = Color(0.84, 0.90, 0.96)
 	environment.volumetric_fog_anisotropy = 0.30
 	environment.volumetric_fog_length = 220.0
 	environment.volumetric_fog_detail_spread = 2.0
@@ -738,12 +738,12 @@ func _apply_sun_time(hour: float) -> void:
 	# 1.0 at midday, falling to 0.0 at the ends of the day.
 	var midday := clampf(1.0 - absf(hour - 13.25) / 7.25, 0.0, 1.0)
 	# Warm golden key through the 15-17 h late afternoon, cooling to a hot
-	# white noon and deepening to amber at dawn and dusk. Phase 23B lands the
-	# 16.2 h startup on authentic ~4200 K golden-hour amber rather than a
-	# neutral white-cream, so sunlit stone, brick and treetops glow warm
-	# golden against cool blue-slate shadows.
+	# white noon and deepening to amber at dawn and dusk. Phase 24B balances
+	# the 16.2 h key at a crisp golden-hour Color(1.0, 0.86, 0.66): stone,
+	# brick and towers still glow warm golden, but the green meadows no longer
+	# pick up a muddy yellow-olive cast from an over-saturated amber sun.
 	var sun_color := Color(1.0, 0.62, 0.38)
-	sun_color = sun_color.lerp(Color(1.0, 0.80, 0.56), smoothstep(0.0, 0.45, midday))
+	sun_color = sun_color.lerp(Color(1.0, 0.86, 0.66), smoothstep(0.0, 0.45, midday))
 	# Only the true midday peak whitens the key; the golden afternoon holds.
 	sun_color = sun_color.lerp(Color(1.0, 0.95, 0.86), smoothstep(0.72, 0.96, midday))
 	_sun.light_color = sun_color
@@ -787,6 +787,17 @@ func _apply_sun_time(hour: float) -> void:
 		_sky_shader_material.set_shader_parameter("sky_top_color", top_color)
 		_sky_shader_material.set_shader_parameter("sky_horizon_color", horizon)
 		_sky_shader_material.set_shader_parameter("sun_color", sun_color)
+		# Phase 24B: a per-season seed offset gives every season its own
+		# distinct cloud formation instead of the identical summer banks.
+		var cloud_seed_offset := 0.0
+		match _visual_season:
+			"autumn":
+				cloud_seed_offset = 4.7
+			"winter":
+				cloud_seed_offset = 11.3
+			"spring":
+				cloud_seed_offset = 7.2
+		_sky_shader_material.set_shader_parameter("cloud_seed_offset", cloud_seed_offset)
 	elif _sky_material != null:
 		# Dawn/dusk violet-blue zenith warming into the crisp Nordic noon blue.
 		_sky_material.sky_top_color = top_color
@@ -832,12 +843,16 @@ func _apply_sun_time(hour: float) -> void:
 		_environment.ambient_light_color = Color(0.56, 0.61, 0.67)
 		_environment.ambient_light_energy = lerpf(0.26, 0.34, midday)
 		_environment.tonemap_exposure = lerpf(1.00, 1.06, midday)
-		# Phase 23B: warm golden valley mist through Summer and Autumn so the
-		# low sun lights the haze itself; Winter cools it to a pale icy slate.
+		# Phase 24B: cool crisp Nordic atmospheric mist so Summer and Winter
+		# read as clear northern air rather than sepia haze. Autumn keeps a
+		# soft neutral warmth, but the golden glow now lives in the sunlight.
+		_environment.volumetric_fog_density = 0.00068
 		if _visual_season == "winter":
-			_environment.volumetric_fog_albedo = Color(0.86, 0.90, 0.96)
+			_environment.volumetric_fog_albedo = Color(0.84, 0.90, 0.96)
+		elif _visual_season == "autumn":
+			_environment.volumetric_fog_albedo = Color(0.90, 0.88, 0.84)
 		else:
-			_environment.volumetric_fog_albedo = Color(0.98, 0.88, 0.72)
+			_environment.volumetric_fog_albedo = Color(0.84, 0.90, 0.96)
 
 	# A directional light shines along its local -Z, so +Z points from the scene
 	# toward the sun; the shader's stylised bounce uses the same direction.
@@ -2243,6 +2258,11 @@ func _apply_scene(
 	# Bohus granite reads as tight, crisp Nordic courses.
 	var pbr_wall_scale := 0.38
 	match str(data.get("material_palette", "limestone")):
+		"limestone":
+			# Phase 24B: Headland's Edwardian Welsh sandstone needed finer,
+			# naturally proportioned blocks (0.38 -> 0.52 scale) so the
+			# coursed stone no longer reads as oversized slabs.
+			pbr_wall_scale = 0.52
 		"red_brick":
 			palette_index = 1
 			pbr_wall_stem = "pbr_brick"
