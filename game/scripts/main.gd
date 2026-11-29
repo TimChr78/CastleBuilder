@@ -387,10 +387,12 @@ func _apply_site_look(site_id: String) -> void:
 			# Loop 17B / Phase 11B: the Headland's wide panorama keeps a 135 m
 			# cascade so the near 0.045 / 0.14 / 0.36 splits concentrate shadow
 			# resolution right where the foreground trees are. Phase 15A rides
-			# the 8192 map with a 1.35 normal offset and a tighter 0.28 blur so
-			# the sloped terrain casts crisp, un-smeared tree silhouettes.
+			# the 8192 map with a 1.35 normal offset. Phase 17A opens the blur
+			# from 0.28 to 0.58 so the now-solid evergreen canopies read as
+			# natural dappled forest shade across the rolling slopes instead of
+			# razor-hard shadow lines.
 			_site_shadow_max_distance = 135.0
-			_site_shadow_blur = 0.28
+			_site_shadow_blur = 0.58
 			_site_shadow_normal_bias = 1.35
 			_site_shadow_split_1 = 0.045
 			_site_shadow_split_2 = 0.14

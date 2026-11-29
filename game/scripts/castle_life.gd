@@ -159,6 +159,12 @@ func _apply_stone_textures() -> void:
 		# Phase 15A: dropped from (0.66, 0.63, 0.57) to a damp, weathered
 		# warm-grey so the M2 Baltic merlon caps harmonise with the red brick
 		# instead of reading as pale concrete blocks on top of it.
+		# Phase 17A: the 0.6 m merlon bodies are small monolithic stones, so
+		# the coursed ashlar AO map painted a dark "+" cross on every face.
+		# Match the clean carved coping caps: drop AO, keep a whisper of
+		# hand-dressed stone relief.
+		_limestone_material.ao_enabled = false
+		_limestone_material.normal_scale = 0.18
 		_limestone_material.albedo_color = Color(0.56, 0.53, 0.48)
 		_limestone_material.roughness = 0.92
 		_limestone_material.metallic_specular = 0.24

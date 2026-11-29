@@ -264,16 +264,22 @@ vec3 weathered_stone(vec3 albedo, vec3 wp, vec3 wn, float fresh_lift, out float 
 	float cool_patch = smoothstep(0.32, 0.76, (1.0 - macro_warm) * 0.60 + med_var * 0.40);
 	albedo = mix(albedo, albedo * vec3(0.92, 0.97, 1.08), cool_patch * 0.28);
 
-	// Phase 15B: broad low-frequency warm/cool stone tonal drift (~14 m spans).
+	// Phase 15B: broad low-frequency warm/cool stone tonal drift (~12 m spans).
 	// At Hero distance a long Bohus curtain wall used to flatten into one
 	// uniform grey sheet; these gentle ratio tints keep the stone alive.
-	// Phase 16B: doubled to a readable ±10% macro drift so the long 108 m
-	// curtain walls carry rich organic warm/cool weathering at Hero distance.
-	float stone_drift = fbm3(wp * 0.07 + vec3(2.7, 5.9, 1.3));
+	// Phase 16B: doubled to a readable macro drift so the long 108 m curtain
+	// walls carry rich organic warm/cool weathering at Hero distance.
+	// Phase 17B: re-centred on ~11 m cells and lifted to a true ±12% tonal
+	// swing, so no long Bohus curtain wall reads as a flat grey sheet from the
+	// 108 m Hero camera. Dressed brick and trim pass a reduced lichen_scale, so
+	// stone_patina scales these granite tints back and keeps M2 Baltic red
+	// brick warm and vibrant instead of washing it out towards cool grey.
+	float stone_patina = mix(0.42, 1.0, smoothstep(0.35, 0.95, lichen_scale));
+	float stone_drift = fbm3(wp * 0.09 + vec3(2.7, 5.9, 1.3));
 	float drift_warm = smoothstep(0.38, 0.72, stone_drift);
-	albedo = mix(albedo, albedo * vec3(1.18, 1.10, 0.90), drift_warm * 0.55);
+	albedo = mix(albedo, albedo * vec3(1.19, 1.10, 0.89), drift_warm * 0.62 * stone_patina);
 	float drift_cool = smoothstep(0.38, 0.72, 1.0 - stone_drift);
-	albedo = mix(albedo, albedo * vec3(0.84, 0.92, 1.14), drift_cool * 0.52);
+	albedo = mix(albedo, albedo * vec3(0.83, 0.92, 1.16), drift_cool * 0.60 * stone_patina);
 
 	// Subtle warm mossy-grass bounce where the wall meets the meadow, so the
 	// base feels grounded into the turf instead of floating on it.
@@ -282,32 +288,44 @@ vec3 weathered_stone(vec3 albedo, vec3 wp, vec3 wn, float fresh_lift, out float 
 	// Crisp vertical rain streaks carrying dirt down the wall below parapets
 	// and copings. The field varies fast in XZ and slowly in Y, so the streaks
 	// stay strictly vertical: never horizontal smeared bands.
-	float streak_field = fbm3(vec3(wp.x * 2.4, wp.y * 0.16, wp.z * 2.4) + 5.0);
-	float rain_streaks = smoothstep(0.54, 0.72, streak_field);
-	albedo *= 1.0 - rain_streaks * 0.30 * weather;
+	// Phase 17B: runoff deepens ~1.5x into dark slate-olive streaks (peaks
+	// ~25-29% darker at the default weathering_strength). The Y axis is slowed
+	// further so each band runs a full storey height instead of breaking into
+	// short dashes, and no fwidth/px fade is applied to the field, so the
+	// streaks stay unmistakable at the 108 m Hero camera.
+	float streak_field = fbm3(vec3(wp.x * 2.4, wp.y * 0.11, wp.z * 2.4) + 5.0);
+	float rain_streaks = smoothstep(0.52, 0.70, streak_field);
+	vec3 runoff_tint = vec3(0.55, 0.62, 0.48);
+	albedo *= mix(vec3(1.0), runoff_tint, rain_streaks * 0.70 * weather);
 
 	// Phase 15B: additional macro rain-wash on near-vertical Hero curtain
 	// walls. Fast in XZ and slow in Y, so the wash runs straight down the
 	// face instead of smearing into horizontal bands.
-	// Phase 16B: doubled contrast (0.76 floor) so the vertical wash reads
-	// clearly even at 108 m Hero distance.
+	// Phase 16B: doubled contrast so the vertical wash reads clearly even at
+	// 108 m Hero distance. Phase 17B: the wash floor deepens from 0.76 to a
+	// slate-olive 0.60-0.70 tint and now tracks weathering_strength, reaching
+	// ~24-29% darkening under parapets at the default weather.
 	float rain = smoothstep(
 		0.45, 0.82, fbm2(vec2((wp.x + wp.z) * 0.42, wp.y * 0.08))
 	);
-	albedo *= mix(1.0, 0.76, rain * (1.0 - abs(wn.y)) * 0.75);
+	vec3 wash_tint = vec3(0.64, 0.70, 0.60);
+	albedo *= mix(vec3(1.0), wash_tint, rain * (1.0 - abs(wn.y)) * weather);
 
 	// Damp dirt band at the foot of the wall, strongest where the wall meets
 	// soil. This is the band that stops the base reading like a clean CAD solid.
-	albedo *= 1.0 - damp * 0.28 * weather;
-	// Mossy earth tint over the lowest 1.5 m above the wet base. Applied as a
+	// Phase 17B: deepened to ~28% at the default weather so curtain walls and
+	// round towers visibly anchor into the Bohus crag and Headland turf from
+	// afar without crushing the base to black.
+	albedo *= 1.0 - damp * 0.35 * weather;
+	// Mossy earth tint over the lowest 2.0 m above the wet base. Applied as a
 	// tint ratio over the stone albedo (mossy earth is darker and greener than
 	// the granite, never a bright band pasted onto the plinth).
-	float ground_band = 1.0 - smoothstep(0.0, 1.5, above_base);
-	vec3 mossy_earth = albedo * vec3(0.74, 0.80, 0.68);
+	float ground_band = 1.0 - smoothstep(0.0, 2.0, above_base);
+	vec3 mossy_earth = albedo * vec3(0.70, 0.78, 0.64);
 	albedo = mix(
 		albedo,
 		mossy_earth,
-		ground_band * damp * 0.42 * weather
+		ground_band * damp * 0.48 * weather
 	);
 	// --- Height-based weathering gradient ------------------------------
 	// Centuries-old masonry reads as a vertical gradient: a damp, mossy,

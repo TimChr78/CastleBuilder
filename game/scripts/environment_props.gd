@@ -3048,10 +3048,14 @@ func _ensure_meshes() -> void:
 			_cliff_slab_meshes.append(_build_cliff_slab_mesh(variant))
 
 
-## Sturdy spruce trunk with three angled fork branches (surface 0) beneath 44
-## layered drooping frond cards (surface 1). The card normals are authored
+## Sturdy spruce trunk with three angled fork branches (surface 0) beneath a
+## dense two-layer canopy (surface 1): a steeply pitched inner foliage core
+## plus overlapping drooping conical boughs. The card normals are authored
 ## radially outward from the crown axis, so the whole conifer shades as one
-## conical puff of needles instead of stacked faceted cones.
+## sculptural puff of needles instead of stacked faceted cones. Phase 17A: the
+## old 44 near-horizontal cards left vertical air gaps between tiers, which
+## Headland's low sun sliced into razor-sharp parallel "comb" shadow stripes
+## across the meadow; steep, overlapping cards close those gaps.
 func _build_pine_mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -3074,22 +3078,43 @@ func _build_pine_mesh() -> ArrayMesh:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 0x51F0
 	var crown_centre := Vector3(0.0, 3.85, 0.0)
-	for i in range(44):
-		var t := float(i) / 43.0
-		# Wide drooping skirt at y = 1.2 m, tapering to a feathery spire at 6.2 m.
-		var y := lerpf(1.2, 6.2, pow(t, 0.82))
-		var ring_radius := lerpf(1.55, 0.10, t)
+	# Inner foliage core: 20 small-to-medium cards hugging the trunk, pitched
+	# steeply rather than flat, so low-angle sunlight cannot slice through
+	# horizontal Venetian-blind gaps between tiers.
+	for i in range(20):
+		var t := float(i) / 19.0
+		var y := lerpf(1.25, 5.85, t)
+		var ring_radius := lerpf(0.62, 0.08, t)
 		var angle := rng.randf_range(0.0, TAU)
 		var centre := Vector3(cos(angle), 0.0, sin(angle)) * (
-			ring_radius * rng.randf_range(0.25, 1.0)
+			ring_radius * rng.randf_range(0.55, 1.0)
 		)
-		centre.y = y + rng.randf_range(-0.12, 0.12)
+		centre.y = y + rng.randf_range(-0.08, 0.08)
+		var size := lerpf(1.75, 0.85, t)
+		var basis := Basis(Vector3.UP, angle + rng.randf_range(-0.5, 0.5))
+		basis = basis * Basis(Vector3.RIGHT, rng.randf_range(0.32, 0.68))
+		basis = basis * Basis(Vector3.BACK, rng.randf_range(0.0, TAU))
+		_add_leaf_card(
+			st, centre, size, basis, crown_centre,
+			PINE_DARK, PINE_LIGHT, 1.2, 6.2, rng.randf_range(0.90, 1.10)
+		)
+	# Outer drooping conical boughs: 56 cards overlapping continuously so the
+	# silhouette holds from every camera angle and the cast shadow is a solid
+	# organic evergreen mass with zero parallel comb stripes.
+	for i in range(56):
+		var t := float(i) / 55.0
+		var y := lerpf(1.15, 6.25, t)
+		var ring_radius := lerpf(1.55, 0.12, pow(t, 0.90))
+		var angle := rng.randf_range(0.0, TAU)
+		var centre := Vector3(cos(angle), 0.0, sin(angle)) * (
+			ring_radius * rng.randf_range(0.72, 1.0)
+		)
+		centre.y = y + rng.randf_range(-0.10, 0.10)
 		var size := clampf(
-			lerpf(2.1, 1.15, t) * rng.randf_range(0.90, 1.06), 1.15, 2.1
+			lerpf(2.05, 1.05, t) * rng.randf_range(0.90, 1.08), 1.05, 2.05
 		)
-		# Fronds lie near-horizontal and droop, each rolled for variety.
-		var basis := Basis(Vector3.UP, angle + rng.randf_range(-0.8, 0.8))
-		basis = basis * Basis(Vector3.RIGHT, PI * 0.5 + rng.randf_range(-0.42, 0.30))
+		var basis := Basis(Vector3.UP, angle + rng.randf_range(-0.6, 0.6))
+		basis = basis * Basis(Vector3.RIGHT, rng.randf_range(0.62, 1.08))
 		basis = basis * Basis(Vector3.BACK, rng.randf_range(0.0, TAU))
 		_add_leaf_card(
 			st, centre, size, basis, crown_centre,
