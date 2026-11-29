@@ -705,6 +705,38 @@ void wall_detile_params(vec3 wp, out vec2 cell_a, out vec2 cell_b, out float ble
 	blend_w = 0.5 + 0.5 * smoothstep(0.0, 0.28, abs(d2 - d1));
 }
 
+// Phase 47A: the same 2-cell Voronoi field, but over the horizontal plan
+// projection (xz) alone. Wall-walks and parapet tops look almost straight down
+// the .xz axis, so a single raw tap there stamped the map's repeat into a
+// regular checkerboard across every broad horizontal surface. This field is
+// independent of the wall field above because xz has no course axis to keep
+// level, and it feeds only the .xz plan taps.
+void wall_detile_params_xz(vec2 xz, out vec2 cell_a, out vec2 cell_b, out float blend_w) {
+	vec2 cell_p = xz * 0.28;
+	vec2 base = floor(cell_p);
+	float d1 = 1e9;
+	float d2 = 1e9;
+	cell_a = base;
+	cell_b = base + vec2(1.0, 0.0);
+	for (int j = -1; j <= 1; j++) {
+		for (int i = -1; i <= 1; i++) {
+			vec2 cid = base + vec2(float(i), float(j));
+			vec2 d = cid + hash22(cid) - cell_p;
+			float dist = length(d);
+			if (dist < d1) {
+				d2 = d1;
+				cell_b = cell_a;
+				d1 = dist;
+				cell_a = cid;
+			} else if (dist < d2) {
+				d2 = dist;
+				cell_b = cid;
+			}
+		}
+	}
+	blend_w = 0.5 + 0.5 * smoothstep(0.0, 0.28, abs(d2 - d1));
+}
+
 vec3 pbr_wall_albedo_tri(vec3 wp, vec3 wn) {
 	vec3 w = pbr_tri_weights(wn);
 	vec2 cell_a;
@@ -717,7 +749,9 @@ vec3 pbr_wall_albedo_tri(vec3 wp, vec3 wn) {
 	float by;
 	// Vertical projections (.zy and .xy) get Voronoi detiling with explicit
 	// continuous derivatives via textureGrad so mipmap selection never spikes
-	// at cell swaps; the plan projection (.xz) stays a single clean tap.
+	// at cell swaps. Phase 47A: the plan projection (.xz) gets the same
+	// treatment from its own xz Voronoi field, which removes the checkerboard
+	// repeat that used to show on broad wall-walks and parapet tops.
 	vec2 uvx = wp.zy * pbr_wall_scale;
 	vec2 ddx_x = dFdx(uvx);
 	vec2 ddy_x = dFdy(uvx);
@@ -726,7 +760,18 @@ vec3 pbr_wall_albedo_tri(vec3 wp, vec3 wn) {
 	vec3 cx_a = textureGrad(pbr_wall_albedo, uvx_a, ddx_x * vec2(ax, ay), ddy_x * vec2(ax, ay)).rgb;
 	vec3 cx_b = textureGrad(pbr_wall_albedo, uvx_b, ddx_x * vec2(bx, by), ddy_x * vec2(bx, by)).rgb;
 	vec3 cx = mix(cx_b, cx_a, blend_w);
-	vec3 cy = texture(pbr_wall_albedo, wp.xz * pbr_wall_scale).rgb;
+	vec2 uvy = wp.xz * pbr_wall_scale;
+	vec2 ddx_y = dFdx(uvy);
+	vec2 ddy_y = dFdy(uvy);
+	vec2 cell_ya;
+	vec2 cell_yb;
+	float blend_y;
+	wall_detile_params_xz(wp.xz, cell_ya, cell_yb, blend_y);
+	vec2 uvy_a = detile_uv(uvy, cell_ya, ax, ay);
+	vec2 uvy_b = detile_uv(uvy, cell_yb, bx, by);
+	vec3 cy_a = textureGrad(pbr_wall_albedo, uvy_a, ddx_y * vec2(ax, ay), ddy_y * vec2(ax, ay)).rgb;
+	vec3 cy_b = textureGrad(pbr_wall_albedo, uvy_b, ddx_y * vec2(bx, by), ddy_y * vec2(bx, by)).rgb;
+	vec3 cy = mix(cy_b, cy_a, blend_y);
 	vec2 uvz = wp.xy * pbr_wall_scale;
 	vec2 ddx_z = dFdx(uvz);
 	vec2 ddy_z = dFdy(uvz);
@@ -825,7 +870,26 @@ vec3 pbr_wall_normal_tri(vec3 wp, vec3 wn) {
 	nx_b.x *= bx;
 	nx_b.y *= by;
 	vec3 nx = mix(nx_b, nx_a, blend_w);
-	vec3 ny = texture(pbr_wall_normal, wp.xz * pbr_wall_scale).xyz * 2.0 - 1.0;
+	// Phase 47A: the plan projection is detiled from its own xz Voronoi field
+	// with explicit continuous derivatives. The per-cell UV mirrors reflect only
+	// tangent X/Y relief; tangent Z stays outward-facing (+Z) so cross-fading
+	// across the xz cell borders never cancels the plan normal's Z to zero.
+	vec2 uvy = wp.xz * pbr_wall_scale;
+	vec2 ddx_y = dFdx(uvy);
+	vec2 ddy_y = dFdy(uvy);
+	vec2 cell_ya;
+	vec2 cell_yb;
+	float blend_y;
+	wall_detile_params_xz(wp.xz, cell_ya, cell_yb, blend_y);
+	vec2 uvy_a = detile_uv(uvy, cell_ya, ax, ay);
+	vec2 uvy_b = detile_uv(uvy, cell_yb, bx, by);
+	vec3 ny_a = textureGrad(pbr_wall_normal, uvy_a, ddx_y * vec2(ax, ay), ddy_y * vec2(ax, ay)).xyz * 2.0 - 1.0;
+	vec3 ny_b = textureGrad(pbr_wall_normal, uvy_b, ddx_y * vec2(bx, by), ddy_y * vec2(bx, by)).xyz * 2.0 - 1.0;
+	ny_a.x *= ax;
+	ny_a.y *= ay;
+	ny_b.x *= bx;
+	ny_b.y *= by;
+	vec3 ny = mix(ny_b, ny_a, blend_y);
 	vec2 uvz = wp.xy * pbr_wall_scale;
 	vec2 ddx_z = dFdx(uvz);
 	vec2 ddy_z = dFdy(uvz);
@@ -862,7 +926,18 @@ float pbr_wall_rough_tri(vec3 wp, vec3 wn) {
 	float rx_a = textureGrad(pbr_wall_roughness, uvx_a, ddx_x * vec2(ax, ay), ddy_x * vec2(ax, ay)).r;
 	float rx_b = textureGrad(pbr_wall_roughness, uvx_b, ddx_x * vec2(bx, by), ddy_x * vec2(bx, by)).r;
 	float rx = mix(rx_b, rx_a, blend_w);
-	float ry = texture(pbr_wall_roughness, wp.xz * pbr_wall_scale).r;
+	vec2 uvy = wp.xz * pbr_wall_scale;
+	vec2 ddx_y = dFdx(uvy);
+	vec2 ddy_y = dFdy(uvy);
+	vec2 cell_ya;
+	vec2 cell_yb;
+	float blend_y;
+	wall_detile_params_xz(wp.xz, cell_ya, cell_yb, blend_y);
+	vec2 uvy_a = detile_uv(uvy, cell_ya, ax, ay);
+	vec2 uvy_b = detile_uv(uvy, cell_yb, bx, by);
+	float ry_a = textureGrad(pbr_wall_roughness, uvy_a, ddx_y * vec2(ax, ay), ddy_y * vec2(ax, ay)).r;
+	float ry_b = textureGrad(pbr_wall_roughness, uvy_b, ddx_y * vec2(bx, by), ddy_y * vec2(bx, by)).r;
+	float ry = mix(ry_b, ry_a, blend_y);
 	vec2 uvz = wp.xy * pbr_wall_scale;
 	vec2 ddx_z = dFdx(uvz);
 	vec2 ddy_z = dFdy(uvz);

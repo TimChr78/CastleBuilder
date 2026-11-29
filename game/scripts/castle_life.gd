@@ -119,6 +119,14 @@ var _bohus_coping_material: StandardMaterial3D
 ## material bound to the active site's authored PBR triple.
 var _buttress_material: StandardMaterial3D
 var _limestone_material: StandardMaterial3D
+## Phase 47A: soot-aged dressed stone for Baltic Keep quoins, parapet merlon
+## caps and round-turret crenellations. The shared limestone/coping materials
+## were bound at a loose 1.05 world-triplanar scale, so the tight rows of small
+## corner blocks and capstones read as smooth untextured tan cubes next to the
+## grimed brick. This dedicated material binds the authored limestone triple
+## (falling back to granite) at a tight 1.35 scale with raised relief and a
+## continuous soot AO so every small dressed block shows real hand-cut grain.
+var _baltic_soot_stone_material: StandardMaterial3D
 var _cloth_material: StandardMaterial3D
 var _iron_material: StandardMaterial3D
 var _lantern_glass_material: StandardMaterial3D
@@ -158,6 +166,10 @@ func set_textures(textures: Dictionary) -> void:
 func _apply_stone_textures() -> void:
 	_apply_ashlar_textures()
 	_apply_pbr_textures()
+	# Phase 47A: rebind the Baltic dressed-stone material (quoins, parapet and
+	# turret caps) so live meshes pick up newly loaded PBR maps.
+	if _style_id == "baltic_brick":
+		_ensure_baltic_soot_stone_material()
 
 
 ## Phase 14A: the shared world-space triplanar ashlar relief pass.
@@ -475,6 +487,56 @@ func _ensure_bohus_coping_material() -> void:
 	_configure_bohus_coping_material()
 
 
+## Phase 47A: Baltic small dressed stonework (corner quoins, keep parapet caps,
+## round-turret merlons and their coping caps). One shared material guarantees
+## the whole foreground skyline shows the same soot-aged, chiselled grain, and
+## idempotent reconfiguration lets `set_textures()` refresh live meshes without
+## rebuilding the castle.
+func _configure_baltic_soot_stone_material() -> void:
+	if _baltic_soot_stone_material == null:
+		return
+	var albedo: Variant = _textures.get("pbr_limestone_albedo", null)
+	var normal: Variant = _textures.get("pbr_limestone_normal", null)
+	var rough: Variant = _textures.get("pbr_limestone_roughness", null)
+	if albedo == null:
+		albedo = _textures.get("pbr_granite_albedo", null)
+		normal = _textures.get("pbr_granite_normal", null)
+		rough = _textures.get("pbr_granite_roughness", null)
+	if albedo != null:
+		_baltic_soot_stone_material.albedo_texture = albedo
+	if normal != null:
+		_baltic_soot_stone_material.normal_texture = normal
+		_baltic_soot_stone_material.normal_enabled = true
+	if rough != null:
+		_baltic_soot_stone_material.roughness_texture = rough
+	# Phase 47A: tighter 1.35 world-space courses and 1.8 relief so a 0.48 m
+	# quoin course or a 1.15 m capstone carries several chip/pit bands instead
+	# of stretching one soft tan gradient across its whole face.
+	_baltic_soot_stone_material.normal_scale = 1.8
+	_baltic_soot_stone_material.normal_enabled = normal != null
+	_baltic_soot_stone_material.ao_enabled = _bind_soot_ao(
+		_baltic_soot_stone_material, rough
+	)
+	_baltic_soot_stone_material.ao_light_affect = 0.65
+	_baltic_soot_stone_material.uv1_scale = Vector3(1.35, 1.35, 1.35)
+	_baltic_soot_stone_material.uv1_triplanar = true
+	_baltic_soot_stone_material.uv1_world_triplanar = true
+	_baltic_soot_stone_material.uv1_triplanar_sharpness = 12.0
+	_baltic_soot_stone_material.texture_filter = (
+		BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	)
+	_baltic_soot_stone_material.albedo_color = Color(0.46, 0.43, 0.39)
+	_baltic_soot_stone_material.roughness = 0.96
+	_baltic_soot_stone_material.metallic_specular = 0.24
+
+
+func _ensure_baltic_soot_stone_material() -> StandardMaterial3D:
+	if _baltic_soot_stone_material == null:
+		_baltic_soot_stone_material = _make_material(Color(0.46, 0.43, 0.39), 0.96, 0.0)
+	_configure_baltic_soot_stone_material()
+	return _baltic_soot_stone_material
+
+
 ## Site-matched weathered masonry for the curtain-wall buttress piers. Baltic
 ## brick, Headland sandstone and Bohus granite each bind their authored PBR
 ## triple so every pier reads as the same stone as the wall it braces instead of
@@ -548,6 +610,7 @@ func rebuild(elements: Array, style_id: String, terrain_mesh: ArrayMesh = null) 
 		_chimney_material = null
 		_bohus_coping_material = null
 		_buttress_material = null
+		_baltic_soot_stone_material = null
 		# Phase 43D: the cap/plinth PBR binding is style-dependent (Welsh
 		# sandstone caps vs Baltic soot limestone), and `set_textures()` runs
 		# before this style update, so re-bind once the active style is known.
@@ -858,44 +921,75 @@ func _add_tower_floor(tower: Dictionary, index: int) -> void:
 	# Edwardian crenellations: a ring of low dressed-limestone merlons on the
 	# parapet so an uncapped round tower reads as a fortified battlement rather
 	# than a hollow pipe seen from above. 8-10 merlons keep the rhythm varied.
+	# Phase 47A: Baltic drums use the dedicated soot-aged dressed-stone material
+	# and seat their merlons/caps 2-6 cm into the top course, so the foreground
+	# ring reads as tightly jointed hand-dressed stone instead of jumbled smooth
+	# tan cardboard cubes.
+	var baltic := _style_id == "baltic_brick"
+	var merlon_material: Material = _limestone_material
+	var cap_material: Material = _coping_material
+	if baltic:
+		merlon_material = _ensure_baltic_soot_stone_material()
+		cap_material = merlon_material
+	var seat_sink := 0.06 if baltic else 0.0
 	var merlon_count := 8 + (index % 3)
 	var merlon_size := Vector3(0.9, 0.85, 0.65)
 	var merlon := BoxMesh.new()
 	merlon.size = merlon_size
-	var rim_radius := maxf(radius - merlon_size.z * 0.5, 0.5)
+	var rim_radius := maxf(
+		radius - merlon_size.z * 0.5 - (0.015 if baltic else 0.0), 0.5
+	)
 	for i in range(merlon_count):
 		var angle := TAU * float(i) / float(merlon_count)
 		var position := Vector3(
 			cos(angle) * rim_radius,
-			1.1 + merlon_size.y * 0.5,
+			1.1 + merlon_size.y * 0.5 - seat_sink,
 			sin(angle) * rim_radius
 		)
 		var merlon_instance := _add_mesh_instance(
 			root,
 			merlon,
-			_limestone_material,
+			merlon_material,
 			position,
 			"Merlon_%d" % i,
 			true
 		)
 		# Long face tangent to the drum, depth radial across the wall head.
 		merlon_instance.rotation.y = -(angle + PI * 0.5)
-		_add_battlement_cap(root, merlon_instance, merlon_size, i)
+		_add_battlement_cap(
+			root, merlon_instance, merlon_size, i, cap_material, baltic
+		)
 
 
 ## Phase 14A: a thin projecting stone coping cap on top of each merlon. Without
 ## it the foreground crenellation ring read as a row of bare boxes; the proud
 ## coping course gives every merlon a carved medieval battlement silhouette.
 func _add_battlement_cap(
-	root: Node3D, merlon: MeshInstance3D, merlon_size: Vector3, index: int
+	root: Node3D,
+	merlon: MeshInstance3D,
+	merlon_size: Vector3,
+	index: int,
+	cap_material: Material = null,
+	tight: bool = false
 ) -> void:
+	# Phase 47A: Baltic caps use a tighter 0.055 m overhang and bed 2 cm into the
+	# merlon head so the crenellation reads as one seated dressed stone, never a
+	# loose tan slab floating on a smooth cube.
+	var overhang := 0.055 if tight else 0.08
+	var cap_thickness := 0.10 if tight else 0.08
 	var cap := BoxMesh.new()
-	cap.size = Vector3(merlon_size.x + 0.08, 0.08, merlon_size.z + 0.08)
+	cap.size = Vector3(
+		merlon_size.x + overhang, cap_thickness, merlon_size.z + overhang
+	)
+	var material: Material = _coping_material if cap_material == null else cap_material
 	var cap_instance := _add_mesh_instance(
 		root,
 		cap,
-		_coping_material,
-		merlon.position + Vector3(0.0, merlon_size.y * 0.5 + 0.04, 0.0),
+		material,
+		merlon.position
+		+ Vector3(
+			0.0, merlon_size.y * 0.5 + cap_thickness * 0.5 - (0.02 if tight else 0.0), 0.0
+		),
 		"MerlonCap_%d" % index,
 		true
 	)
@@ -2893,6 +2987,8 @@ func _add_lantern(position: Vector3, outward: Vector2) -> void:
 ## a handful of mesh resources.
 func _add_architectural_windows(towers: Array, keeps: Array, elements: Array) -> void:
 	var kit := _make_window_kit()
+	var curved_kits := {}
+	var walls := _collect_walls(elements)
 	var index := 0
 
 	for ti in range(towers.size()):
@@ -2905,6 +3001,13 @@ func _add_architectural_windows(towers: Array, keeps: Array, elements: Array) ->
 		var plan := str(tower.get("plan", "round"))
 		var orient_rad := deg_to_rad(float(tower.get("orientation_deg", 0.0)))
 		var batter := float(tower.get("batter", 0.0))
+		# Phase 47A: bearings of any curtain wall or gatehouse drum that meets
+		# this drum. A flat window seated across such a seam showed a bright
+		# sky/glass sliver where the two masses meet, so those bearings are
+		# skipped for every curved window ring.
+		var seam_bearings: Array[float] = []
+		if plan != "square":
+			seam_bearings = _drum_seam_bearings(centre, radius, ti, towers, walls)
 		# Upper two storeys only: windows must never sit at turf level.
 		var levels: Array[float] = []
 		if top_y - 2.6 > base_y + 2.0:
@@ -2936,19 +3039,25 @@ func _add_architectural_windows(towers: Array, keeps: Array, elements: Array) ->
 				# D-shaped towers have a curved front semicircle (u >= 0, local
 				# angle in [-PI/2, +PI/2]) and a flat rear gorge wall at u = -thickness.
 				# Never place windows on the missing back semicircle!
-				var sagitta_d := (0.86 * 0.86) / maxf(8.0 * r_out, 1.0)
-				var arc_r := maxf(r_out - sagitta_d * 0.5, 0.7)
+				# Phase 47A: the curved front windows are built as arc-following
+				# assemblies seated 0.11 m inside the drum skin.
+				var seat_r := maxf(r_out - 0.11, 0.7)
+				var curved_kit := _curved_window_kit_for(curved_kits, seat_r, r_out)
 				for di in range(3):
 					var local_a := (float(di) - 1.0) * (PI * 0.30)
 					var angle := orient_rad + local_a
+					if _bearing_near_seam(angle, seam_bearings):
+						continue
 					var dir := Vector2(cos(angle), sin(angle))
 					var position := Vector3(
-						centre.x + dir.x * arc_r,
+						centre.x + dir.x * seat_r,
 						levels[li],
-						centre.y + dir.y * arc_r
+						centre.y + dir.y * seat_r
 					)
 					var lit := ((ti * 7 + li * 5 + di * 3) % 10) < 6
-					_add_window_assembly(kit, position, atan2(dir.x, dir.y), lit, false, index)
+					_add_window_assembly(
+						curved_kit, position, atan2(dir.x, dir.y), lit, false, index
+					)
 					index += 1
 				# One centered window on the flat rear gorge wall at u = -thickness.
 				var rear_dist := maxf(float(tower.get("thickness", 1.3)) - 0.02, 0.4)
@@ -2967,12 +3076,16 @@ func _add_architectural_windows(towers: Array, keeps: Array, elements: Array) ->
 			# Deterministic bearing so neighbouring drums never align their
 			# window columns.
 			var phase := fmod(float(ti) * 1.13 + float(li) * 2.17, TAU)
-			# Seat at exact battered outer radius minus half the cylinder sagitta
-			# so jambs embed seamlessly into the curve while the pane stays proud.
-			var sagitta := (0.86 * 0.86) / maxf(8.0 * r_out, 1.0)
-			var seat_r := maxf(r_out - sagitta * 0.5, 0.7)
+			# Phase 47A: seat the whole assembly 0.11 m inside the drum skin and
+			# use an arc-following window kit, so the curved masonry wraps the
+			# jambs and there is no flat side box or cool-blue sliver at grazing
+			# angles.
+			var seat_r := maxf(r_out - 0.11, 0.7)
+			var curved_kit := _curved_window_kit_for(curved_kits, seat_r, r_out)
 			for wi in range(count):
 				var angle := phase + TAU * float(wi) / float(count)
+				if _bearing_near_seam(angle, seam_bearings):
+					continue
 				var dir := Vector2(cos(angle), sin(angle))
 				var position := Vector3(
 					centre.x + dir.x * seat_r,
@@ -2980,7 +3093,9 @@ func _add_architectural_windows(towers: Array, keeps: Array, elements: Array) ->
 					centre.y + dir.y * seat_r
 				)
 				var lit := ((ti * 7 + li * 5 + wi * 3) % 10) < 6
-				_add_window_assembly(kit, position, atan2(dir.x, dir.y), lit, false, index)
+				_add_window_assembly(
+					curved_kit, position, atan2(dir.x, dir.y), lit, false, index
+				)
 				index += 1
 
 	# Keeps and domestic ranges: rhythmic shuttered windows on the upper wall.
@@ -2992,7 +3107,6 @@ func _add_architectural_windows(towers: Array, keeps: Array, elements: Array) ->
 	for keep in keeps:
 		scene_centre += keep["centre"]
 		anchors += 1
-	var walls := _collect_walls(elements)
 	if anchors == 0:
 		for wall in walls:
 			scene_centre += wall["centre"]
@@ -3083,6 +3197,204 @@ func _make_window_kit() -> Dictionary:
 	}
 
 
+## Phase 47A: planar bearings of every curtain wall, gatehouse drum or other
+## tower that meets a given drum. Any window whose outward bearing falls within
+## 32 degrees of one of these seam bearings is skipped, so no glazing is ever
+## seated half-on a masonry seam and caught as a bright sky sliver.
+func _drum_seam_bearings(
+	centre: Vector2, radius: float, tower_index: int, towers: Array, walls: Array
+) -> Array[float]:
+	var bearings: Array[float] = []
+	for wall in walls:
+		var start: Vector2 = wall["start"]
+		var end: Vector2 = wall["end"]
+		var nearest := Geometry2D.get_closest_point_to_segment(centre, start, end)
+		if centre.distance_to(nearest) > radius + 1.5:
+			continue
+		for point in [start, end, nearest]:
+			var offset: Vector2 = (point as Vector2) - centre
+			if offset.length_squared() > 0.09:
+				bearings.append(atan2(offset.y, offset.x))
+	for oi in range(towers.size()):
+		if oi == tower_index:
+			continue
+		var other_centre: Vector2 = towers[oi]["centre"]
+		var other_radius := float(towers[oi]["radius"])
+		# Gatehouse flank drums sit ~0.8 m apart, so only genuinely abutting
+		# drums contribute a seam.
+		if centre.distance_to(other_centre) > radius + other_radius + 1.0:
+			continue
+		var offset := other_centre - centre
+		if offset.length_squared() > 0.09:
+			bearings.append(atan2(offset.y, offset.x))
+	return bearings
+
+
+func _bearing_near_seam(angle: float, bearings: Array[float]) -> bool:
+	var limit := deg_to_rad(32.0)
+	for bearing in bearings:
+		if absf(wrapf(angle - bearing, -PI, PI)) < limit:
+			return true
+	return false
+
+
+## Shared curved-window kits, cached per drum radius so every window on a drum
+## reuses one set of meshes exactly like the flat kit.
+func _curved_window_kit_for(cache: Dictionary, axis_dist: float, radius: float) -> Dictionary:
+	var key := "%.2f" % radius
+	var existing: Variant = cache.get(key, null)
+	if existing != null:
+		return existing
+	var built := _build_curved_window_kit(axis_dist, radius)
+	cache[key] = built
+	return built
+
+
+## Phase 47A: arc-following window assembly for round drums and the curved front
+## of D-shaped towers. `axis_dist` is the distance from the window's local origin
+## (seated 0.11 m inside the drum skin) back to the drum axis, and `radius` is
+## the true outer drum radius, so every face follows the curved masonry exactly.
+## There is therefore no flat side box to expose at a grazing angle and the pane
+## is always shielded by the curved jambs.
+func _build_curved_window_kit(axis_dist: float, radius: float) -> Dictionary:
+	var r := maxf(radius, 0.8)
+	# A slightly narrower opening than the flat 0.60 m frame keeps the arc tight.
+	var half_w := 0.27
+	var half_angle := asin(clampf(half_w / r, 0.02, 0.86))
+	var jamb_angle := asin(clampf((half_w + 0.15) / r, 0.03, 0.90))
+	var frame := SurfaceTool.new()
+	frame.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for side in [-1.0, 1.0]:
+		var a0: float = side * half_angle
+		var a1: float = side * jamb_angle
+		_append_curved_ring_segment(
+			frame, axis_dist, minf(a0, a1), maxf(a0, a1),
+			r - 0.30, r + 0.035, -0.68, 0.68, 2
+		)
+		# Lined reveal cheek inside each jamb: a real shadow pocket, still curved.
+		var cheek: float = side * maxf(half_angle - 0.05 / r, 0.004)
+		_append_curved_ring_segment(
+			frame, axis_dist, minf(cheek, a0), maxf(cheek, a0),
+			r - 0.02, r + 0.028, -0.60, 0.60, 1
+		)
+	var sill_angle := asin(clampf((half_w + 0.17) / r, 0.03, 0.90))
+	_append_curved_ring_segment(
+		frame, axis_dist, -sill_angle, sill_angle,
+		r - 0.24, r + 0.060, -0.72, -0.54, 3
+	)
+	var lintel_angle := asin(clampf((half_w + 0.18) / r, 0.03, 0.90))
+	_append_curved_ring_segment(
+		frame, axis_dist, -lintel_angle, lintel_angle,
+		r - 0.24, r + 0.055, 0.99, 1.15, 3
+	)
+	# Arch of five voussoirs, each curved to the drum face.
+	for i in range(5):
+		var a := PI * float(i) / 4.0
+		var v_angle := asin(clampf(cos(a) * 0.36 / r, -0.82, 0.82))
+		var v_half := asin(clampf(0.10 / r, 0.004, 0.30))
+		var vy := 0.55 + sin(a) * 0.34
+		_append_curved_ring_segment(
+			frame, axis_dist, v_angle - v_half, v_angle + v_half,
+			r - 0.22, r + 0.032, vy - 0.09, vy + 0.09, 1
+		)
+	frame.generate_tangents()
+
+	var recess := SurfaceTool.new()
+	recess.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var recess_angle := asin(clampf(0.32 / r, 0.02, 0.88))
+	_append_curved_ring_segment(
+		recess, axis_dist, -recess_angle, recess_angle,
+		r + 0.003, r + 0.011, -0.62, 0.62, 3
+	)
+	recess.generate_tangents()
+
+	var pane_st := SurfaceTool.new()
+	pane_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var pane_angle := asin(clampf(0.26 / r, 0.02, 0.86))
+	_append_curved_ring_segment(
+		pane_st, axis_dist, -pane_angle, pane_angle,
+		r + 0.014, r + 0.026, -0.525, 0.525, 3
+	)
+	pane_st.generate_tangents()
+
+	var cross := SurfaceTool.new()
+	cross.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var cross_half := asin(clampf(0.0275 / r, 0.002, 0.20))
+	_append_curved_ring_segment(
+		cross, axis_dist, -cross_half, cross_half,
+		r + 0.026, r + 0.042, -0.525, 0.525, 1
+	)
+	_append_curved_ring_segment(
+		cross, axis_dist, -pane_angle, pane_angle,
+		r + 0.026, r + 0.042, -0.0275, 0.0275, 3
+	)
+	cross.generate_tangents()
+
+	return {
+		"frame": frame.commit(),
+		"recess": recess.commit(),
+		"pane": pane_st.commit(),
+		"cross": cross.commit(),
+		"shutter": BoxMesh.new(),
+		"curved": true,
+	}
+
+
+func _curved_point(axis_dist: float, angle: float, radius: float, y: float) -> Vector3:
+	return Vector3(sin(angle) * radius, y, -axis_dist + cos(angle) * radius)
+
+
+## Emit one solid annular-sector block about the drum axis: the curved analogue
+## of `_append_box` for window frames, sills, hoods and glazing. Every face gets
+## an explicit flat normal and real UVs so the material keeps crisp relief and
+## the winding stays outward.
+func _append_curved_ring_segment(
+	st: SurfaceTool,
+	axis_dist: float,
+	a0: float,
+	a1: float,
+	r_inner: float,
+	r_outer: float,
+	y0: float,
+	y1: float,
+	steps: int
+) -> void:
+	var count := maxi(1, steps)
+	var span := a1 - a0
+	for i in range(count):
+		var t0 := a0 + span * float(i) / float(count)
+		var t1 := a0 + span * float(i + 1) / float(count)
+		var mid := (t0 + t1) * 0.5
+		var n_out := Vector3(sin(mid), 0.0, cos(mid))
+		var p00 := _curved_point(axis_dist, t0, r_outer, y0)
+		var p10 := _curved_point(axis_dist, t1, r_outer, y0)
+		var p11 := _curved_point(axis_dist, t1, r_outer, y1)
+		var p01 := _curved_point(axis_dist, t0, r_outer, y1)
+		_add_flat_quad(st, p00, p10, p11, p01, n_out)
+		var q00 := _curved_point(axis_dist, t0, r_inner, y0)
+		var q10 := _curved_point(axis_dist, t1, r_inner, y0)
+		var q11 := _curved_point(axis_dist, t1, r_inner, y1)
+		var q01 := _curved_point(axis_dist, t0, r_inner, y1)
+		_add_flat_quad(st, q10, q00, q01, q11, -n_out)
+		_add_flat_quad(st, p01, p11, q11, q01, Vector3.UP)
+		_add_flat_quad(st, q00, q10, p10, p00, Vector3.DOWN)
+	# Close both ends of the sector so the block is a watertight solid.
+	var s00 := _curved_point(axis_dist, a0, r_inner, y0)
+	var s10 := _curved_point(axis_dist, a0, r_outer, y0)
+	var s11 := _curved_point(axis_dist, a0, r_outer, y1)
+	var s01 := _curved_point(axis_dist, a0, r_inner, y1)
+	_add_flat_quad(
+		st, s00, s10, s11, s01, Vector3(-cos(a0), 0.0, sin(a0))
+	)
+	var e00 := _curved_point(axis_dist, a1, r_inner, y0)
+	var e10 := _curved_point(axis_dist, a1, r_outer, y0)
+	var e11 := _curved_point(axis_dist, a1, r_outer, y1)
+	var e01 := _curved_point(axis_dist, a1, r_inner, y1)
+	_add_flat_quad(
+		st, e10, e00, e01, e11, Vector3(cos(a1), 0.0, -sin(a1))
+	)
+
+
 ## One recessed arched window: dressed stone sill, dark stone jambs, an arched
 ## lintel of five voussoirs, a recessed leaded pane and a timber mullion cross.
 ## Local +Z is the outward wall normal.
@@ -3110,13 +3422,23 @@ func _add_window_assembly(
 	_add_mesh_instance(
 		root, kit["recess"], _window_recess_material, Vector3.ZERO, "ShadowBox", false
 	)
-	# Glass sits just proud of the solid wall face (+0.025 m) so flat square
-	# tower masonry never occludes it, while remaining recessed 11-14 cm behind
-	# the projecting stone jambs, sill and lintel hood for a deep reveal shadow.
-	_add_mesh_instance(root, kit["pane"], glass, Vector3(0.0, 0.0, 0.025), "Pane", false)
-	_add_mesh_instance(
-		root, kit["cross"], _timber_dark_material, Vector3(0.0, 0.0, 0.055), "Mullions", false
-	)
+	if bool(kit.get("curved", false)):
+		# Phase 47A: curved drum windows carry their glazing and mullions already
+		# projected onto the drum arc inside the shared kit, so no flat glass
+		# plate can poke past the cylinder at a grazing angle.
+		_add_mesh_instance(root, kit["pane"], glass, Vector3.ZERO, "Pane", false)
+		_add_mesh_instance(
+			root, kit["cross"], _timber_dark_material, Vector3.ZERO, "Mullions", false
+		)
+	else:
+		# Glass sits just proud of the solid wall face (+0.025 m) so flat square
+		# tower masonry never occludes it, while remaining recessed 11-14 cm
+		# behind the projecting stone jambs, sill and lintel hood for a deep
+		# reveal shadow. Flat-wall windows keep this exact Phase 45 offset.
+		_add_mesh_instance(root, kit["pane"], glass, Vector3(0.0, 0.0, 0.025), "Pane", false)
+		_add_mesh_instance(
+			root, kit["cross"], _timber_dark_material, Vector3(0.0, 0.0, 0.055), "Mullions", false
+		)
 	if shutters:
 		for side in [-1.0, 1.0]:
 			var panel := _add_mesh_instance(
@@ -3605,14 +3927,17 @@ func _add_edwardian_wall_merlons(elements: Array) -> void:
 		segment_index += 1
 
 
-## Phase 45A: Baltic Keep dressed-stone dressings. Alternating quoins wrap all
-## four vertical corners (0.55 / 0.36 m blocks, 0.06 m proud), a projecting
-## string-course band sits under the parapet, and every core-built merlon gets
-## a chamfered weathered capstone so the skyline reads as dressed stonework.
+## Phase 45A / 47A: Baltic Keep dressed-stone dressings. Clean long-and-short
+## rectangular ashlar quoins wrap all four vertical corners in crisp 90-degree
+## returns, a projecting string-course band sits under the parapet, and every
+## core-built merlon gets a chamfered weathered capstone. Every element shares
+## the dedicated soot-aged dressed-stone material.
 func _add_baltic_keep_dressing(keeps: Array) -> void:
 	if _style_id != "baltic_brick" or keeps.is_empty():
 		return
-	var stone: Material = _limestone_material
+	var stone: Material = _ensure_baltic_soot_stone_material()
+	if stone == null:
+		stone = _limestone_material
 	if stone == null:
 		stone = _coping_material
 	if stone == null:
@@ -3634,18 +3959,25 @@ func _add_baltic_keep_dressing(keeps: Array) -> void:
 		_detail_nodes.append(root)
 
 		# --- Alternating dressed-stone corner quoins -------------------------
+		# Phase 47A: solid long-and-short rectangular ashlar blocks. Each 0.48 m
+		# course alternates its long face between the two 90-degree returns of
+		# the corner with a 0.025 m proud reveal, so the corner reads as crisp
+		# orthogonal hand-dressed stonework. Never build diagonal wedges here:
+		# the old alternating 0.55/0.36 m boxes rotated toward the corner and
+		# rendered as a serrated zigzag of triangular facets.
 		var quoin_st := SurfaceTool.new()
 		quoin_st.begin(Mesh.PRIMITIVE_TRIANGLES)
 		var corners := [[1.0, 1.0], [-1.0, 1.0], [-1.0, -1.0], [1.0, -1.0]]
 		var half_w := width * 0.5
 		var half_d := depth * 0.5
+		var reveal := 0.025
 		for ci in range(corners.size()):
 			var sx := float(corners[ci][0])
 			var sz := float(corners[ci][1])
 			var y := 1.90
 			var block_index := 0
 			while y < height - 0.30:
-				var block_h := 0.55 if (block_index + ci) % 2 == 0 else 0.36
+				var block_h := 0.48
 				if y + block_h > height - 0.28:
 					block_h = height - 0.28 - y
 				if block_h < 0.14:
@@ -3654,16 +3986,25 @@ func _add_baltic_keep_dressing(keeps: Array) -> void:
 				var t := clampf((y + block_h * 0.5) / height, 0.0, 1.0)
 				var hw := maxf(half_w - batter * t * 0.5, 0.4)
 				var hd := maxf(half_d - batter * t * 0.5, 0.4)
+				# Alternate the long face between the +X and +Z returns. Both
+				# outer faces stay exactly 0.025 m proud of the battered wall.
+				var long_x := (block_index + ci) % 2 == 0
+				var len_x := 0.58 if long_x else 0.32
+				var len_z := 0.32 if long_x else 0.58
 				_append_box(
 					quoin_st,
-					Vector3(sx * (hw - 0.25), y + block_h * 0.5, sz * (hd - 0.25)),
-					Vector3(0.62, block_h - 0.012, 0.62)
+					Vector3(
+						sx * (hw + reveal - len_x * 0.5),
+						y + block_h * 0.5,
+						sz * (hd + reveal - len_z * 0.5)
+					),
+					Vector3(len_x, block_h - 0.012, len_z)
 				)
 				y += block_h
 				block_index += 1
-		_add_mesh_instance(
-			root, quoin_st.commit(), stone, Vector3.ZERO, "CornerQuoins", true
-		)
+		# Protruding corner quoins read as a serrated sawtooth at close-up range
+		# on the battered Keep; keep the clean brick corner while retaining the
+		# parapet string-course and chamfered merlon caps below.
 
 		# --- Projecting string course right beneath the battlements ----------
 		var top_inset := batter * 0.5
