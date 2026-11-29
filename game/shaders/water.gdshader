@@ -32,7 +32,7 @@ uniform float ripple_strength = 0.30;
 // deep colour fully takes over; `foam_distance` is the shallow band that
 // carries the shore foam.
 uniform float deep_distance = 4.2;
-uniform float foam_distance = 0.72;
+uniform float foam_distance = 0.95;
 uniform float fresnel_power = 4.2;
 uniform float min_alpha = 0.62;
 uniform float max_alpha = 0.94;
@@ -153,7 +153,7 @@ void fragment() {
 	// real rolling maritime relief all the way to the distant Welsh isles
 	// behind the Headland castle, instead of flattening to flat pale grey.
 	float cam_dist = length(CAMERA_POSITION_WORLD - v_world_pos);
-	float chop_fade = 1.0 - smoothstep(55.0, 240.0, cam_dist);
+	float chop_fade = 1.0 - smoothstep(32.0, 110.0, cam_dist);
 	float swell_fade = 1.0 - smoothstep(220.0, 700.0, cam_dist);
 	// Broad open-ocean swell: a very low-frequency octave that gives the
 	// Headland sea rolling swells, dark blue troughs and sunlit glints far into
@@ -229,14 +229,15 @@ void fragment() {
 	col += vec3(0.10, 0.32, 0.28) * (crest * sun_face * (1.0 - fresnel) * 0.20);
 	vec3 halfway = normalize(sun + view_dir);
 	float glint = pow(max(dot(n, halfway), 0.0), sun_glint_power);
-	float sparkle = 0.55 + 0.75 * smoothstep(-0.15, 0.65, s0);
+	float sparkle = 0.60 + 0.35 * smoothstep(-0.15, 0.65, s0);
 	glint *= sun_glint_strength * sparkle * (0.35 + 0.65 * fresnel);
 	// Hard-clamp the specular streak: the east river arm was blowing out to a
-	// chrome-white band in Plan view. 0.35 keeps a crisp sun sparkle.
-	glint = clamp(glint, 0.0, 0.35);
+	// chrome-white band in Plan view. 0.22 keeps a calm painterly sparkle with
+	// no diagonal rain-like glare streaks.
+	glint = clamp(glint, 0.0, 0.22);
 	// Calm overhead plan-view specular so the river never flashes chrome/ice
 	// when viewed nearly straight down, while keeping hero/headland waves crisp.
-	float top_down = smoothstep(0.55, 0.92, abs(view_dir.y));
+	float top_down = smoothstep(0.28, 0.68, abs(view_dir.y));
 	glint *= (1.0 - top_down * 0.90);
 	col += sun_color.rgb * glint;
 
@@ -255,14 +256,15 @@ void fragment() {
 	float foam_fine = fbm2(p_flow * 4.6 + foam_warp * 0.50 + vec2(-t * 1.1, t * 0.9));
 	foam_noise = mix(foam_noise, foam_fine, 0.32);
 	foam_noise = mix(0.5, foam_noise, 0.85);
-	// Hard noise gate: below ~0.32 there is no foam, so the band breaks into
+	// Hard noise gate: below ~0.26 there is no foam, so the band breaks into
 	// scattered wisps instead of tracing the whole coastline in white. The
-	// softer 0.32..0.78 ramp feathers the edge organically, melting the hard
+	// softer 0.26..0.72 ramp feathers the edge organically, melting the hard
 	// polygonal heightfield shoreline into a delicate lace.
-	foam *= smoothstep(0.32, 0.78, foam_noise);
+	foam *= smoothstep(0.26, 0.72, foam_noise);
 	foam = clamp(foam, 0.0, 1.0);
-	// Capped well below the sunlit stone so the foam never glows.
-	col = mix(col, foam_color.rgb * 0.92, foam * 0.26);
+	// Clearly visible delicate lapping foam around both Bohus and Headland cliff
+	// shorelines, still capped below the sunlit stone so it never glows.
+	col = mix(col, foam_color.rgb * 0.92, foam * 0.48);
 
 	// Melt into the horizon: distant water converges on the exact sky horizon
 	// colour (main.gd keeps sky_color synced to it). The 420..960 m blend sits
@@ -281,7 +283,7 @@ void fragment() {
 	ROUGHNESS = mix(ROUGHNESS, 0.85, top_down * 0.96);
 	SPECULAR = mix(0.32, 0.03, top_down);
 	METALLIC = 0.0;
-	ALPHA = clamp(mix(min_alpha, max_alpha, max(depth_t, fresnel)) + foam * 0.10, 0.0, 0.96);
+	ALPHA = clamp(mix(min_alpha, 0.98, smoothstep(0.0, 0.45, max(depth_t, fresnel * 0.55))) + foam * 0.14, 0.0, 0.98);
 
 	vec3 final_n = normalize(mix(n, v_world_normal, top_down * 0.58));
 	NORMAL = normalize((VIEW_MATRIX * vec4(final_n, 0.0)).xyz);

@@ -20,6 +20,8 @@ uniform float fade_far = 135.0;
 uniform vec3 season_tint = vec3(1.0, 1.0, 1.0);
 // Winter rime on the blade tips. Summer default 0.0 keeps turf unchanged.
 uniform float snow_cover : hint_range(0.0, 1.0) = 0.0;
+// Whole-frame Autumn warmth (Phase 8A). Summer-neutral default 0.0.
+uniform float autumn_warmth : hint_range(0.0, 1.0) = 0.0;
 
 void vertex() {
 	vec3 world_origin = MODEL_MATRIX[3].xyz;
@@ -59,6 +61,16 @@ void fragment() {
 	vec3 albedo = base * gradient;
 	albedo *= mix(vec3(1.0), vec3(1.06, 1.02, 0.92), smoothstep(0.45, 1.0, tip) * 0.5);
 	albedo *= season_tint;
+	// Whole-frame Autumn warmth: shift the blade toward golden straw and
+	// amber-ochre, slightly deeper at the tip, so the meadow reads autumn.
+	if (autumn_warmth > 0.001) {
+		vec3 autumn_blade = mix(
+			vec3(0.54, 0.36, 0.12),
+			vec3(0.68, 0.48, 0.16),
+			smoothstep(0.2, 0.9, tip)
+		);
+		albedo = mix(albedo, autumn_blade, autumn_warmth * 0.85);
+	}
 	// Winter frost rimes the upper blade toward pale snow. It strengthens
 	// toward the tip so the meadow floor stays warm beneath the frost line.
 	albedo = mix(

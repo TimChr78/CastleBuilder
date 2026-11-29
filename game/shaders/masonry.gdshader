@@ -74,6 +74,12 @@ uniform float build_hide_depth : hint_range(0.0, 1000.0) = 400.0;
 // still rising: fresh mortar must be protected from the frost.
 uniform float winter_frost : hint_range(0.0, 1.0) = 0.0;
 
+// --- Whole-frame Winter snow (Phase 8A) -------------------------------
+// Summer-neutral default. Combined with winter_frost, upward-facing masonry
+// (roofs, wall-walks, merlon tops, buttress caps) collects a dense crisp snow
+// cap while steep walls keep only a subtle cold rime.
+uniform float snow_cover : hint_range(0.0, 1.0) = 0.0;
+
 // --- Surface detail (metres) ------------------------------------------
 uniform float bevel_width : hint_range(0.0, 0.20) = 0.045;
 uniform float bevel_strength : hint_range(0.0, 2.0) = 0.26;
@@ -247,22 +253,27 @@ vec3 weathered_stone(vec3 albedo, vec3 wp, vec3 wn, float fresh_lift, out float 
 	);
 	// --- Height-based weathering gradient ------------------------------
 	// Centuries-old masonry reads as a vertical gradient: a damp, mossy,
-	// near-black base (0.0..2.0 m above the wet base) easing smoothly into
+	// near-black base (0.0..2.8 m above the wet base) easing smoothly into
 	// subtly sun-bleached, pale-lichen-speckled stone toward the upper wall
-	// (above_base > 5.0 m). Without this the wall looks like a freshly
+	// (above_base > 6.0 m). Without this the wall looks like a freshly
 	// extruded slab; with it, every tower drum carries real age.
-	float damp_base = 1.0 - smoothstep(0.0, 2.0, above_base);
+	float damp_base = 1.0 - smoothstep(0.0, 2.8, above_base);
 	albedo = mix(
 		albedo,
 		albedo * vec3(0.80, 0.845, 0.79),
 		damp_base * 0.34 * weather
 	);
-	float bleached = smoothstep(2.0, 5.0, above_base);
+	// Stronger damp, mossy-dark footing over the lowest 2.8 m so the base sits
+	// distinctly darker and greener than the sun-bleached upper wall.
+	albedo *= mix(0.66, 1.0, smoothstep(0.0, 2.8, above_base));
+	float bleached = smoothstep(2.0, 6.0, above_base);
 	albedo = mix(
 		albedo,
 		albedo * vec3(1.055, 1.045, 1.020) + vec3(0.020, 0.018, 0.014),
 		bleached * 0.55 * weather
 	);
+	// Subtle sun-bleached stone lift on the tall upper walls above ~6 m.
+	albedo *= mix(1.0, 1.06, smoothstep(6.0, 10.0, above_base));
 	// Pale lichen speckle gathers on the sunlit upper courses, never a flat
 	// pasted band: the FBM field breaks it into organic colonies.
 	float lichen_field = fbm3(wp * 1.7 + vec3(21.3, 6.1, 3.7));
@@ -448,6 +459,9 @@ void fragment() {
 		// --- World-space coursed ashlar for simplified LOD shells ---------
 		vec3 wp = v_world_pos;
 		vec3 wn = normalize(v_world_normal);
+		float cam_dist = length(wp - CAMERA_POSITION_WORLD);
+		float normal_dist_fade = 1.0 - smoothstep(24.0, 62.0, cam_dist);
+		float grain_dist_fade = 1.0 - smoothstep(35.0, 75.0, cam_dist);
 		// LOD shells keep the roof-tile flag in CUSTOM0.a.
 		bool is_roof = v_custom.a < 0.0;
 		bool ashlar_surface = use_ashlar_textures && !is_roof;
@@ -538,7 +552,7 @@ void fragment() {
 			float ashlar_n = abs(wn.y) > 0.7 ? 0.0 : -0.50;
 			vec3 n_tex_w = triplanar_ashlar_normal(wp, wn);
 			vec3 n_tex_t = n_tex_w - wn * dot(n_tex_w, wn);
-			NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(n_tex_t, 0.0)).xyz * ashlar_n);
+			NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(n_tex_t, 0.0)).xyz * ashlar_n * normal_dist_fade);
 		} else {
 			vec3 micro = stone_micro_normal(wp, wn, aa_m);
 			NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(micro, 0.0)).xyz);
@@ -574,7 +588,7 @@ void fragment() {
 		stone *= cell_bright * course_var;
 		if (!ashlar_surface) {
 			if (!ashlar_surface) {
-		stone *= mix(1.0, 0.78 + 0.42 * grain_mix, grain_strength);
+		stone *= mix(1.0, 0.78 + 0.42 * grain_mix, grain_strength * grain_dist_fade);
 	}
 		}
 		stone *= mix(vec3(1.0), vec3(0.86, 0.90, 0.80), age * 0.55);
@@ -745,6 +759,9 @@ void fragment() {
 	// --- Procedural limestone grain, mottling and weathering streaks ---
 	vec3 wp = v_world_pos;
 	vec3 wn = normalize(v_world_normal);
+	float cam_dist = length(wp - CAMERA_POSITION_WORLD);
+	float normal_dist_fade = 1.0 - smoothstep(24.0, 62.0, cam_dist);
+	float grain_dist_fade = 1.0 - smoothstep(35.0, 75.0, cam_dist);
 	if (ashlar_surface) {
 		// Real mipmapped course/bevel relief. Upward-facing parapet tops get a
 		// much gentler 0.22 strength so coping stays crisp with zero
@@ -752,7 +769,7 @@ void fragment() {
 		float ashlar_n = abs(wn.y) > 0.7 ? 0.0 : -0.50;
 		vec3 n_tex_w = triplanar_ashlar_normal(wp, wn);
 		vec3 n_tex_t = n_tex_w - wn * dot(n_tex_w, wn);
-		NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(n_tex_t, 0.0)).xyz * ashlar_n);
+		NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(n_tex_t, 0.0)).xyz * ashlar_n * normal_dist_fade);
 	} else {
 		vec3 micro = stone_micro_normal(wp, wn, aa_edge);
 		NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(micro, 0.0)).xyz);
@@ -800,7 +817,7 @@ void fragment() {
 	stone *= 1.0 + (seed - 0.5) * bright_amp;
 	stone *= course_var;
 	if (!ashlar_surface) {
-		stone *= mix(1.0, 0.78 + 0.42 * grain_mix, grain_strength);
+		stone *= mix(1.0, 0.78 + 0.42 * grain_mix, grain_strength * grain_dist_fade);
 	}
 	stone *= mix(vec3(1.0), vec3(0.86, 0.90, 0.80), age * 0.55);
 	if (material_palette == 2 && !ashlar_surface) {
@@ -876,35 +893,35 @@ void fragment() {
 #endif
 	}
 
-	// --- Winter frost / wall-top thatch (M3.2) ------------------------
-	// Only upward-facing surfaces collect snow, and an unfinished wall top is
-	// capped with golden winter straw so the curing mortar is not frosted.
-	if (winter_frost > 0.0) {
+	// --- Winter frost / snow caps (M3.2 + Phase 8A) -------------------
+	// Upward-facing surfaces (roof pitches, wall-walks, merlon tops, buttress
+	// caps) collect a dense crisp white snow cap, so the terracotta roofs turn
+	// genuinely snow-white instead of pinkish-grey. Steep vertical walls keep
+	// only a subtle cold rime so the granite stays crisp. An unfinished wall
+	// top is capped with golden winter straw while the build is rising.
+	if (winter_frost > 0.0 || snow_cover > 0.001) {
 		vec3 wn = normalize(v_world_normal);
-		float upward = smoothstep(0.55, 0.85, wn.y);
-		if (upward > 0.0) {
-			float frost_noise = fbm3(v_world_pos * 2.7 + vec3(11.0, 3.0, 7.0));
-			if (build_front < 0.99) {
-				// Directional straw grain running along the wall top.
-				float straw_grain = 0.5 + 0.5 * sin(
-					v_world_pos.x * 42.0 + v_world_pos.z * 13.0 + frost_noise * 7.0
-				);
-				vec3 thatch = vec3(0.68, 0.57, 0.34) * (0.86 + 0.22 * straw_grain);
-				float thatch_mix = clamp(
-					upward * winter_frost * (0.72 + 0.18 * frost_noise), 0.0, 0.92
-				);
-				ALBEDO = mix(ALBEDO, thatch, thatch_mix);
-				ROUGHNESS = mix(ROUGHNESS, 0.94, upward * winter_frost);
-			} else {
-				vec3 rime = vec3(0.84, 0.89, 0.94) * (0.90 + 0.14 * frost_noise);
-				float frost_mix = clamp(
-					upward * winter_frost * (0.38 + 0.46 * frost_noise), 0.0, 0.90
-				);
-				ALBEDO = mix(ALBEDO, rime, frost_mix);
-				ROUGHNESS = mix(ROUGHNESS, 0.55, upward * winter_frost * 0.6);
-				SPECULAR = mix(SPECULAR, 0.50, upward * winter_frost * 0.4);
-				EMISSION = mix(EMISSION, rime * 0.04, upward * winter_frost * 0.3);
-			}
+		float s_cov = max(snow_cover, winter_frost);
+		float upward = smoothstep(0.42, 0.78, wn.y);
+		float roof_snow = upward * s_cov * (0.78 + 0.22 * fbm3(v_world_pos * 0.65));
+		if (roof_snow > 0.001) {
+			ALBEDO = mix(ALBEDO, vec3(0.90, 0.93, 0.97), clamp(roof_snow * 0.94, 0.0, 0.95));
+			ROUGHNESS = mix(ROUGHNESS, 0.60, clamp(roof_snow, 0.0, 1.0));
+			SPECULAR = mix(SPECULAR, 0.38, clamp(roof_snow, 0.0, 1.0));
 		}
+		if (winter_frost > 0.0 && build_front < 0.99) {
+			// Directional straw grain running along the wall top.
+			float frost_noise = fbm3(v_world_pos * 2.7 + vec3(11.0, 3.0, 7.0));
+			float straw_grain = 0.5 + 0.5 * sin(
+				v_world_pos.x * 42.0 + v_world_pos.z * 13.0 + frost_noise * 7.0
+			);
+			vec3 thatch = vec3(0.68, 0.57, 0.34) * (0.86 + 0.22 * straw_grain);
+			float thatch_mix = clamp(upward * winter_frost * 0.72, 0.0, 0.92);
+			ALBEDO = mix(ALBEDO, thatch, thatch_mix);
+			ROUGHNESS = mix(ROUGHNESS, 0.94, upward * winter_frost);
+		}
+		// Steep vertical walls: subtle cold rime frost only (<= 0.12).
+		float wall_frost = (1.0 - smoothstep(0.10, 0.42, wn.y)) * s_cov * 0.12;
+		ALBEDO = mix(ALBEDO, vec3(0.86, 0.90, 0.95), wall_frost);
 	}
 }

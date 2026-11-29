@@ -700,6 +700,11 @@ func _apply_sun_time(hour: float) -> void:
 	# terrain receives clean raking relief while the golden warmth holds.
 	var arc := sin(PI * t)
 	var elevation := 5.0 + 40.0 * pow(maxf(arc, 0.0), 1.8)
+	# Phase 8B: Autumn rides a genuinely low golden sun. Dropping the effective
+	# elevation by 5 degrees lengthens every shadow into a rich golden-hour
+	# rake while the clamp keeps the key safely above the horizon.
+	if _visual_season == "autumn":
+		elevation = maxf(elevation - 5.0, 10.0)
 	var azimuth := lerpf(10.0, 120.0, t)
 	_sun.rotation_degrees = Vector3(-elevation, azimuth, 0.0)
 
@@ -804,15 +809,19 @@ func _apply_visual_season(season_name: String) -> void:
 	var grass_tint := Vector3(1.0, 1.0, 1.0)
 	var snow_cover := 0.0
 	var winter_frost := 0.0
+	# Whole-frame autumn warmth: drives the low golden sun bleed in the terrain,
+	# masonry, cutaway and scatter shaders.
+	var autumn_warmth := 0.0
 	match season:
 		"autumn":
 			# Tiny Glade golden-copper autumn meadow.
 			grass_tint = Vector3(1.16, 0.92, 0.58)
+			autumn_warmth = 0.88
 		"winter":
 			# Snow-diorama winter: cold bleached turf under thick snow.
 			grass_tint = Vector3(0.82, 0.88, 0.92)
-			snow_cover = 0.88
-			winter_frost = 0.85
+			snow_cover = 0.92
+			winter_frost = 0.90
 		"spring":
 			grass_tint = Vector3(0.95, 1.09, 0.88)
 	for material in [_terrain_material, _masonry_material, _cutaway_material]:
@@ -824,10 +833,15 @@ func _apply_visual_season(season_name: String) -> void:
 		shader_material.set_shader_parameter("season_grass_tint", grass_tint)
 		shader_material.set_shader_parameter("snow_cover", snow_cover)
 		shader_material.set_shader_parameter("winter_frost", winter_frost)
+		shader_material.set_shader_parameter("autumn_warmth", autumn_warmth)
 
 	# Scatter layers (canopies, grass, ivy, cliffs, horizon) own their tint.
 	if _environment_props != null and _environment_props.has_method("set_season"):
 		_environment_props.call("set_season", season)
+	# Castle life owns the copper/slate roof materials, so it must hear about
+	# Winter directly or the drums would keep bare metal under a snow diorama.
+	if _castle_life != null and _castle_life.has_method("set_season"):
+		_castle_life.call("set_season", season)
 
 	# Keep the photo-bar button label in sync when the Commission season drives
 	# the change and when the host adopts a season at startup.
@@ -846,9 +860,11 @@ func _season_grade_colors(
 ) -> Array:
 	match _visual_season:
 		"autumn":
-			sun_color = sun_color.lerp(Color(1.0, 0.74, 0.44), 0.28)
-			horizon = horizon.lerp(Color(0.90, 0.76, 0.58), 0.35)
-			top_color = top_color.lerp(Color(0.24, 0.36, 0.56), 0.18)
+			# Phase 8B: a genuinely warm, golden low-sun autumn — copper key,
+			# honey horizon and a cool slate-blue zenith for Tiny Glade depth.
+			sun_color = sun_color.lerp(Color(1.0, 0.64, 0.32), 0.52)
+			horizon = horizon.lerp(Color(0.92, 0.72, 0.48), 0.55)
+			top_color = top_color.lerp(Color(0.26, 0.34, 0.52), 0.30)
 		"winter":
 			sun_color = sun_color.lerp(Color(0.86, 0.92, 1.0), 0.42)
 			horizon = horizon.lerp(Color(0.80, 0.86, 0.93), 0.55)

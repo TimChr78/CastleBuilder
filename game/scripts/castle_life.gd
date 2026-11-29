@@ -63,6 +63,9 @@ var _puff_states: Array[Dictionary] = []
 var _reduced_motion := false
 var _cutaway_mode := 0
 var _time := 0.0
+## Active live visual season (Phase 8B). Roof shaders read `snow_cover` so a
+## Winter commission caps copper and slate with real snow.
+var _season := "summer"
 
 var _copper_material: Material
 var _copper_trim_material: StandardMaterial3D
@@ -100,6 +103,9 @@ func _process(delta: float) -> void:
 func rebuild(elements: Array, style_id: String, terrain_mesh: ArrayMesh = null) -> void:
 	_clear()
 	_ensure_materials()
+	# A rebuild must preserve the active season: freshly ensured roof materials
+	# start bare, so re-apply the snow/frost state before any caps are built.
+	_apply_roof_season()
 
 	var towers := _collect_towers(elements)
 	var keeps := _collect_keeps(elements)
@@ -182,6 +188,24 @@ func set_reduced_motion(enabled: bool) -> void:
 func set_visible_for_cutaway(cutaway_mode: int) -> void:
 	_cutaway_mode = clampi(cutaway_mode, 0, 3)
 	_apply_visibility()
+
+
+## Live visual season (Phase 8B). The copper and slate roof shaders carry a
+## `snow_cover` uniform, so Winter buries every metal roof under deep snow and
+## the other seasons strip it back to bare weathered sheet.
+func set_season(season_name: String) -> void:
+	var season := season_name.to_lower()
+	if not season in ["summer", "autumn", "winter", "spring"]:
+		season = "summer"
+	_season = season
+	_apply_roof_season()
+
+
+func _apply_roof_season() -> void:
+	var snow := 0.92 if _season == "winter" else 0.0
+	for material in [_copper_material, _slate_material]:
+		if material is ShaderMaterial:
+			(material as ShaderMaterial).set_shader_parameter("snow_cover", snow)
 
 
 # ---------------------------------------------------------------------------
@@ -2104,6 +2128,112 @@ func _add_keep_plinths(
 			"Plinth",
 			true
 		)
+
+	# Phase 8B: every round tower and gatehouse drum gets a visible Edwardian
+	# battered cylindrical plinth flaring into a massive dressed-stone spur, so
+	# Headland drums no longer sink into the turf as bare tubes.
+	var drums := _round_drum_footprints(elements)
+	for i in range(drums.size()):
+		var drum: Dictionary = drums[i]
+		var centre: Vector2 = drum["centre"]
+		var radius := maxf(float(drum.get("radius", 3.0)), 1.0)
+		var base_y := float(drum.get("base_y", 0.0))
+		var root := Node3D.new()
+		root.name = "DrumPlinth_%d" % i
+		root.position = Vector3(centre.x, base_y, centre.y)
+		add_child(root)
+		_detail_nodes.append(root)
+		_add_mesh_instance(
+			root,
+			_build_round_plinth_mesh(radius, 2.6, 2.2, 1.05),
+			_stone_material,
+			Vector3.ZERO,
+			"DrumPlinth",
+			true
+		)
+
+
+## Round tower and gatehouse drum footprints used for the battered cylindrical
+## plinths. Keeps stay rectangular; only genuinely cylindrical masses flare.
+func _round_drum_footprints(elements: Array) -> Array:
+	var drums: Array = []
+	for entry in elements:
+		if not (entry is Dictionary):
+			continue
+		var element: Dictionary = entry
+		var kind := str(element.get("kind", ""))
+		if not kind in ["tower", "round_tower", "gatehouse"]:
+			continue
+		var centre: Variant = _element_centre(element)
+		if centre == null:
+			continue
+		var radius := float(element.get("radius", 0.0))
+		if radius <= 0.0:
+			radius = maxf(
+				float(element.get("width", element.get("width_m", 6.0))),
+				float(element.get("depth", element.get("depth_m", 6.0)))
+			) * 0.5
+		drums.append({
+			"centre": centre,
+			"radius": maxf(radius, 1.2),
+			"base_y": float(element.get("base_y", element.get("y", 0.0))),
+		})
+	return drums
+
+
+## 24-sided battered stone drum: `top_radius` hugs the tower foot, then the
+## wall batters out to `bottom_radius` where it sinks `below_y` into the turf
+## and rises `above_y` up the tower shaft. `flare` scales the extra batter.
+func _build_round_plinth_mesh(
+	radius: float, above_y: float, below_y: float, flare: float = 1.0
+) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var sides := 24
+	var top_radius := radius + 0.35
+	var bottom_radius := radius + 1.40 * maxf(flare, 0.1)
+	var top_y := maxf(above_y, 0.4)
+	var bottom_y := -maxf(below_y, 0.2)
+	var top: Array = []
+	var bottom: Array = []
+	for s in range(sides):
+		var angle := TAU * float(s) / float(sides)
+		var dir := Vector2(cos(angle), sin(angle))
+		top.append(Vector3(dir.x * top_radius, top_y, dir.y * top_radius))
+		bottom.append(Vector3(dir.x * bottom_radius, bottom_y, dir.y * bottom_radius))
+	# Battered side wall, one quad per facet. The outward normal leans out by the
+	# batter angle so the flare catches raking sun.
+	for s in range(sides):
+		var nxt := (s + 1) % sides
+		var a: Vector3 = bottom[s]
+		var b: Vector3 = bottom[nxt]
+		var c: Vector3 = top[s]
+		var d: Vector3 = top[nxt]
+		var mid_angle := TAU * (float(s) + 0.5) / float(sides)
+		var outward := Vector3(cos(mid_angle), 0.0, sin(mid_angle))
+		var batter := (bottom_radius - top_radius) / maxf(top_y - bottom_y, 0.1)
+		var normal := (outward + Vector3.UP * batter).normalized()
+		var shade := 0.96 if s % 2 == 0 else 1.0
+		var colour := Color(shade, shade, shade)
+		_add_outward_tri(st, a, c, b, normal, colour, colour, colour)
+		_add_outward_tri(st, b, c, d, normal, colour, colour, colour)
+	# Flat coping ring caps the spur so the batter reads as dressed stonework.
+	var top_centre := Vector3(0.0, top_y, 0.0)
+	for s in range(sides):
+		var nxt := (s + 1) % sides
+		_add_outward_tri(
+			st, top_centre, top[s], top[nxt], Vector3.UP,
+			Color(1.0, 1.0, 1.0), Color(1.0, 1.0, 1.0), Color(1.0, 1.0, 1.0)
+		)
+	# Buried bottom cap closes the shell.
+	var bottom_centre := Vector3(0.0, bottom_y - 0.2, 0.0)
+	for s in range(sides):
+		var nxt := (s + 1) % sides
+		_add_outward_tri(
+			st, bottom_centre, bottom[s], bottom[nxt], Vector3.DOWN,
+			Color(0.90, 0.90, 0.90), Color(0.90, 0.90, 0.90), Color(0.90, 0.90, 0.90)
+		)
+	return st.commit()
 
 
 ## Largest non-Nordic tower/gatehouse footprints, used only when a showcase has

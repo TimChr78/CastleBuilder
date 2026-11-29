@@ -18,6 +18,8 @@ render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_sc
 // visuals unchanged; Autumn/Spring retint the valley turf, Winter lays snow.
 uniform vec3 season_grass_tint = vec3(1.0, 1.0, 1.0);
 uniform float snow_cover : hint_range(0.0, 1.0) = 0.0;
+// Whole-frame Autumn warmth (Phase 8A). Summer-neutral default 0.0.
+uniform float autumn_warmth : hint_range(0.0, 1.0) = 0.0;
 
 varying vec3 v_world_pos;
 varying vec3 v_world_normal;
@@ -113,15 +115,31 @@ void fragment() {
 	// Seasonal grass tint (white in Summer, golden ochre in Autumn).
 	albedo *= season_grass_tint;
 
-	// Winter snow on upward-facing countryside, modulated by coarse FBM so the
-	// distant hills read as patchy snowfields rather than a flat white sheet.
+	// --- Whole-frame Autumn warmth ---------------------------------------
+	// Shift the entire valley hillside turf into golden-straw and russet-heather
+	// so the distant countryside reads unmistakably as Tiny Glade autumn.
+	if (autumn_warmth > 0.001) {
+		float autumn_field = fbm2(wp.xz * 0.030 + vec2(8.7, 15.4));
+		vec3 autumn_meadow = mix(
+			vec3(0.44, 0.30, 0.10),
+			vec3(0.36, 0.17, 0.08),
+			smoothstep(0.35, 0.75, autumn_field)
+		);
+		albedo = mix(albedo, autumn_meadow, autumn_warmth * 0.78);
+	}
+
+	// Winter snow: slope + elevation-driven, so distant hills read as coherent
+	// snow-blanketed Nordic ridges with dark steep rock and wooded hollows
+	// poking through, never blotchy camouflage patches.
 	if (snow_cover > 0.001) {
 		float snow_field = fbm2(wp.xz * 0.020 + vec2(11.0, 4.0));
-		float snow_up = smoothstep(0.45, 0.80, n.y);
+		float snow_up = smoothstep(0.48, 0.84, n.y);
+		float snow_alt = smoothstep(1.5, 16.0, wp.y);
 		float snow = clamp(
-			snow_up * smoothstep(0.28, 0.70, snow_field) * snow_cover, 0.0, 1.0
+			snow_up * snow_alt * (0.68 + 0.32 * snow_field) * snow_cover,
+			0.0, 1.0
 		);
-		albedo = mix(albedo, vec3(0.84, 0.89, 0.94), snow);
+		albedo = mix(albedo, vec3(0.90, 0.93, 0.97), snow);
 	}
 
 	ALBEDO = albedo;

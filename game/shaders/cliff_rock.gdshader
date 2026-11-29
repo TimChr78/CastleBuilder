@@ -30,6 +30,8 @@ uniform vec4 lichen_color : source_color = vec4(0.44, 0.47, 0.36, 1.0);
 // Full visual seasons. Defaults keep Summer visuals unchanged.
 uniform vec3 season_grass_tint = vec3(1.0, 1.0, 1.0);
 uniform float snow_cover : hint_range(0.0, 1.0) = 0.0;
+// Whole-frame Autumn warmth (Phase 8A). Summer-neutral default 0.0.
+uniform float autumn_warmth : hint_range(0.0, 1.0) = 0.0;
 
 // One world-space projection scale for every slab: 0.18 keeps the fracture
 // texture reading at metre scale across a 5 m outcrop.
@@ -132,16 +134,19 @@ void fragment() {
 	moss = clamp(moss, 0.0, 1.0);
 	albedo = mix(albedo, moss_cap.rgb * season_grass_tint * (0.86 + 0.28 * moss_field), moss);
 
-	// Winter snow on flat cliff ledges and slab tops, broken up by FBM so the
-	// crown of each outcrop catches a crisp sunlit dusting.
+	// Autumn warmth: the mossy ledge cap turns russet-amber on the autumn crag.
+	if (autumn_warmth > 0.001) {
+		vec3 russet_moss = vec3(0.42, 0.28, 0.10) * (0.86 + 0.28 * moss_field);
+		albedo = mix(albedo, russet_moss, moss * autumn_warmth * 0.78);
+	}
+
+	// Winter snow on flat cliff ledges and slab tops: thick crisp white snow
+	// shelves catch on every upward-facing ledge of the outcrop.
 	float snow_mask = 0.0;
 	if (snow_cover > 0.001) {
-		float snow_field = fbm2(wp.xz * 0.42 + vec2(13.0, 7.0));
-		float ledge = smoothstep(0.55, 0.85, n.y);
-		snow_mask = clamp(
-			ledge * smoothstep(0.30, 0.70, snow_field) * snow_cover, 0.0, 1.0
-		);
-		albedo = mix(albedo, vec3(0.86, 0.90, 0.95), snow_mask);
+		float ledge = smoothstep(0.42, 0.76, n.y);
+		snow_mask = clamp(ledge * snow_cover * 0.92, 0.0, 1.0);
+		albedo = mix(albedo, vec3(0.90, 0.93, 0.97), snow_mask);
 	}
 
 	// Wet dark shoreline sheen: the lowest ~2.2 m of rock above the waterline

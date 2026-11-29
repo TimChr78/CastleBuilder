@@ -20,6 +20,10 @@ render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_sc
 // 0 = patinated copper, 1 = dark Nordic slate / tarred shingles.
 uniform int roof_kind = 0;
 
+// --- Winter snow caps --------------------------------------------------
+// Summer-neutral default: no snow until the season system drives this up.
+uniform float snow_cover : hint_range(0.0, 1.0) = 0.0;
+
 // Number of radial standing seams around the full roof azimuth.
 uniform int rib_count = 20;
 
@@ -196,6 +200,21 @@ void fragment() {
 		roughness = mix(roughness, 0.52, seam_hi);
 		metallic = 0.28;
 		specular = 0.55;
+	}
+
+	// --- Winter snow caps ---------------------------------------------
+	// Upward-facing domes and slate caps collect crisp sunlit snow, swept by
+	// wind-driven FBM so the cap edge is ragged rather than a painted rim.
+	// Steeper lower eaves keep their patinated copper / slate showing through.
+	if (snow_cover > 0.001) {
+		float snow_wind = smoothstep(
+			0.22, 0.68, fbm3(wp * 0.45 + vec3(3.0, 0.0, 7.0))
+		);
+		float snow = clamp(smoothstep(0.30, 0.72, wn.y) * snow_wind * snow_cover, 0.0, 1.0);
+		albedo = mix(albedo, vec3(0.90, 0.93, 0.97), snow);
+		roughness = mix(roughness, 0.58, snow);
+		metallic = mix(metallic, 0.0, snow);
+		specular = mix(specular, 0.36, snow);
 	}
 
 	ALBEDO = clamp(albedo * vertex_tint, vec3(0.0), vec3(1.0));

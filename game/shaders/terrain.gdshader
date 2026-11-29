@@ -45,6 +45,9 @@ uniform vec4 rock_tint : source_color = vec4(1.0, 1.0, 1.0, 1.0);
 // snow_cover to lay crisp sunlit snow on upward-facing ground.
 uniform vec3 season_grass_tint = vec3(1.0, 1.0, 1.0);
 uniform float snow_cover : hint_range(0.0, 1.0) = 0.0;
+// Whole-frame Autumn warmth (Phase 8A). Summer-neutral default 0.0; drives the
+// island plateau from green summer turf into golden-straw Tiny Glade autumn.
+uniform float autumn_warmth : hint_range(0.0, 1.0) = 0.0;
 
 // World-space Y of the site's water level and the width of the damp band above
 // it. A non-positive band disables shoreline wetting entirely.
@@ -347,17 +350,15 @@ void fragment() {
 	grass = mix(grass, grass * vec3(1.24, 1.16, 0.74), gold_grass * 0.30);
 
 	// --- Loop 16B: mipmapped painterly meadow turf -----------------------
-	// Two incommensurate world-space XZ scales (65/35) give rich, readable,
-	// zero-moire turf structure from Headland close-up through the Bohus high
-	// plan view: the 0.11 scale carries fine painterly grass detail and the
-	// 0.031 scale broad tonal drift.
+	// Two rotated world-space XZ taps blended 55/45 give smooth, isotropic,
+	// painterly turf with zero directional streaks across the Headland lawn.
 	if (use_terrain_textures) {
-		vec3 meadow_a = texture(meadow_albedo_tex, wp.xz * 0.11).rgb;
-		// Second sample rotated 37 degrees so the dual-scale blend has ZERO
+		vec3 meadow_a = texture(meadow_albedo_tex, wp.xz * 0.055).rgb;
+		// Second sample rotated 43 degrees so the dual-tap blend has ZERO
 		// repeating herringbone/streak pattern across the Headland meadow.
-		mat2 meadow_rot = mat2(vec2(0.80, -0.60), vec2(0.60, 0.80));
-		vec3 meadow_b = texture(meadow_albedo_tex, meadow_rot * wp.xz * 0.043).rgb;
-		vec3 meadow = mix(meadow_a, meadow_b, 0.35);
+		mat2 meadow_rot = mat2(vec2(0.7314, -0.6820), vec2(0.6820, 0.7314));
+		vec3 meadow_b = texture(meadow_albedo_tex, meadow_rot * wp.xz * 0.037).rgb;
+		vec3 meadow = mix(meadow_a, meadow_b, 0.45);
 		float meadow_luma = dot(meadow, vec3(0.299, 0.587, 0.114));
 		// Boost painterly turf readability: +45% contrast around the sample mean
 		// so flat Bohus courtyards read as richly textured turf, not olive paint.
@@ -376,20 +377,10 @@ void fragment() {
 		);
 		float grass_luma = dot(grass, vec3(0.299, 0.587, 0.114));
 		grass = mix(grass, vec3(grass_luma), 0.15);
-		// Steep riverbanks: the plan-projected meadow smears vertically down the
-		// bank, so smoothly blend toward triplanar turf/moss samples on the
-		// vertical faces. This keeps bank turf from stretching into stripes.
-		float bank_w = smoothstep(0.28, 0.62, slope) * (1.0 - smoothstep(0.55, 0.78, slope));
-		if (bank_w > 0.0) {
-			vec3 tw = pow(abs(n), vec3(6.0));
-			tw /= max(tw.x + tw.y + tw.z, 1e-5);
-			vec3 bank_turf =
-				texture(meadow_albedo_tex, wp.zy * 0.043).rgb * tw.x
-				+ meadow_a * tw.y
-				+ texture(meadow_albedo_tex, wp.xy * 0.043).rgb * tw.z;
-			bank_turf = mix(bank_turf, moss_color.rgb * 1.15, 0.22);
-			grass *= mix(vec3(1.0), 0.62 + 0.78 * bank_turf, bank_w * 0.75);
-		}
+		// The old vertical `bank_turf` projection (wp.zy / wp.xy) has been
+		// removed: on gentle grass slopes it smeared the meadow texture into
+		// vertical streaks down the Headland foreground. Steep slopes already
+		// transition to scree/bedrock, so no vertical turf projection remains.
 	}
 
 	// --- Scree and weathered grey-slate / mossy granite bedrock -----------
@@ -481,6 +472,19 @@ void fragment() {
 		);
 	}
 
+	// --- Whole-frame Autumn warmth: golden-straw & russet-heather turf -----
+	// Only the living turf warms; bare granite bedrock and scree stay cool grey
+	// so the fortress stone contrasts richly against the autumn grass.
+	if (autumn_warmth > 0.001) {
+		float autumn_field = fbm2(wp.xz * 0.035 + vec2(19.3, 7.1));
+		vec3 autumn_meadow = mix(
+			vec3(0.44, 0.30, 0.10),
+			vec3(0.36, 0.17, 0.08),
+			smoothstep(0.35, 0.75, autumn_field)
+		);
+		grass = mix(grass, autumn_meadow, autumn_warmth * 0.78);
+	}
+
 	vec3 albedo = grass;
 	albedo = mix(albedo, scree, clamp(scree_mask, 0.0, 1.0));
 	albedo = mix(albedo, bedrock, bedrock_mask);
@@ -552,20 +556,19 @@ void fragment() {
 	albedo *= 1.0 - crevice * 0.24;
 
 	// --- Full visual seasons: winter snow ---------------------------------
-	// Crisp sunlit snow on upward-facing ground above the shoreline, broken
-	// up by FBM so it never lays a flat white sheet over the whole meadow.
+	// Slope + elevation-driven snow: coherent snow-blanketed Nordic ridges with
+	// dark steep rock and wooded hollows poking through, rather than blotchy
+	// camouflage FBM patches.
 	float snow_mask = 0.0;
 	if (snow_cover > 0.001) {
 		float snow_field =
 			fbm2(wp.xz * 0.26 + vec2(17.0, 5.0)) * 0.60
 			+ fbm2(wp.xz * 1.10 + vec2(3.0, 11.0)) * 0.40;
-		float snow_up = smoothstep(0.45, 0.80, n.y);
-		float snow_alt = smoothstep(shore_height + 0.4, shore_height + 2.0, wp.y);
-		snow_mask = clamp(
-			snow_up * snow_alt * smoothstep(0.30, 0.72, snow_field) * snow_cover,
-			0.0, 1.0
-		);
-		albedo = mix(albedo, vec3(0.86, 0.90, 0.95), snow_mask);
+		float snow_up = smoothstep(0.50, 0.84, n.y);
+		float snow_alt = smoothstep(shore_height + 0.5, shore_height + 3.0, wp.y);
+		float drift = 0.72 + 0.28 * snow_field;
+		snow_mask = clamp(snow_up * snow_alt * drift * snow_cover, 0.0, 1.0);
+		albedo = mix(albedo, vec3(0.90, 0.93, 0.97), snow_mask);
 	}
 
 	ALBEDO = albedo;
