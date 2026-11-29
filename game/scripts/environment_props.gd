@@ -194,7 +194,7 @@ func rebuild(
 		"pines": 0, "birches": 0, "broadleaf": 0, "boulders": 0, "tufts": 0,
 		"grass_blades": 0, "cliff_slabs": 0, "ivy": 0, "shrubs": 0,
 		"wall_base_grass": 0, "wall_base_cobbles": 0, "root_tufts": 0,
-		"coastal_scrub": 0
+		"coastal_scrub": 0, "tuft_clusters": 0, "tuft_drift": 0
 	}
 	_tree_spots.clear()
 	_tree_ground.clear()
@@ -715,8 +715,16 @@ func _scatter_tufts(
 	var target := _tuft_target(site_id)
 	var mmi := _create_layer("Tufts", _tuft_mesh, _make_tuft_material(), target, false)
 	var mm := mmi.multimesh
-	var coastal := site_id == "coastal_headland"
 	var placed := 0
+	# Phase 37B: the headland meadow is built from genuine clumped drifts, not a
+	# uniform sprinkle, so it takes a dedicated placement pass.
+	if site_id == "coastal_headland":
+		placed = _place_coastal_tufts(
+			verts, normals, zones, castle_centre, water_level, rng, mm, target
+		)
+		mm.visible_instance_count = placed
+		_counts["tufts"] = placed
+		return
 	for _i in range(target * 120):
 		if placed >= target:
 			break
@@ -737,10 +745,6 @@ func _scatter_tufts(
 		var spot := _jitter_position(rng, ground, 1.0)
 		if _is_excluded(Vector2(spot.x, spot.z), zones):
 			continue
-		# Phase 36B: leave the winding gatehouse footpath a clean 2.2 m corridor
-		# so the worn dirt track reads as a real walked line through the meadow.
-		if coastal and _coastal_footpath_distance(Vector2(spot.x, spot.z)) < 2.2:
-			continue
 		# Compact meadow tufts: never taller than ~0.45 m nor wider than
 		# ~0.35 m, so no tuft can read as a pale-green vertical card.
 		var scale := rng.randf_range(0.55, 0.90)
@@ -750,49 +754,6 @@ func _scatter_tufts(
 			rng.randf_range(0.88, 1.10),
 			rng.randf_range(0.82, 1.06)
 		)
-		if coastal:
-			# Phase 30B: organic meadow clumps and drifts. Two superimposed
-			# low-frequency waves sampled in world XZ carve the lawn into broad
-			# lush stands separated by smooth open sunlit grass, so the scatter
-			# can never read as an even polka-dot grid of identical blades.
-			var clump := clampf(
-				0.5
-				+ 0.5
-				* sin(spot.x * 0.23 + cos(spot.z * 0.19) * 1.8)
-				* cos(spot.z * 0.27 - sin(spot.x * 0.21) * 1.6),
-				0.0, 1.0
-			)
-			# A finer second octave frays each stand's outline into ragged
-			# strands and wandering drift fingers instead of a smooth contour.
-			var drift := clampf(
-				0.5
-				+ 0.5
-				* sin(spot.x * 0.47 + cos(spot.z * 0.41) * 1.2)
-				* cos(spot.z * 0.53 - sin(spot.x * 0.44) * 1.1),
-				0.0, 1.0
-			)
-			var density := clampf(clump * 0.72 + drift * 0.28, 0.0, 1.0)
-			# Clearings stay genuinely clear; only a rare windswept stray tuft
-			# may seed the smooth open turf, which keeps the drifts organic.
-			# Phase 36B: with the higher budget the stands pack tighter into
-			# lush meadow drifts instead of thinning into an even dusting.
-			if density < 0.46 and rng.randf() > 0.08:
-				continue
-			# Stand cores grow tall and broad, drift margins stay low and tight,
-			# with a little per-tuft jitter so no two neighbours match.
-			scale = clampf(
-				lerpf(0.65, 1.45, density) * rng.randf_range(0.90, 1.10), 0.65, 1.45
-			)
-			# Windswept coastal tussocks lean off vertical with the onshore gust
-			# rather than standing at perfect attention.
-			tilt = 0.24 if clump > 0.55 else 0.16
-			# Darker emerald in the shaded clump cores, warmer olive on the
-			# sunlit crests.
-			tint = Color(
-				rng.randf_range(0.76, 1.04),
-				rng.randf_range(0.86, 1.12),
-				rng.randf_range(0.72, 0.98)
-			)
 		# Bury the blade roots 6 cm so no tuft card floats off a slope.
 		mm.set_instance_transform(
 			placed, _transform_at(spot - Vector3(0.0, 0.06, 0.0), scale, rng, tilt)
@@ -804,6 +765,215 @@ func _scatter_tufts(
 		placed += 1
 	mm.visible_instance_count = placed
 	_counts["tufts"] = placed
+
+
+## Phase 37B: true clumped coastal grass drifts. 70% of the headland tuft budget
+## packs into tight 12-20 blade clusters inside ~45 seeded grass-clump centres,
+## and the remaining 30% frays those stand edges as loose tufts hugging the wild
+## scrub thicket margins. The uniform spike grid is gone: the meadow now reads as
+## dense wind-combed tussock drifts separated by open sunlit turf, and every
+## blade still clears the winding gatehouse footpath by 2.6 m.
+func _place_coastal_tufts(
+	verts: PackedVector3Array,
+	normals: PackedVector3Array,
+	zones: Array,
+	castle_centre: Variant,
+	water_level: float,
+	rng: RandomNumberGenerator,
+	mm: MultiMesh,
+	target: int
+) -> int:
+	if verts.is_empty() or normals.size() != verts.size():
+		return 0
+	var centre := Vector2.ZERO
+	if castle_centre is Vector2:
+		centre = castle_centre
+	# 45 seeded grass-clump centres hold the dense 70% of the budget. They are
+	# held 8 m apart so the clumps stay discrete stand cores with open turf
+	# between them instead of merging back into an even carpet.
+	var clump_centres := _pick_coastal_centres(
+		verts, normals, zones, centre, water_level, rng, 45, 9.0, 58.0, 2.6, 8.0, 0.80
+	)
+	var placed := 0
+	var cluster_budget := int(round(float(target) * 0.70))
+	var clump_count := clump_centres.size()
+	for ci in range(clump_count):
+		if placed >= cluster_budget:
+			break
+		var entry: Dictionary = clump_centres[ci]
+		var base: Vector3 = entry["ground"]
+		var normal: Vector3 = entry["normal"]
+		# Spread the remaining budget evenly over the remaining clumps, then
+		# jitter each count so no two clumps hold the same blade tally.
+		var remaining_clumps := clump_count - ci
+		var share := int(
+			round(float(cluster_budget - placed) / float(maxi(remaining_clumps, 1)))
+		)
+		var want := clampi(share + rng.randi_range(-2, 2), 12, 20)
+		want = mini(want, cluster_budget - placed)
+		var made := 0
+		for _a in range(want * 24):
+			if made >= want:
+				break
+			# Uniform disc sampling inside 1.8 m keeps the blades packed shoulder
+			# to shoulder around one core, exactly like a real tussock.
+			var angle := rng.randf_range(0.0, TAU)
+			var offset_r := 1.8 * sqrt(rng.randf())
+			var local := Vector2(cos(angle), sin(angle)) * offset_r
+			var spot := Vector3(
+				base.x + local.x,
+				base.y - (local.x * normal.x + local.y * normal.z) / maxf(normal.y, 0.35),
+				base.z + local.y
+			)
+			var planar := Vector2(spot.x, spot.z)
+			if _is_excluded(planar, zones):
+				continue
+			if _coastal_footpath_distance(planar) < 2.6:
+				continue
+			# Stand cores grow tall and broad, with the onshore gust leaning every
+			# tussock off vertical a little.
+			var scale := rng.randf_range(0.72, 1.30)
+			var tint := Color(
+				rng.randf_range(0.74, 1.00),
+				rng.randf_range(0.86, 1.12),
+				rng.randf_range(0.70, 0.96)
+			)
+			mm.set_instance_transform(
+				placed,
+				_transform_at(spot - Vector3(0.0, 0.06, 0.0), scale, rng, 0.22)
+			)
+			if rng.randf() < 0.24:
+				tint = Color(1.05, 0.78, 0.92)
+			mm.set_instance_color(placed, tint)
+			placed += 1
+			made += 1
+	_counts["tuft_clusters"] = placed
+	# 30% of the budget frays the stand outlines: loose low tufts hug the wild
+	# scrub thicket margins (and fall back to the grass-clump rims) so the
+	# clusters never end in a crisp disc edge.
+	var loose_budget := target - placed
+	if loose_budget <= 0:
+		_counts["tuft_drift"] = 0
+		return placed
+	var anchors := _coastal_thicket_centres(verts, normals, zones, centre, water_level)
+	var ring_inner := 2.4
+	var ring_outer := 5.8
+	if anchors.is_empty():
+		anchors = clump_centres
+		ring_inner = 1.6
+		ring_outer = 4.4
+	if anchors.is_empty():
+		_counts["tuft_drift"] = 0
+		return placed
+	var loose_placed := 0
+	for _i in range(loose_budget * 48):
+		if loose_placed >= loose_budget:
+			break
+		var anchor: Dictionary = anchors[rng.randi_range(0, anchors.size() - 1)]
+		var anchor_base: Vector3 = anchor["ground"]
+		var anchor_normal: Vector3 = anchor["normal"]
+		var l_angle := rng.randf_range(0.0, TAU)
+		var l_r := sqrt(rng.randf_range(ring_inner * ring_inner, ring_outer * ring_outer))
+		var l_local := Vector2(cos(l_angle), sin(l_angle)) * l_r
+		var l_spot := Vector3(
+			anchor_base.x + l_local.x,
+			anchor_base.y
+			- (l_local.x * anchor_normal.x + l_local.y * anchor_normal.z)
+			/ maxf(anchor_normal.y, 0.35),
+			anchor_base.z + l_local.y
+		)
+		var l_planar := Vector2(l_spot.x, l_spot.z)
+		if _is_excluded(l_planar, zones):
+			continue
+		if _coastal_footpath_distance(l_planar) < 2.6:
+			continue
+		var l_scale := rng.randf_range(0.50, 0.94)
+		var l_tint := Color(
+			rng.randf_range(0.78, 1.06),
+			rng.randf_range(0.88, 1.12),
+			rng.randf_range(0.74, 1.00)
+		)
+		mm.set_instance_transform(
+			placed,
+			_transform_at(l_spot - Vector3(0.0, 0.06, 0.0), l_scale, rng, 0.16)
+		)
+		if rng.randf() < 0.20:
+			l_tint = Color(1.05, 0.78, 0.92)
+		mm.set_instance_color(placed, l_tint)
+		placed += 1
+		loose_placed += 1
+	_counts["tuft_drift"] = loose_placed
+	return placed
+
+
+## Phase 37B: deterministic seeded cluster-centre sampler shared by the coastal
+## scrub thickets and the grass drifts. Picks `want` terrain vertices that sit on
+## walkable ground, stay clear of the castle exclusion zones and the winding
+## gatehouse footpath, and keep at least `min_separation` metres apart, so the
+## returned centres scatter as discrete thickets rather than an even grid.
+func _pick_coastal_centres(
+	verts: PackedVector3Array,
+	normals: PackedVector3Array,
+	zones: Array,
+	centre: Vector2,
+	water_level: float,
+	rng: RandomNumberGenerator,
+	want: int,
+	min_radius: float,
+	max_radius: float,
+	path_clearance: float,
+	min_separation: float,
+	min_slope: float
+) -> Array:
+	var centres: Array = []
+	if want <= 0 or verts.is_empty() or normals.size() != verts.size():
+		return centres
+	var sep_sq := min_separation * min_separation
+	for _i in range(want * 260):
+		if centres.size() >= want:
+			break
+		var index := rng.randi_range(0, verts.size() - 1)
+		var ground := verts[index]
+		var normal := normals[index]
+		if normal.y < min_slope:
+			continue
+		if ground.y < water_level + 1.2:
+			continue
+		var planar := Vector2(ground.x, ground.z)
+		var dist := planar.distance_to(centre)
+		if dist < min_radius or dist > max_radius:
+			continue
+		if _coastal_footpath_distance(planar) < path_clearance:
+			continue
+		if _is_excluded(planar, zones):
+			continue
+		var crowded := false
+		for other in centres:
+			var other_ground: Vector3 = other["ground"]
+			if planar.distance_squared_to(Vector2(other_ground.x, other_ground.z)) < sep_sq:
+				crowded = true
+				break
+		if crowded:
+			continue
+		centres.append({"ground": ground, "normal": normal})
+	return centres
+
+
+## Phase 37B: the 22 wild coastal scrub thicket roots. A fixed derived seed keeps
+## this list identical no matter which scatter pass asks for it, so the loose
+## grass drifts always hug the same thicket margins the bushes actually fill.
+func _coastal_thicket_centres(
+	verts: PackedVector3Array,
+	normals: PackedVector3Array,
+	zones: Array,
+	centre: Vector2,
+	water_level: float
+) -> Array:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _site_seed("coastal_headland") + 173
+	return _pick_coastal_centres(
+		verts, normals, zones, centre, water_level, rng, 22, 9.0, 56.0, 3.2, 6.5, 0.58
+	)
 
 
 ## Phase 36B: planar distance from `point` to the winding headland gatehouse
@@ -823,11 +993,12 @@ func _coastal_footpath_distance(point: Vector2) -> float:
 	return sqrt(best)
 
 
-## Phase 36B: dense wild coastal scrub carpet across the headland. Low
-## bracken/gorse/heather cushions gather around the foreground mounds, ditch
-## slopes and castle approaches so the open Welsh lawn never reads as mown
-## parkland. Shadow casting is off so 240 extra bushes cannot pepper the turf
-## with heavy black blotches, and the winding gatehouse footpath stays clear.
+## Phase 36B/37B: dense wild coastal scrub across the headland. Low
+## bracken/gorse/heather cushions gather into 22 genuine thickets around the
+## foreground mounds, ditch slopes and castle approaches so the open Welsh lawn
+## never reads as mown parkland or an even polka-dot dusting. Shadow casting is
+## off so the bushes cannot pepper the turf with heavy black blotches, and the
+## winding gatehouse footpath stays clear.
 func _scatter_coastal_scrub(
 	verts: PackedVector3Array,
 	normals: PackedVector3Array,
@@ -838,71 +1009,74 @@ func _scatter_coastal_scrub(
 ) -> void:
 	if verts.is_empty() or normals.size() != verts.size() or _shrub_mesh == null:
 		return
-	var target := 240
-	var mm := _create_layer("CoastalScrub", _shrub_mesh, null, target, false).multimesh
 	var centre := Vector2.ZERO
 	if castle_centre is Vector2:
 		centre = castle_centre
+	# Phase 37B: 22 genuine thicket roots replace the even 240-bush dusting that
+	# read as polka dots. Every root sits 9-56 m out from the castle, outside the
+	# wall exclusion zones and 3.2 m off the winding gatehouse footpath.
+	var thickets := _coastal_thicket_centres(verts, normals, zones, centre, water_level)
+	if thickets.is_empty():
+		_counts["coastal_scrub"] = 0
+		return
+	var max_per_thicket := 13
+	var target := thickets.size() * max_per_thicket
+	var mm := _create_layer("CoastalScrub", _shrub_mesh, null, target, false).multimesh
 	var gorse_olive := Color(0.86, 0.98, 0.72)
 	var golden_bracken := Color(1.18, 1.06, 0.64)
 	var heather_green := Color(0.78, 0.92, 0.68)
 	var placed := 0
-	for _i in range(target * 160):
-		if placed >= target:
-			break
-		var index := rng.randi_range(0, verts.size() - 1)
-		var ground := verts[index]
-		var normal := normals[index]
-		# Low cushions can hug mound flanks and ditch slopes, but never a cliff.
-		if normal.y < 0.58:
-			continue
-		if ground.y < water_level + 1.2:
-			continue
-		var planar := Vector2(ground.x, ground.z)
-		var dist := planar.distance_to(centre)
-		# Keep the scrub in the readable castle approaches, not the far shore.
-		if dist < 8.0 or dist > 58.0:
-			continue
-		# Never crowd the winding gatehouse footpath: 2.4 m of turf stays bare.
-		if _coastal_footpath_distance(planar) < 2.4:
-			continue
-		if _is_excluded(planar, zones):
-			continue
-		var spot := _jitter_position(rng, ground, 1.4)
-		if _is_excluded(Vector2(spot.x, spot.z), zones):
-			continue
-		if _coastal_footpath_distance(Vector2(spot.x, spot.z)) < 2.4:
-			continue
-		# Organically clumped stands instead of a uniform polka-dot dusting.
-		if rng.randf() > _clump_density(spot, "coastal_headland", 7.3):
-			continue
-		# Low, wind-pruned coastal scrub: wide cushions, half the height.
-		var width := rng.randf_range(0.65, 1.55)
-		var height := rng.randf_range(0.45, 1.05)
-		var basis := Basis(Vector3.UP, rng.randf_range(0.0, TAU))
-		basis = basis.scaled(Vector3(
-			width * rng.randf_range(0.88, 1.16),
-			height,
-			width * rng.randf_range(0.88, 1.16)
-		))
-		mm.set_instance_transform(
-			placed, Transform3D(basis, spot - Vector3(0.0, 0.08, 0.0))
-		)
-		# Three-way coastal palette: deep gorse-olive, warm golden bracken and
-		# dark heather-green, softly blended so no two neighbours match.
-		var roll := rng.randf()
-		var tint: Color
-		if roll < 0.44:
-			tint = gorse_olive.lerp(golden_bracken, rng.randf() * 0.32)
-		elif roll < 0.78:
-			tint = golden_bracken.lerp(gorse_olive, rng.randf() * 0.55)
-		else:
-			tint = heather_green.lerp(gorse_olive, rng.randf() * 0.50)
-		var shade := rng.randf_range(0.90, 1.14)
-		mm.set_instance_color(
-			placed, Color(tint.r * shade, tint.g * shade, tint.b * shade)
-		)
-		placed += 1
+	for entry in thickets:
+		var base: Vector3 = entry["ground"]
+		var normal: Vector3 = entry["normal"]
+		var want := rng.randi_range(9, max_per_thicket)
+		var made := 0
+		for _a in range(want * 16):
+			if made >= want:
+				break
+			# 0.3-2.6 m from the root: bushes overlap into one solid mass, with
+			# no gap wide enough to read as separate dots.
+			var angle := rng.randf_range(0.0, TAU)
+			var offset_r := rng.randf_range(0.3, 2.6)
+			var local := Vector2(cos(angle), sin(angle)) * offset_r
+			var spot := Vector3(
+				base.x + local.x,
+				base.y - (local.x * normal.x + local.y * normal.z) / maxf(normal.y, 0.30),
+				base.z + local.y
+			)
+			var planar := Vector2(spot.x, spot.z)
+			if _is_excluded(planar, zones):
+				continue
+			if _coastal_footpath_distance(planar) < 2.4:
+				continue
+			# Low, wind-pruned coastal scrub: wide cushions, half the height.
+			var width := rng.randf_range(0.65, 1.65)
+			var height := rng.randf_range(0.45, 1.15)
+			var basis := Basis(Vector3.UP, rng.randf_range(0.0, TAU))
+			basis = basis.scaled(Vector3(
+				width * rng.randf_range(0.88, 1.16),
+				height,
+				width * rng.randf_range(0.88, 1.16)
+			))
+			mm.set_instance_transform(
+				placed, Transform3D(basis, spot - Vector3(0.0, 0.08, 0.0))
+			)
+			# Three-way coastal palette: deep gorse-olive, warm golden bracken and
+			# dark heather-green, softly blended so no two neighbours match.
+			var roll := rng.randf()
+			var tint: Color
+			if roll < 0.44:
+				tint = gorse_olive.lerp(golden_bracken, rng.randf() * 0.32)
+			elif roll < 0.78:
+				tint = golden_bracken.lerp(gorse_olive, rng.randf() * 0.55)
+			else:
+				tint = heather_green.lerp(gorse_olive, rng.randf() * 0.50)
+			var shade := rng.randf_range(0.90, 1.14)
+			mm.set_instance_color(
+				placed, Color(tint.r * shade, tint.g * shade, tint.b * shade)
+			)
+			placed += 1
+			made += 1
 	mm.visible_instance_count = placed
 	_counts["coastal_scrub"] = placed
 

@@ -178,6 +178,21 @@ void fragment() {
 	// Phase 29A: crisp dark-green hedgerow instead of a wide grey seam.
 	albedo = mix(albedo, vec3(0.012, 0.032, 0.009), summer_w * 0.76 * hedge);
 
+	// --- Phase 37A: per-field ploughed/mown furrow stripes -------------------
+	// Each Voronoi parcel gets its own deterministic orientation so neighbouring
+	// fields are worked in different directions, like real medieval strips. The
+	// fine stripe is band-limited by the pixel footprint so the plan and hero
+	// views never shimmer, and it is suppressed on woodland parcels and mostly
+	// buried under Winter snow.
+	float px_f = length(fwidth(wp));
+	float furrow_fade = 1.0 - smoothstep(0.8, 3.8, px_f);
+	float f_ang = cell_id * 6.28318;
+	float cs = cos(f_ang);
+	float sn = sin(f_ang);
+	float furrow_coord = (cs * wp.x - sn * wp.z) * 0.85 + fbm2(wp.xz * 0.03) * 1.4;
+	float furrow = 0.5 + 0.5 * sin(furrow_coord);
+	albedo *= mix(1.0, 0.88 + 0.22 * furrow, field_open_w * furrow_fade * (1.0 - is_woodland) * (1.0 - snow_cover * 0.65));
+
 	// Phase 19B: very-low-frequency macro landscape field (~180 m features)
 	// that is NEVER band-limited by the pixel footprint. It carves the distant
 	// hills into broad dark Nordic pine-forest belts against open sunlit
@@ -360,27 +375,29 @@ void fragment() {
 
 	// Phase 36A: aerial perspective confined to the far distance only. The old
 	// 240 m onset washed the mid-distance Swedish hills into pale beige/khaki
-	// "sand dune" tones; the fade now begins past 580 m so the mid-ground keeps
-	// 100% of its rich emerald/gold colour and only the far ridges recede.
+	// "sand dune" tones.
+	// Phase 37A: 580..1650 m was still too far out for the far ridges to turn
+	// blue, so the fade now opens at 360 m and completes by 1180 m, pulling a
+	// unmistakable cool Nordic blue-slate mist over the back ridges.
 	float cam_dist = length(CAMERA_POSITION_WORLD - wp);
-	float aerial = smoothstep(580.0, 1650.0, cam_dist);
-	aerial = pow(aerial, 1.15);
+	float aerial = smoothstep(360.0, 1180.0, cam_dist);
+	aerial = pow(aerial, 1.10);
 	// Low valleys gather a little more mist than high exposed hill crests.
 	float h_weight = 1.0 - smoothstep(4.0, 48.0, wp.y) * 0.32;
 	float aerial_mix = clamp(aerial * h_weight, 0.0, 0.82);
 	// True linear cool Nordic atmospheric blue-slate (NOT bright beige): Summer
-	// blue-slate mist, a touch warmer/slate-grey in Autumn, bright ice-blue
-	// winter-morning haze under snow.
-	vec3 aerial_summer = vec3(0.14, 0.22, 0.34);
-	vec3 aerial_autumn = mix(aerial_summer, vec3(0.20, 0.22, 0.26), autumn_warmth * 0.55);
-	vec3 aerial_winter = vec3(0.50, 0.58, 0.68);
+	// blue-slate mist, a cooled slate Autumn variant, bright ice-blue winter
+	// morning haze under snow.
+	vec3 aerial_summer = vec3(0.18, 0.30, 0.46);
+	vec3 aerial_autumn = mix(aerial_summer, vec3(0.24, 0.28, 0.36), autumn_warmth * 0.45);
+	vec3 aerial_winter = vec3(0.56, 0.64, 0.74);
 	vec3 aerial_col = mix(aerial_autumn, aerial_winter, clamp(snow_cover, 0.0, 1.0));
 	// Gentle blend so the mid-distance fields stay fully saturated while the
 	// far back ridges melt into cool misty blue.
-	albedo = mix(albedo, aerial_col, aerial_mix * 0.55);
+	albedo = mix(albedo, aerial_col, aerial_mix * 0.68);
 	// Faint in-scattered light so far ridges genuinely dissolve into the mist
 	// rather than merely darkening toward it.
-	EMISSION = aerial_col * aerial_mix * 0.14;
+	EMISSION = aerial_col * aerial_mix * 0.18;
 
 	ALBEDO = albedo;
 

@@ -214,7 +214,11 @@ void fragment() {
 	// Smooth Nordic river/sea depth transition: shallow teal easing into deep
 	// steel blue with no stepped contour bands. A darker rim where the water
 	// first meets land keeps the shoreline grounded.
-	vec3 water = mix(shallow_color.rgb, deep_color.rgb, smoothstep(0.0, 0.78, depth_t));
+	// Phase 37A: the bright turquoise shallow rim was the loudest "game-teal"
+	// note in Plan Summer. The shallow band is pulled 45% toward the deep body
+	// colour so the bank rim reads as a soft darkening, not a glowing fringe.
+	vec3 calm_shallow = mix(shallow_color.rgb, deep_color.rgb, 0.45);
+	vec3 water = mix(calm_shallow, deep_color.rgb, smoothstep(0.0, 0.78, depth_t));
 	water = mix(water, deep_color.rgb, smoothstep(0.55, 1.0, depth_t) * 0.35);
 	water *= mix(0.84, 1.0, smoothstep(0.0, 2.5, d_noisy));
 	// Phase 14B: gently restore blue-green saturation so both the near shallows
@@ -222,15 +226,12 @@ void fragment() {
 	// desaturated grey-blue under the warm autumn sky.
 	float water_luma = dot(water, vec3(0.299, 0.587, 0.114));
 	water = clamp(mix(vec3(water_luma), water, 1.10), vec3(0.0), vec3(1.0));
-	// Phase 31A: give Summer/Autumn rivers luminous Nordic blue-teal presence
-	// (~#3f5a66) so they stand clearly apart from Winter's cold slate (#4a5a66).
-	// Phase 32A: push even deep open Summer water to a luminous blue-teal rather
-	// than dark steel-navy, keeping the season unmistakable.
-	water = mix(
-		water,
-		clamp(water * vec3(0.80, 1.24, 1.38) + vec3(0.0, 0.014, 0.022), vec3(0.0), vec3(1.0)),
-		(1.0 - winter_factor) * 0.58
-	);
+	// Phase 31A/32A: gave Summer/Autumn rivers a luminous Nordic blue-teal.
+	// Phase 37A: that boost is replaced with a DARKENING toward a reflective
+	// Nordic green-navy, so the Summer/Autumn river reads as the deep mirror
+	// water of IMG_0478 instead of a saturated game-teal sheet. Steep down-looks
+	// fall to near-black-green; grazing looks pick up the sky reflection.
+	water = mix(water, water * vec3(0.45, 0.62, 0.68), (1.0 - winter_factor) * 0.62);
 
 	// --- Phase 21A: Schlick Fresnel + procedural sky/cloud reflection ----
 	// Real open water is nearly black looking straight down and turns into a
@@ -239,8 +240,11 @@ void fragment() {
 	vec3 view_dir = normalize(CAMERA_POSITION_WORLD - v_world_pos);
 	vec3 sun = normalize(sun_dir);
 	float ndv = clamp(dot(n, view_dir), 0.0, 1.0);
-	float fres = pow(1.0 - ndv, 4.2);
-	fres = mix(0.06, 0.54, fres);
+	// Phase 37A: stronger grazing Fresnel. Open river bends and the coastal sea
+	// now gleam with real sky/cloud mirror colour, while steep down-looks stay
+	// dark and deep because the Fresnel term collapses there.
+	float fres = pow(1.0 - ndv, 3.6);
+	fres = mix(0.08, 0.78, fres);
 	// Phase 23A: crisp maritime horizon. Very far, nearly edge-on ocean pixels
 	// carry an almost saturated grazing Fresnel term, which washed the whole
 	// distant sea into a pale white bar that merged into the sky.
@@ -287,13 +291,22 @@ void fragment() {
 	// cloudbanks read clearly on the rippled river instead of a faint smudge.
 	sky_refl = mix(sky_refl, r_cloud_col, cloud_mask * 0.88);
 
+	// Phase 37A: grounded dark shoreline/crag reflection. The Bohus island crag
+	// and the wooded banks stand up into the reflected view, so the mirror right
+	// at their base must go dark instead of picking up bright open sky. The
+	// shadow melts away over the first ~5 m of water, leaving the open river
+	// bends reflecting the bright silver sky.
+	float bank_shadow = smoothstep(0.0, 5.2, d_noisy);
+	sky_refl *= mix(0.32, 1.0, bank_shadow);
+
 	// Soft golden sun-path shimmer: a wide warm wash of the sun's reflection
 	// lying across the ripples, plus a tighter core broken up by the swell.
 	// Phase 23A: the tight core (36th power, 0.72) makes Bohus's river shimmer
 	// richly under golden-hour light.
+	// Phase 37A: stronger golden shimmer across the open coastal sea.
 	float sun_path = pow(max(dot(refl, sun), 0.0), 36.0);
 	float sun_path_wide = pow(max(dot(refl, sun), 0.0), 6.0);
-	sky_refl += sun_color * (sun_path * 0.72 + sun_path_wide * 0.10);
+	sky_refl += sun_color * (sun_path * 0.85 + sun_path_wide * 0.10);
 
 	// Phase 22A: under a cool, desaturated winter sky the reflection turns
 	// cold dark Nordic steel-blue instead of bright cyan; warm/rich skies
@@ -336,7 +349,10 @@ void fragment() {
 	// Hard-clamp the specular streak: the east river arm was blowing out to a
 	// chrome-white band in Plan view. 0.22 keeps a calm painterly sparkle with
 	// no diagonal rain-like glare streaks.
-	glint = clamp(glint, 0.0, 0.22);
+	// Phase 37A: the chrome-streak clamp is lifted slightly (0.22 -> 0.30) for a
+	// richer golden sparkle on the open coastal sea, still short of the old
+	// blow-out that turned the east river arm into a white band.
+	glint = clamp(glint, 0.0, 0.30);
 	// Calm overhead plan-view specular so the river never flashes chrome/ice
 	// when viewed nearly straight down, while keeping hero/headland waves crisp.
 	float top_down = smoothstep(0.28, 0.68, abs(view_dir.y));
@@ -386,6 +402,25 @@ void fragment() {
 	foam *= foam_var;
 	col = mix(col, foam_color.rgb * 0.88, foam * 0.36);
 
+	// --- Phase 37A: Winter shore-ice shelves & drifting river ice floes ------
+	// Driven strictly by winter_factor so Summer/Autumn water is bit-identical.
+	// Frosted shelves cling to the shallow banks and around the jetty, while
+	// irregular floes drift in the open channel leaving dark open leads.
+	float ice_mask = 0.0;
+	if (winter_factor > 0.01) {
+		// Frosted shore-ice shelf clinging unevenly to shallow banks and around the jetty
+		float shelf_noise = (fbm2(p * 0.24 + vec2(3.1, 7.7)) - 0.5) * 1.4;
+		float shore_ice = 1.0 - smoothstep(0.35, 2.35, d_noisy + shelf_noise);
+		// Drifting clusters of irregular floating ice floes in open water, leaving dark open leads
+		float floe_warp = fbm2(p * 0.075 + vec2(11.3, 4.1)) * 1.6;
+		float floe_cell = fbm2(p * 0.16 + vec2(floe_warp, -floe_warp * 0.7));
+		float floe_patch = smoothstep(0.36, 0.66, fbm2(p * 0.032 + vec2(7.1, 2.3)));
+		float floe_ice = smoothstep(0.61, 0.69, floe_cell) * floe_patch * smoothstep(1.2, 2.8, d_noisy);
+		ice_mask = clamp(max(shore_ice * 0.88, floe_ice), 0.0, 1.0) * winter_factor;
+		vec3 ice_col = mix(vec3(0.68, 0.76, 0.84), vec3(0.88, 0.92, 0.96), smoothstep(0.3, 0.8, floe_cell));
+		col = mix(col, ice_col, ice_mask * 0.90);
+	}
+
 	// Melt into the horizon: distant water settles onto a rich, deep maritime
 	// blue-slate rather than the sky colour. Phase 27A replaced the old
 	// 420..960 m lerp toward bright sky_color.rgb, which — combined with the
@@ -409,7 +444,11 @@ void fragment() {
 	ROUGHNESS = mix(0.20, 0.36, depth_t);
 	ROUGHNESS = mix(ROUGHNESS, 0.14, clamp(glint, 0.0, 0.70));
 	ROUGHNESS = mix(ROUGHNESS, 0.85, top_down * 0.96);
+	// Phase 37A: matte snowy ice so frosted floes and shelves read crisply
+	// against the dark reflective Winter river instead of glinting like water.
+	ROUGHNESS = mix(ROUGHNESS, 0.82, ice_mask);
 	SPECULAR = mix(0.32, 0.03, top_down);
+	SPECULAR = mix(SPECULAR, 0.14, ice_mask);
 	METALLIC = 0.0;
 	// Opaque by 0.35 depth so the stepped underwater terrain mesh edge never
 	// shows through the surface as a hard shelf line.
