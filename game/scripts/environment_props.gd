@@ -2717,12 +2717,58 @@ func _scatter_horizon_trees(
 	var leaf_layer := _create_layer(
 		"HorizonBroadleaf", _broadleaf_mesh, null, leaf_target, true
 	)
-	_place_horizon_band(
-		pine_layer, pine_target, pine_rng, site_id, water_level, centre, seed_value
+	# Phase 22B: one shared set of grove centres so pines and broadleaf crowns
+	# interlock into the same natural forested banks and woodland clumps.
+	var grove_centres := _horizon_grove_centres(
+		site_id, centre, _horizon_inner_radius(site_id), seed_value
 	)
 	_place_horizon_band(
-		leaf_layer, leaf_target, leaf_rng, site_id, water_level, centre, seed_value
+		pine_layer, pine_target, pine_rng, site_id, water_level, centre,
+		seed_value, grove_centres
 	)
+	_place_horizon_band(
+		leaf_layer, leaf_target, leaf_rng, site_id, water_level, centre,
+		seed_value, grove_centres
+	)
+
+
+## Phase 22B: deterministic grove centres around the horizon perimeter. The old
+## sinuous sine-noise threshold painted narrow ribbon bands of trees ("snake"
+## contours). Instead, 14..18 grove centres are seeded around the ring with a
+## broad radial jitter, and Bagaholmen's groves are anchored onto the wooded
+## riverbanks, so crowns gather into organic woodland clumps with open glades
+## between them. Each centre stores (x, z, radius).
+func _horizon_grove_centres(
+	site_id: String, centre: Vector2, base_inner: float, seed_value: int
+) -> Array[Vector3]:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value + 977
+	var centres: Array[Vector3] = []
+	var grove_count := 14 + int(abs(seed_value) % 5)
+	for g in range(grove_count):
+		var angle := (
+			TAU * (float(g) + rng.randf_range(-0.28, 0.28)) / float(grove_count)
+		)
+		var radius := base_inner + rng.randf_range(-10.0, 205.0)
+		var x := centre.x + cos(angle) * radius
+		var z := centre.y + sin(angle) * radius
+		if site_id == "bohus_bagaholmen":
+			# Anchor most groves onto the wooded Göta älv / Nordre älv banks so
+			# the valley reads as continuous forest either side of the water.
+			var side := 1.0 if rng.randf() > 0.5 else -1.0
+			z = -0.12 * x + side * rng.randf_range(26.0, 118.0)
+		centres.append(Vector3(x, z, rng.randf_range(26.0, 62.0)))
+	return centres
+
+
+## Smooth radial falloff in [0, 1] for the nearest grove centre: full density
+## at each heart, feathered to zero across a soft 45%..100% radius shoulder.
+func _grove_falloff(x: float, z: float, centres: Array[Vector3]) -> float:
+	var best := 0.0
+	for c in centres:
+		var d := Vector2(x - c.x, z - c.y).length()
+		best = maxf(best, 1.0 - smoothstep(c.z * 0.45, c.z, d))
+	return best
 
 
 func _place_horizon_band(
@@ -2732,7 +2778,8 @@ func _place_horizon_band(
 	site_id: String,
 	water_level: float,
 	centre: Vector2,
-	seed_value: int
+	seed_value: int,
+	grove_centres: Array[Vector3]
 ) -> void:
 	var mm := layer.multimesh
 	var base_inner := _horizon_inner_radius(site_id)
@@ -2780,28 +2827,17 @@ func _place_horizon_band(
 		if height <= water_level + 2.2:
 			continue
 		var spot := Vector3(x, height, z)
-		# Natural clumping: the outer plain reads as dense stands and open
-		# meadows, never an evenly dusted grid of dots.
-		if rng.randf() > _clump_density(spot, site_id, 4.7):
+		# Phase 22B: natural clustered groves. The old sine-noise threshold
+		# carved narrow sinuous ribbons of trees across the ring; accepting by
+		# smooth radial falloff from 14..18 deterministic grove centres instead
+		# gathers the crowns into organic forested banks and woodland clumps
+		# with open sunlit glades between them. Broad jitter feathers every
+		# grove edge so no contour or ribbon can read in plan view.
+		var grove_hit := _grove_falloff(x, z, grove_centres)
+		var grove_jitter := 0.70 + rng.randf() * 0.55
+		var grove_accept := clampf(0.05 + grove_hit * 1.25 * grove_jitter, 0.0, 1.0)
+		if rng.randf() > grove_accept:
 			continue
-		if site_id == "bohus_bagaholmen":
-			# Strong multi-scale grove mask: the outer plain reads as natural
-			# interlocking Nordic forest groves separated by open sunlit meadow
-			# glades, never an evenly-dusted field of dots. Two FBM octaves give
-			# big slow drifts broken by fine feathered edges; everything inside
-			# `grove > 0.44` accepts densely, everything below stays an open
-			# meadow with only the rare lone tree.
-			var grove := _value_noise(x * 0.022, z * 0.022, seed_value + 307)
-			var grove_fine := _value_noise(
-				x * 0.071 - 13.0, z * 0.067 + 41.0, seed_value + 353
-			)
-			var grove_mask := grove * 0.72 + grove_fine * 0.28
-			if grove_mask > 0.44:
-				var grove_accept := clampf(0.55 + (grove_mask - 0.44) * 6.0, 0.0, 1.0)
-				if rng.randf() > grove_accept:
-					continue
-			elif rng.randf() > 0.06:
-				continue
 		# Bagaholmen's Göta älv / Nordre älv banks carry the densest stands:
 		# everything within ~130 m of the channel is thick woodland, thinning
 		# only on the far inland hills, so the valley reads as continuous
@@ -2812,11 +2848,10 @@ func _place_horizon_band(
 				continue
 			if rng.randf() > 1.0 - smoothstep(90.0, 240.0, bank) * 0.72:
 				continue
-		# Phase 21B: a tighter 1.0..1.75 scale band keeps the denser bands
-		# reading as one continuous mass of mature woodland. Slightly larger
-		# distant crowns keep the forest mass readable through the depth fog
-		# instead of shrinking to specks.
-		var scale := rng.randf_range(1.0, 1.75)
+		# Phase 22B: a wider 0.85..1.90 scale range gives each grove a natural
+		# mix of young saplings and tall mature crowns, so the woodland masses
+		# read as layered forest rather than one flat wall of identical trees.
+		var scale := rng.randf_range(0.85, 1.90)
 		mm.set_instance_transform(
 			placed, _transform_at(spot, scale, rng, 0.045)
 		)

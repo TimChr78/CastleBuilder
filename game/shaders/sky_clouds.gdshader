@@ -1,180 +1,122 @@
-// Keepwright — painterly Nordic sky with sculpted golden-hour cumulus.
+// Keepwright — golden-hour billowing cumulus sky dome (Phase 22A).
 //
-// A hand-painted alternative to ProceduralSkyMaterial: a Rayleigh-ish zenith
-// gradient, a warm golden-hour scattering halo around the sun, and a deck of
-// domain-warped cumulus clouds with directional self-shadowing painted over
-// the dome. The horizon line is absolutely invariant: for every direction at or
-// below the eye equator the shader returns the exact horizon colour, so the
-// ground hemisphere always meets the depth fog and the water plane without a
-// grey band between them.
-//
-// Phase 21A turns the old flat grey wisps into lit volumes: the cloud density
-// field is projected onto a curved deck (EYEDIR.xz / (EYEDIR.y + 0.14)) so the
-// banks recede in perspective toward the horizon, and a second density sample
-// taken one step toward LIGHT0_DIRECTION gives each puff a bright cream-gold
-// sunlit crown, a peach-gold sun-facing rim and a cool slate-blue underside.
-//
-// `main.gd` drives sky_top_color, sky_horizon_color and sun_color from the
-// time-of-day rig, keeping fog and water locked to sky_horizon_color, so Winter
-// stays crisp cool Nordic silver-blue and Autumn stays rich warm amber.
+// Projects rounded multi-octave cumulus cloudbanks onto a curved atmospheric
+// dome (`EYEDIR.xz / (EYEDIR.y + 0.38)`), so clouds form wide, natural
+// horizontal cloudbanks receding toward the horizon with zero vertical
+// raymarch pillar stretching. Directional self-shadowing along
+// `LIGHT0_DIRECTION` lights every puff with warm golden-cream crowns and cool
+// slate-blue undersides, while warm horizon scattering melts the sky cleanly
+// into `sky_horizon_color`.
+
 shader_type sky;
 
-uniform vec4 sky_top_color : source_color = vec4(0.22, 0.40, 0.70, 1.0);
-uniform vec4 sky_horizon_color : source_color = vec4(0.68, 0.76, 0.84, 1.0);
-uniform vec4 sun_color : source_color = vec4(1.0, 0.90, 0.74, 1.0);
-uniform float cloud_coverage : hint_range(0.0, 1.0) = 0.64;
-uniform float cloud_softness : hint_range(0.05, 0.6) = 0.24;
-// How strongly the offset sun-direction density sample darkens an underside.
-uniform float cloud_shadow_strength : hint_range(0.0, 1.0) = 0.72;
-// Strength of the warm golden-hour halo pooled around the sun and horizon.
+uniform vec4 sky_top_color : source_color = vec4(0.32, 0.56, 0.88, 1.0);
+uniform vec4 sky_horizon_color : source_color = vec4(0.84, 0.88, 0.92, 1.0);
+uniform vec4 sun_color : source_color = vec4(1.0, 0.90, 0.72, 1.0);
+uniform float cloud_coverage : hint_range(0.0, 1.0) = 0.54;
+uniform float cloud_softness : hint_range(0.02, 0.50) = 0.22;
+uniform float cloud_shadow_strength : hint_range(0.0, 1.0) = 0.78;
 uniform float atmosphere_glow : hint_range(0.0, 1.0) = 0.55;
 
-float hash21(vec2 p) {
+float hash12(vec2 p) {
 	vec3 p3 = fract(vec3(p.xyx) * 0.1031);
 	p3 += dot(p3, p3.yzx + 33.33);
 	return fract((p3.x + p3.y) * p3.z);
 }
 
-// Smooth 2D value noise. A cheap painter's brush: no derivatives, no seams.
 float value_noise2(vec2 p) {
 	vec2 i = floor(p);
 	vec2 f = fract(p);
 	vec2 u = f * f * (3.0 - 2.0 * f);
-	float n00 = hash21(i);
-	float n10 = hash21(i + vec2(1.0, 0.0));
-	float n01 = hash21(i + vec2(0.0, 1.0));
-	float n11 = hash21(i + vec2(1.0, 1.0));
-	return mix(mix(n00, n10, u.x), mix(n01, n11, u.x), u.y);
+	float a = hash12(i);
+	float b = hash12(i + vec2(1.0, 0.0));
+	float c = hash12(i + vec2(0.0, 1.0));
+	float d = hash12(i + vec2(1.0, 1.0));
+	return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
-// Four-octave 2D FBM normalised to [0, 1].
-float fbm2(vec2 p) {
+// Rounded cauliflower-like cumulus fbm: blends smooth value noise with soft
+// billowing domes (1 - |2n - 1|)^0.75 at isotropic scales so clouds form puffy
+// horizontal cumulus banks rather than ribbons or vertical pillars.
+float cumulus_fbm(vec2 p) {
 	float sum = 0.0;
-	float amp = 0.5;
-	for (int i = 0; i < 4; i++) {
-		sum += amp * value_noise2(p);
-		p = p * 2.02 + vec2(17.3, 9.1);
-		amp *= 0.5;
+	float amp = 0.52;
+	mat2 rot = mat2(vec2(0.80, -0.60), vec2(0.60, 0.80));
+	for (int i = 0; i < 5; i++) {
+		float n = value_noise2(p);
+		float puff = 1.0 - abs(n * 2.0 - 1.0);
+		sum += amp * mix(n, pow(puff, 0.75), 0.45);
+		p = rot * p * 2.04 + vec2(13.7, 7.1);
+		amp *= 0.50;
 	}
-	return sum / 0.9375;
+	return sum;
 }
 
-// Cumulus density on the projected cloud deck. Two warp octaves shear the base
-// field so the billows break into rounded puffs rather than smooth blobs, and
-// the coverage/softness pair keeps the same authored knobs as before.
-float cloud_field(vec2 uv, float coverage, float softness) {
-	vec2 warp = vec2(
-		fbm2(uv * 0.42 + vec2(3.1, 1.7)),
-		fbm2(uv * 0.42 + vec2(7.7, 5.3))
-	) - 0.5;
-	float base = fbm2(uv * 0.64 + warp * 0.95);
-	float threshold = mix(0.80, 0.28, clamp(coverage, 0.0, 1.0));
-	return smoothstep(
-		threshold, threshold + max(softness, 0.05), base
-	);
+float cumulus_density(vec2 p, float cov, float soft) {
+	// Broad macro cloud-bank envelope + billowing mid-scale puffs.
+	float bank = value_noise2(p * 0.38 + vec2(4.2, 11.7));
+	float puffs = cumulus_fbm(p * 1.05 + vec2(2.1, -3.4));
+	float shape = puffs * 0.72 + bank * 0.38;
+	float thresh = mix(0.76, 0.34, cov);
+	return smoothstep(thresh - soft * 0.5, thresh + soft * 0.85, shape);
 }
 
 void sky() {
-	// Horizon invariant: everything at or below the equator is the exact
-	// horizon colour. No horizon glow, no ground tint, no grey band.
 	if (EYEDIR.y <= 0.0) {
 		COLOR = sky_horizon_color.rgb;
 	} else {
-
-		// Sun direction. In the sky pass LIGHT0_DIRECTION points from the eye
-		// toward the light, so dot(EYEDIR, sun_dir) peaks at the sun disc.
-		vec3 sun_dir = vec3(0.0, 1.0, 0.0);
-		float sun_energy = 1.0;
-	#ifdef LIGHT0_ENABLED
-		sun_dir = normalize(LIGHT0_DIRECTION);
-		sun_energy = clamp(LIGHT0_ENERGY, 0.0, 4.0);
-	#endif
-
-		// Rayleigh-ish zenith gradient: pale at the horizon, deep blue above.
 		float up = clamp(EYEDIR.y, 0.0, 1.0);
-		vec3 sky_col = mix(
-			sky_horizon_color.rgb,
-			sky_top_color.rgb,
-			pow(up, 0.48)
-		);
-
+		vec3 sun_dir = normalize(LIGHT0_DIRECTION);
 		float sun_dot = max(dot(EYEDIR, sun_dir), 0.0);
 
-		// Warm golden-hour atmospheric scattering: a broad amber halo around the
-		// sun that pools along the horizon and rides high with the light, so the
-		// west sky glows gold while the zenith keeps its cool blue.
-		float halo = pow(sun_dot, 5.0) * 0.42 + pow(sun_dot, 22.0) * 0.30;
-		float low_band = exp(-up * 5.0);
-		vec3 golden = sun_color.rgb * vec3(1.02, 0.86, 0.62);
-		sky_col += golden * halo * atmosphere_glow * (0.55 + 0.45 * low_band);
-		// A whisper of broad forward scatter keeps the whole sun quarter warm.
-		sky_col += sun_color.rgb * pow(sun_dot, 12.0) * 0.20;
+		// Base atmospheric gradient: crisp zenith transitioning into a soft
+		// warm-lit horizon.
+		vec3 sky = mix(sky_horizon_color.rgb, sky_top_color.rgb, pow(up, 0.52));
 
-		// Tight, soft sun disc.
-		float sun_disc = smoothstep(0.9994, 0.99985, sun_dot)
-			* 0.55 * clamp(sun_energy, 0.0, 2.0);
-		sky_col += sun_color.rgb * sun_disc;
+		// Golden-hour forward atmospheric scattering halo toward the sun.
+		float halo_broad = pow(sun_dot, 4.0) * 0.34;
+		float halo_tight = pow(sun_dot, 20.0) * 0.42;
+		float horizon_pool = exp(-up * 5.2);
+		vec3 warm_glow = mix(sun_color.rgb, vec3(1.05, 0.86, 0.62), 0.45);
+		sky += warm_glow * (halo_broad + halo_tight) * horizon_pool * atmosphere_glow;
 
-		// --- Sculpted cumulus deck -----------------------------------------
-		// Project the view direction onto the deck. The +0.14 bias keeps the
-		// projection finite at the horizon and the 1/y term supplies real
-		// perspective: cells stretch and recede naturally toward the horizon.
-		float h = max(EYEDIR.y + 0.14, 0.10);
-		vec2 uv = EYEDIR.xz / h;
+		// Curved spherical dome projection: the +0.38 curvature offset keeps
+		// low-elevation cloudbanks wide, layered and horizontal all the way to
+		// the horizon with zero vertical stretching.
+		vec2 dome_uv = EYEDIR.xz / (up + 0.38) * 1.45 + vec2(TIME * 0.0025, 0.0);
+		float d_main = cumulus_density(dome_uv, cloud_coverage, cloud_softness);
+		// Second high-altitude wisps/tops layer for layered sky depth.
+		float d_high = cumulus_density(dome_uv * 1.65 + vec2(17.3, -9.2), cloud_coverage * 0.72, cloud_softness * 1.25) * 0.45;
+		float density = clamp(max(d_main, d_high), 0.0, 1.0);
 
-		float density = cloud_field(uv, cloud_coverage, cloud_softness);
+		// Directional self-shadowing: sample density offset toward the sun and
+		// slightly upward so cloud crowns glow warm cream-gold while cloud
+		// bellies drop to cool warm-slate shade.
+		vec2 sun_off = normalize(sun_dir.xz + vec2(1e-4, 0.0)) * 0.22;
+		float d_sun = cumulus_density(dome_uv + sun_off, cloud_coverage, cloud_softness);
+		float d_up = cumulus_density(dome_uv * 0.96, cloud_coverage, cloud_softness);
+		float lit = clamp(1.0 - (d_sun - d_main) * 1.65 - d_main * 0.28 * cloud_shadow_strength, 0.0, 1.0);
+		// Brighter crown at top of puffs, darker flat base underneath.
+		float crown = smoothstep(0.15, 0.85, clamp(lit + (d_main - d_up) * 0.9, 0.0, 1.0));
 
-		// The deck melts into the horizon mist: fade in across 0.02..0.16 of the
-		// sky's elevation so no cloud ever clips against a hard band.
-		float deck = smoothstep(0.02, 0.16, EYEDIR.y);
-		density *= deck;
-		// Compress the fade curve so those first few degrees still carry solid
-		// billows; the deck reaches full strength without ever hard-cutting.
-		float body = pow(clamp(density, 0.0, 1.0), 0.58);
+		// Respect seasonal palette: warm golden-cream in Summer/Autumn, crisp
+		// cool silver-white in Winter when sky_top_color/sun_color cool down.
+		vec3 lit_col = mix(vec3(1.08, 0.96, 0.84), sun_color.rgb * 1.06, 0.45);
+		vec3 shade_col = mix(sky_top_color.rgb * 0.72, vec3(0.46, 0.48, 0.54), 0.58);
+		vec3 cloud_col = mix(shade_col, lit_col, crown);
+		// Silver-gold rim on thin sun-facing cloud edges.
+		float rim = pow(sun_dot, 5.0) * (1.0 - density * 0.65) * 0.45 * atmosphere_glow;
+		cloud_col += warm_glow * rim;
 
-		if (density > 0.001) {
-			// Directional self-shadowing: sample the same field one step toward
-			// the sun. Dense sky that way means this pixel sits in the puff's own
-			// shadow, so every cumulus reads as a volume with a lit crown and a
-			// shaded belly. A low sun casts longer shadows across the deck.
-			float sun_low = 1.0 - clamp(sun_dir.y, 0.0, 1.0);
-			vec2 sun_step = sun_dir.xz * (0.16 + 0.30 * sun_low);
-			float toward_sun = cloud_field(
-				uv + sun_step, cloud_coverage, cloud_softness
-			);
-			float lit = smoothstep(0.85, 0.05, toward_sun);
-			lit = mix(0.62, lit, cloud_shadow_strength);
+		// Soft aerial fade right at the horizon so clouds melt into mist.
+		float horizon_fade = smoothstep(0.015, 0.15, up);
+		float alpha = density * horizon_fade * 0.92;
+		sky = mix(sky, cloud_col, alpha);
 
-			// Cool warm-grey / slate-blue shaded underside.
-			vec3 shade = mix(
-				sky_top_color.rgb * 0.65, vec3(0.42, 0.45, 0.52), 0.55
-			);
-			shade = mix(shade, sky_horizon_color.rgb * 0.78, 0.18);
+		// Gentle mist fold into sky_horizon_color right above the horizon line.
+		float mist = 1.0 - smoothstep(0.0, 0.09, up);
+		sky = mix(sky, mix(sky_horizon_color.rgb, warm_glow * 0.88, halo_broad * 0.5 * atmosphere_glow), mist * 0.72);
 
-			// Bright warm cream-gold sunlit tops, nudged by the live sun tint so
-			// winter clouds stay silver and autumn clouds stay amber.
-			vec3 lit_col = vec3(1.06, 0.96, 0.84);
-			lit_col = mix(lit_col, lit_col * sun_color.rgb, 0.35);
-
-			vec3 cloud_col = mix(shade, lit_col, smoothstep(0.10, 0.95, lit));
-
-			// Peach-gold forward-scattering rim on thin sun-facing edges.
-			float rim = pow(sun_dot, 3.2);
-			float edge = smoothstep(0.92, 0.35, body);
-			vec3 rim_col = mix(vec3(1.10, 1.02, 0.90), sun_color.rgb, 0.55);
-			cloud_col += rim_col * rim * edge * 0.55;
-
-			// Blend in proportion to how much cloud there is, so torn edges keep
-			// the sky gradient showing through instead of a painted cut-out.
-			sky_col = mix(sky_col, cloud_col, clamp(body, 0.0, 1.0) * 0.96);
-		}
-
-		// Fold the whole dome into the horizon mist: at the equator the result is
-		// exactly sky_horizon_color and it lifts into the gradient within a few
-		// degrees, so there is zero hard white horizon band.
-		float haze = 1.0 - smoothstep(0.0, 0.13, EYEDIR.y);
-		sky_col = mix(sky_col, sky_horizon_color.rgb, haze * 0.40);
-
-		COLOR = sky_col;
+		COLOR = sky;
 	}
 }

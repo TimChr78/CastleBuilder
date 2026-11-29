@@ -267,6 +267,16 @@ void fragment() {
 	float sun_path_wide = pow(max(dot(refl, sun), 0.0), 6.0);
 	sky_refl += sun_color * (sun_path * 0.55 + sun_path_wide * 0.10);
 
+	// Phase 22A: under a cool, desaturated winter sky the reflection turns
+	// cold dark Nordic steel-blue instead of bright cyan; warm/rich skies
+	// (autumn amber) keep their full colour. Fresnel stays 0.06..0.54.
+	float sky_luma_w = dot(sky_color.rgb, vec3(0.299, 0.587, 0.114));
+	float sky_chroma = max(sky_color.r, max(sky_color.g, sky_color.b))
+		- min(sky_color.r, min(sky_color.g, sky_color.b));
+	float winter_cool = smoothstep(0.32, 0.14, sky_chroma)
+		* smoothstep(0.42, 0.68, sky_luma_w);
+	sky_refl = mix(sky_refl, sky_refl * vec3(0.62, 0.74, 0.92), winter_cool * 0.80);
+
 	// Deep teal troughs survive at steep view angles because Fresnel is tiny
 	// there; grazing pixels become a bright sky/cloud mirror.
 	vec3 col = mix(water, sky_refl, fres);
@@ -323,6 +333,11 @@ void fragment() {
 		0.30, 1.0, d_noisy / max(foam_distance, 0.10)
 	);
 	foam = clamp(foam + ring * foam * 0.55, 0.0, 1.0);
+	// Phase 22A: broaden the foam response with a world-space exposure field.
+	// Sheltered riverbanks stay calm dark reflective water (22% foam) while
+	// rocky points and exposed shores carry crisp lacy white foam.
+	float foam_var = smoothstep(0.24, 0.76, fbm2(p * 0.085 + vec2(4.3, 9.1)));
+	foam *= mix(0.22, 1.0, foam_var);
 	// Clearly visible delicate lapping foam around both Bohus and Headland cliff
 	// shorelines, still capped below the sunlit stone so it never glows.
 	col = mix(col, foam_color.rgb * 0.92, foam * 0.54);

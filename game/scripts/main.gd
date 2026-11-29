@@ -122,7 +122,7 @@ var _water_level := 0.0
 var _visual_season := "summer"
 ## Last hour handed to `_apply_sun_time`; replayed so a season change can regrade
 ## the whole lighting rig without inventing a new sun position.
-var _sun_hour := 15.4
+var _sun_hour := 16.2
 ## Cached procedural texture set (ashlar, meadow, cliff and the foliage
 ## leaf-cluster / pine-bough atlases) shared by the masonry, terrain and
 ## environment-prop materials.
@@ -605,12 +605,14 @@ func _setup_environment() -> void:
 
 	# Forward+ screen-space reflections: the Bohus river, the coastal sea and
 	# the Konsten cistern mirror the castle towers, copper domes and clouds.
-	# A short fade in and a generous 1.8 m fade out keep the reflection crisp
-	# on the water surface without smearing it across the shoreline stones.
+	# Phase 22B: the castle, crag rocks and tree crowns now reflect softly on
+	# the river. A short 0.15 m fade in and a generous 2.0 m fade out keep the
+	# reflection crisp on the water surface without smearing it across the
+	# shoreline stones, and 48 ray steps resolve the tall keep reflections.
 	environment.ssr_enabled = true
 	environment.ssr_max_steps = 48
 	environment.ssr_fade_in = 0.15
-	environment.ssr_fade_out = 1.8
+	environment.ssr_fade_out = 2.0
 	environment.ssr_depth_tolerance = 0.25
 
 	# Signed-distance-field GI: real-time multi-bounce light over the whole
@@ -645,10 +647,12 @@ func _setup_environment() -> void:
 	environment.fog_sky_affect = 0.0
 
 	environment.volumetric_fog_enabled = true
-	# Loop 15B: nearly halved (was 0.0015) so the hero shot reads as a clear,
-	# crisp sunny afternoon rather than an overcast haze.
-	environment.volumetric_fog_density = 0.00075
-	environment.volumetric_fog_albedo = Color(0.74, 0.81, 0.88)
+	# Loop 15B kept the hero shot clear of overcast haze. Phase 22B nudges the
+	# density back up slightly (0.00075 -> 0.00105) with a warm golden albedo,
+	# so the distant forested hills carry a subtle golden valley mist while the
+	# citadel itself stays crisp.
+	environment.volumetric_fog_density = 0.00105
+	environment.volumetric_fog_albedo = Color(0.96, 0.91, 0.82)
 	environment.volumetric_fog_anisotropy = 0.30
 	environment.volumetric_fog_length = 220.0
 	environment.volumetric_fog_detail_spread = 2.0
@@ -697,10 +701,10 @@ func _setup_sun() -> void:
 
 	# Adopt the photo-mode lighting rig at the default golden-hour time so the
 	# startup look, the time-of-day slider and the born-in-code shaders agree.
-	# 15.4 h rides ~31 deg above the horizon with the azimuth further west:
-	# warm golden-afternoon raking sun that throws unmistakable crisp diagonal
-	# shadows from Fars Hatt and the corner towers across the curtain walls.
-	_apply_sun_time(15.4)
+	# Phase 22B: 16.2 h drops the key into the golden-hour band with the
+	# azimuth further west, a genuine raking sun whose long sculpted shadows
+	# make the new PBR normal maps read on Bohus and Baltic stone.
+	_apply_sun_time(16.2)
 
 
 ## Position the sun, retint the sky/fog and realign the masonry bounce fill for
@@ -712,31 +716,31 @@ func _apply_sun_time(hour: float) -> void:
 	var t := clampf((hour - 6.0) / 14.5, 0.0, 1.0)
 	# A low, fast-setting arc: high and steady around noon, dropping to a warm
 	# horizon at dawn and dusk. The 1.8 exponent lifts the whole afternoon:
-	# the 15.4 h startup rides ~31 deg up with the azimuth further west, so the
-	# terrain receives clean raking relief while the golden warmth holds.
+	# the 16.2 h startup sits low in the golden band with the azimuth further
+	# west, so the terrain gets clean raking relief while the warmth holds.
 	var arc := sin(PI * t)
 	var elevation := 5.0 + 40.0 * pow(maxf(arc, 0.0), 1.8)
-	# Phase 8B: Autumn rides a genuinely low golden sun. Dropping the effective
-	# elevation by 5 degrees lengthens every shadow into a rich golden-hour
-	# rake while the clamp keeps the key safely above the horizon.
+	# Phase 8B: Autumn rides a genuinely low golden sun. Phase 22B keeps the
+	# drop at 4 degrees (clamped to 12) so the copper season still lengthens
+	# every shadow into a rich golden rake while the key stays above the horizon.
 	if _visual_season == "autumn":
-		elevation = maxf(elevation - 5.0, 10.0)
+		elevation = maxf(elevation - 4.0, 12.0)
 	# Phase 19A: the Headland's rolling coastal hillside needs crisp, shorter
-	# tree shadows, so lift its key by 20 degrees (clamped to 58). The 15.4 h
-	# startup then rides ~51 deg above the horizon, keeping every shadow
-	# shorter than the tree that casts it and killing the stretched dark
-	# bands across the foreground ditch. Other sites keep their elevation.
+	# tree shadows, so lift its key by 22 degrees (clamped to 56). At the 16.2 h
+	# startup it rides higher above the horizon, keeping every shadow shorter
+	# than the tree that casts it while the Headland stays crisp and sunlit.
+	# Other sites keep their raking golden-hour elevation.
 	if _active_site_id == "coastal_headland":
-		elevation = minf(elevation + 20.0, 58.0)
+		elevation = minf(elevation + 22.0, 56.0)
 	var azimuth := lerpf(10.0, 120.0, t)
 	_sun.rotation_degrees = Vector3(-elevation, azimuth, 0.0)
 
 	# 1.0 at midday, falling to 0.0 at the ends of the day.
 	var midday := clampf(1.0 - absf(hour - 13.25) / 7.25, 0.0, 1.0)
 	# Warm golden key through the 15-17 h late afternoon, cooling to a hot
-	# white noon and deepening to amber at dawn and dusk. Phase 21A leans the
-	# 15.4 h startup onto exactly Color(1.0, 0.90, 0.74): sunlit stone, brick
-	# and treetops catch rich golden light while the shade stays cool blue-slate.
+	# white noon and deepening to amber at dawn and dusk. Phase 22B's 16.2 h
+	# startup rides the golden band of this ramp: sunlit stone, brick and
+	# treetops catch rich golden light while the shade stays cool blue-slate.
 	var sun_color := Color(1.0, 0.62, 0.38)
 	sun_color = sun_color.lerp(Color(1.0, 0.90, 0.74), smoothstep(0.0, 0.45, midday))
 	# Only the true midday peak whitens the key; the golden afternoon holds.
@@ -2223,16 +2227,21 @@ func _apply_scene(
 	_hud.call("set_site_selection", site_id)
 	var palette_index := 0
 	var pbr_wall_stem := "pbr_sandstone"
-	var pbr_wall_scale := 0.26
+	# Phase 22B calibrated PBR scales: each stone now reads at its true
+	# medieval course height instead of stretching the authored 1024² maps
+	# across oversized blocks. Baltic brick gets ~1.7x finer courses, the
+	# Edwardian Welsh sandstone blocks come out crisper, and the coursed
+	# Bohus granite reads as tight, crisp Nordic courses.
+	var pbr_wall_scale := 0.38
 	match str(data.get("material_palette", "limestone")):
 		"red_brick":
 			palette_index = 1
 			pbr_wall_stem = "pbr_brick"
-			pbr_wall_scale = 0.36
+			pbr_wall_scale = 0.62
 		"nordic_granite":
 			palette_index = 2
 			pbr_wall_stem = "pbr_granite"
-			pbr_wall_scale = 0.24
+			pbr_wall_scale = 0.28
 	_set_masonry_parameter("material_palette", palette_index)
 	var wall_alb: Variant = _procedural_textures.get("%s_albedo" % pbr_wall_stem, null)
 	var wall_nrm: Variant = _procedural_textures.get("%s_normal" % pbr_wall_stem, null)
@@ -2248,7 +2257,7 @@ func _apply_scene(
 		_set_masonry_parameter("pbr_roof_normal", roof_nrm)
 		_set_masonry_parameter("pbr_roof_roughness", roof_rgh)
 		_set_masonry_parameter("pbr_wall_scale", pbr_wall_scale)
-		_set_masonry_parameter("pbr_roof_scale", 0.44)
+		_set_masonry_parameter("pbr_roof_scale", 0.48)
 		_set_masonry_parameter("use_pbr_albedo", true)
 	else:
 		_set_masonry_parameter("use_pbr_albedo", false)

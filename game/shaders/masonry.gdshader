@@ -551,6 +551,21 @@ vec3 pbr_wall_albedo_tri(vec3 wp, vec3 wn) {
 	return cx * w.x + cy * w.y + cz * w.z;
 }
 
+// Phase 22A: the shared 2K wall map is a warm orange sandstone. Headland
+// (material_palette == 0) is weathered Welsh sandstone/limestone, so pull 42%
+// of the chroma out toward its own luminance and lay a gentle cool grey-buff
+// cast over it. Without this the Headland walls read as saturated orange
+// cardboard instead of pale, salt-bleached stone.
+vec3 pbr_wall_albedo_for_palette(vec3 wp, vec3 wn) {
+	vec3 a = pbr_wall_albedo_tri(wp, wn);
+	if (material_palette == 0) {
+		float lum = dot(a, vec3(0.299, 0.587, 0.114));
+		a = mix(a, vec3(lum), 0.42);
+		a *= vec3(0.92, 0.90, 0.85);
+	}
+	return a;
+}
+
 vec3 pbr_wall_normal_tri(vec3 wp, vec3 wn) {
 	vec3 w = pbr_tri_weights(wn);
 	vec3 nx = texture(pbr_wall_normal, wp.zy * pbr_wall_scale).xyz * 2.0 - 1.0;
@@ -952,9 +967,18 @@ void fragment() {
 				// Bohus gables keep their warm terracotta cast over the shingle
 				// map; Baltic and Edwardian roofs keep natural blue-grey slate.
 				vec3 roof_tint = material_palette == 2 ? vec3(1.18, 0.74, 0.55) : vec3(0.60, 0.72, 0.90);
-				albedo = mix(albedo, pbr_roof_albedo_slope(wp, wn) * roof_tint, 0.86);
+				vec3 roof_tex = pbr_roof_albedo_slope(wp, wn) * roof_tint;
+				// Phase 22A: broad organic roof patch variation plus damp mossy
+				// crevice darkening, so hand-split slate and terracotta read as
+				// richly aged instead of one uniform tiled sheet.
+				roof_tex *= 0.84 + 0.30 * fbm3(wp * 0.28);
+				albedo = mix(albedo, roof_tex, 0.86);
+				albedo = mix(
+					albedo, vec3(0.10, 0.15, 0.07),
+					smoothstep(0.62, 0.84, fbm3(wp * 0.65)) * 0.32
+				);
 			} else if (walk_pave < 0.5) {
-				albedo = mix(albedo, pbr_wall_albedo_tri(wp, wn) * mix(vec3(1.0), pbr_palette_tint(pal_light), 0.20), 0.84);
+				albedo = mix(albedo, pbr_wall_albedo_for_palette(wp, wn) * mix(vec3(1.0), pbr_palette_tint(pal_light), 0.20), 0.84);
 			}
 		}
 		float contact_ao = 1.0;
@@ -1304,9 +1328,18 @@ void fragment() {
 			// Terracotta over the shingle map on Bohus; natural dark blue-grey
 			// hand-split slate on Baltic and Edwardian roofs.
 			vec3 roof_tint = material_palette == 2 ? vec3(1.18, 0.74, 0.55) : vec3(0.60, 0.72, 0.90);
-			albedo = mix(albedo, pbr_roof_albedo_slope(wp, wn) * roof_tint, 0.86);
+			vec3 roof_tex = pbr_roof_albedo_slope(wp, wn) * roof_tint;
+			// Phase 22A: broad organic patch variation plus damp mossy crevice
+			// darkening, so every pitched roof reads as centuries of weathered
+			// hand-split slate and terracotta rather than one uniform sheet.
+			roof_tex *= 0.84 + 0.30 * fbm3(wp * 0.28);
+			albedo = mix(albedo, roof_tex, 0.86);
+			albedo = mix(
+				albedo, vec3(0.10, 0.15, 0.07),
+				smoothstep(0.62, 0.84, fbm3(wp * 0.65)) * 0.32
+			);
 		} else if (walk_pave < 0.5) {
-			albedo = mix(albedo, pbr_wall_albedo_tri(wp, wn) * mix(vec3(1.0), pbr_palette_tint(pal_light), 0.20), 0.84);
+			albedo = mix(albedo, pbr_wall_albedo_for_palette(wp, wn) * mix(vec3(1.0), pbr_palette_tint(pal_light), 0.20), 0.84);
 		}
 	}
 	float contact_ao = 1.0;
@@ -1380,6 +1413,12 @@ void fragment() {
 		// Staggered courses: alternate rows shift half a flagstone so the deck
 		// reads as real hand-laid paving rather than a tiled grid.
 		vec2 fuv = wpave.xz * 1.15;
+		// Phase 22A: a low-frequency world warp breaks the rigid rectangular
+		// grid into weathered, uneven medieval flagstones instead of UI tiles.
+		fuv += (vec2(
+			fbm3(vec3(wpave.xz * 0.45, 1.0)),
+			fbm3(vec3(wpave.xz * 0.45, 5.0))
+		) - 0.5) * 0.16;
 		float pave_row = floor(fuv.y);
 		fuv.x += mod(pave_row, 2.0) * 0.5;
 		vec2 fcell = floor(fuv);
@@ -1402,10 +1441,27 @@ void fragment() {
 		// Weathered paving stone with per-flagstone tone (0.86..1.14).
 		vec3 pave = pave_tint * (0.86 + 0.28 * flag_id);
 		pave *= 0.94 + 0.12 * flag_grain;
-		// Phase 21B: deepen the staggered flagstone joints slightly whenever the
-		// 2K PBR set is active, so Bohus granite wall-walks read crisply.
-		float joint_floor = use_pbr_albedo ? 0.36 : 0.48;
+		// Phase 22A: when the 2K PBR set is active, lay real weathered stone
+		// across the walk — desaturated 55% toward cool grey flagstone and
+		// carrying a per-flag tonal drift — so Bohus and Baltic wall-walks
+		// stop reading as flat tan tiles.
+		if (use_pbr_albedo) {
+			vec3 pstone = pbr_wall_albedo_tri(
+				wpave * 0.85, vec3(0.0, 1.0, 0.0)
+			);
+			float p_lum = dot(pstone, vec3(0.299, 0.587, 0.114));
+			pstone = mix(pstone, vec3(p_lum), 0.55);
+			pstone = mix(pstone, pstone * vec3(0.88, 0.90, 0.88), 0.55);
+			pave = pstone * (0.78 + 0.36 * flag_id);
+		}
+		// Phase 22A: deepen the staggered flagstone joints and gather tiny
+		// dark moss specks in the grooves so the paving reads centuries old.
+		float joint_floor = use_pbr_albedo ? 0.32 : 0.44;
 		pave *= mix(joint_floor, 1.0, joint);
+		float moss_specks = smoothstep(
+			0.58, 0.86, fbm3(wpave * 2.9 + vec3(3.1, 0.7, 8.3))
+		) * joint;
+		pave = mix(pave, vec3(0.11, 0.16, 0.07), moss_specks * 0.45);
 		ALBEDO = mix(ALBEDO, pave, walk_pave);
 		ROUGHNESS = mix(ROUGHNESS, 0.88, walk_pave);
 		SPECULAR = mix(SPECULAR, 0.18, walk_pave);

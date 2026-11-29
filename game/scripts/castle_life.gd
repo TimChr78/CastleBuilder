@@ -240,7 +240,12 @@ func _apply_pbr_textures() -> void:
 	if _coping_material != null:
 		# Coping ledges take a slightly deeper weathered tint so the horizontal
 		# ledges separate from the vertical merlon faces under one sun.
-		_coping_material.albedo_color = Color(0.74, 0.72, 0.68)
+		# Phase 22B: push the map scale and relief up so Bohus's broad
+		# foreground coping tops in Towers Summer show unmistakable chiselled
+		# limestone grain instead of a flat tan slab.
+		_coping_material.albedo_color = Color(0.66, 0.64, 0.60)
+		_coping_material.uv1_scale = Vector3(0.62, 0.62, 0.62)
+		_coping_material.normal_scale = 0.95
 	if _plinth_material != null:
 		# Site-matched foundation course: Welsh sandstone at Edwardian sites,
 		# cool Bohus granite at Nordic ones.
@@ -267,8 +272,11 @@ func _apply_pbr_textures() -> void:
 				BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 			)
 			if plinth_prefix == "pbr_sandstone":
-				_plinth_material.uv1_scale = Vector3(0.32, 0.32, 0.32)
-				_plinth_material.albedo_color = Color(0.92, 0.90, 0.86)
+				# Phase 22B: Headland's flared plinths sit under desaturated
+				# weathered grey-buff sandstone walls, so match them instead of
+				# glowing pale cream, with finer courses to suit the flare.
+				_plinth_material.uv1_scale = Vector3(0.42, 0.42, 0.42)
+				_plinth_material.albedo_color = Color(0.74, 0.74, 0.72)
 			else:
 				_plinth_material.uv1_scale = Vector3(0.30, 0.30, 0.30)
 				_plinth_material.albedo_color = Color(0.86, 0.86, 0.86)
@@ -3565,6 +3573,9 @@ func _add_moored_rowboat(jetty_root: Node3D) -> void:
 	# hull below the waterline so she sits in the river, not on top of it.
 	boat.position = Vector3(2.15, -0.62, 3.1)
 	boat.rotation.y = deg_to_rad(-7.0)
+	# Phase 22B: 1.5x so the rowboat reads clearly beside the Bohus jetty in
+	# Hero Summer instead of shrinking into a few planks at distance.
+	boat.scale = Vector3(1.5, 1.5, 1.5)
 	jetty_root.add_child(boat)
 
 	var hull_material := _make_material(Color(0.30, 0.23, 0.17), 0.96, 0.0)
