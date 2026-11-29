@@ -120,6 +120,66 @@
       "url": "https://github.com/TimChr78/CastleBuilder",
       "shipped": true,
       "ai_generated": false
+    },
+    {
+      "path": "game/assets/textures/pbr/brick_baltic_albedo.png",
+      "kind": "texture",
+      "source": "AI-generated 1024x1024 seamless PBR weathered Baltic red brick texture set (albedo + derived normal/roughness).",
+      "author": "TimChr78",
+      "licence": "self-made",
+      "url": "https://github.com/TimChr78/CastleBuilder",
+      "shipped": true,
+      "ai_generated": true
+    },
+    {
+      "path": "game/assets/textures/pbr/slate_roof_albedo.png",
+      "kind": "texture",
+      "source": "AI-generated 1024x1024 seamless PBR weathered hand-split medieval slate roof shingle texture set (albedo + derived normal/roughness).",
+      "author": "TimChr78",
+      "licence": "self-made",
+      "url": "https://github.com/TimChr78/CastleBuilder",
+      "shipped": true,
+      "ai_generated": true
+    },
+    {
+      "path": "game/assets/textures/pbr/granite_nordic_albedo.png",
+      "kind": "texture",
+      "source": "AI-generated 1024x1024 seamless PBR weathered Nordic Bohus granite masonry texture set (albedo + derived normal/roughness).",
+      "author": "TimChr78",
+      "licence": "self-made",
+      "url": "https://github.com/TimChr78/CastleBuilder",
+      "shipped": true,
+      "ai_generated": true
+    },
+    {
+      "path": "game/assets/textures/pbr/sandstone_welsh_albedo.png",
+      "kind": "texture",
+      "source": "AI-generated 1024x1024 seamless PBR weathered Edwardian Welsh sandstone ashlar texture set (albedo + derived normal/roughness).",
+      "author": "TimChr78",
+      "licence": "self-made",
+      "url": "https://github.com/TimChr78/CastleBuilder",
+      "shipped": true,
+      "ai_generated": true
+    },
+    {
+      "path": "game/assets/textures/pbr/limestone_dressed_albedo.png",
+      "kind": "texture",
+      "source": "AI-generated 1024x1024 seamless PBR weathered dressed limestone coping/merlon texture set (albedo + derived normal/roughness).",
+      "author": "TimChr78",
+      "licence": "self-made",
+      "url": "https://github.com/TimChr78/CastleBuilder",
+      "shipped": true,
+      "ai_generated": true
+    },
+    {
+      "path": "game/assets/textures/pbr/cliff_granite_albedo.png",
+      "kind": "texture",
+      "source": "AI-generated 1024x1024 seamless PBR fractured Nordic coastal granite cliff rock texture set (albedo + derived normal/roughness).",
+      "author": "TimChr78",
+      "licence": "self-made",
+      "url": "https://github.com/TimChr78/CastleBuilder",
+      "shipped": true,
+      "ai_generated": true
     }
   ]
 }

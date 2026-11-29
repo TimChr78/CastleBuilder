@@ -122,6 +122,21 @@ uniform bool use_ashlar_textures = false;
 uniform sampler2D ashlar_normal_tex : hint_normal, repeat_enable, filter_linear_mipmap_anisotropic;
 uniform sampler2D ashlar_detail_tex : repeat_enable, filter_linear_mipmap_anisotropic;
 
+// --- Phase 21B: optional 2K seamless PBR detail maps -------------------
+// Disabled by default so an unbound material renders exactly as before. When
+// enabled, crisp 2K albedo/normal/roughness maps supply the close-range stone
+// and hand-split slate detail while the procedural weathering keeps running on
+// top (age, damp base, rain wash, moss skirt, soffit, winter snow).
+uniform bool use_pbr_albedo = false;
+uniform sampler2D pbr_wall_albedo : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
+uniform sampler2D pbr_wall_normal : hint_normal, repeat_enable, filter_linear_mipmap_anisotropic;
+uniform sampler2D pbr_wall_roughness : repeat_enable, filter_linear_mipmap_anisotropic;
+uniform sampler2D pbr_roof_albedo : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
+uniform sampler2D pbr_roof_normal : hint_normal, repeat_enable, filter_linear_mipmap_anisotropic;
+uniform sampler2D pbr_roof_roughness : repeat_enable, filter_linear_mipmap_anisotropic;
+uniform float pbr_wall_scale = 0.28;
+uniform float pbr_roof_scale = 0.42;
+
 varying vec3 v_world_pos;
 varying vec3 v_world_normal;
 varying vec4 v_color;
@@ -513,6 +528,92 @@ vec3 triplanar_ashlar_normal(vec3 wp, vec3 wn, float uv_scale) {
 	return normalize(nx * w.x + ny * w.y + nz * w.z);
 }
 
+// --- Phase 21B: sharp world-space triplanar PBR sampling -----------------
+// Exponent 12 keeps oblique star-bastion facets locked to a single projection,
+// so the 2K wall maps never ghost two crossed stone grids into diagonal
+// striping. Straight walls and curved tower drums are unaffected.
+vec3 pbr_tri_weights(vec3 wn) {
+	vec3 w = pow(abs(wn), vec3(12.0));
+	return w / max(w.x + w.y + w.z, 1e-5);
+}
+
+// Palette chroma transfer. The shared 2K wall albedo supplies stone pattern and
+// detail; this ratio restores each palette's identity (neutral Bohus granite,
+// red Baltic brick, warm Edwardian sandstone) without tinting the relief maps.
+vec3 pbr_palette_tint(vec3 pal) {
+	float lum = max(dot(pal, vec3(0.299, 0.587, 0.114)), 1e-3);
+	return clamp(pal / lum, vec3(0.55), vec3(1.85));
+}
+
+vec3 pbr_wall_albedo_tri(vec3 wp, vec3 wn) {
+	vec3 w = pbr_tri_weights(wn);
+	vec3 cx = texture(pbr_wall_albedo, wp.zy * pbr_wall_scale).rgb;
+	vec3 cy = texture(pbr_wall_albedo, wp.xz * pbr_wall_scale).rgb;
+	vec3 cz = texture(pbr_wall_albedo, wp.xy * pbr_wall_scale).rgb;
+	return cx * w.x + cy * w.y + cz * w.z;
+}
+
+vec3 pbr_wall_normal_tri(vec3 wp, vec3 wn) {
+	vec3 w = pbr_tri_weights(wn);
+	vec3 nx = texture(pbr_wall_normal, wp.zy * pbr_wall_scale).xyz * 2.0 - 1.0;
+	vec3 ny = texture(pbr_wall_normal, wp.xz * pbr_wall_scale).xyz * 2.0 - 1.0;
+	vec3 nz = texture(pbr_wall_normal, wp.xy * pbr_wall_scale).xyz * 2.0 - 1.0;
+	nx = vec3(nx.xy + wn.zy, abs(nx.z) * wn.x);
+	ny = vec3(ny.xy + wn.xz, abs(ny.z) * wn.y);
+	nz = vec3(nz.xy + wn.xy, abs(nz.z) * wn.z);
+	return normalize(nx * w.x + ny * w.y + nz * w.z);
+}
+
+float pbr_wall_rough_tri(vec3 wp, vec3 wn) {
+	vec3 w = pbr_tri_weights(wn);
+	float rx = texture(pbr_wall_roughness, wp.zy * pbr_wall_scale).r;
+	float ry = texture(pbr_wall_roughness, wp.xz * pbr_wall_scale).r;
+	float rz = texture(pbr_wall_roughness, wp.xy * pbr_wall_scale).r;
+	return rx * w.x + ry * w.y + rz * w.z;
+}
+
+// Slope-aligned roof frame: u runs horizontally across the pitch and v runs
+// straight down it, so overlapping hand-split slate courses stay level on every
+// gable and never shear into a world-projected diagonal grid.
+void pbr_roof_frame(vec3 wn, out vec3 t_u, out vec3 t_v) {
+	vec3 down = vec3(0.0, -1.0, 0.0);
+	vec3 slope = down - wn * dot(down, wn);
+	if (dot(slope, slope) < 1e-6) {
+		slope = vec3(0.0, 0.0, 1.0) - wn * wn.z;
+	}
+	t_v = normalize(slope);
+	vec3 across = cross(t_v, wn);
+	if (dot(across, across) < 1e-6) {
+		across = vec3(1.0, 0.0, 0.0);
+	}
+	t_u = normalize(across);
+}
+
+vec3 pbr_roof_albedo_slope(vec3 wp, vec3 wn) {
+	vec3 t_u;
+	vec3 t_v;
+	pbr_roof_frame(wn, t_u, t_v);
+	vec2 ruv = vec2(dot(wp, t_u), dot(wp, t_v)) * pbr_roof_scale;
+	return texture(pbr_roof_albedo, ruv).rgb;
+}
+
+vec3 pbr_roof_normal_slope(vec3 wp, vec3 wn) {
+	vec3 t_u;
+	vec3 t_v;
+	pbr_roof_frame(wn, t_u, t_v);
+	vec2 ruv = vec2(dot(wp, t_u), dot(wp, t_v)) * pbr_roof_scale;
+	vec3 nt = texture(pbr_roof_normal, ruv).xyz * 2.0 - 1.0;
+	return normalize(t_u * nt.x + t_v * nt.y + wn * nt.z);
+}
+
+float pbr_roof_rough_slope(vec3 wp, vec3 wn) {
+	vec3 t_u;
+	vec3 t_v;
+	pbr_roof_frame(wn, t_u, t_v);
+	vec2 ruv = vec2(dot(wp, t_u), dot(wp, t_v)) * pbr_roof_scale;
+	return texture(pbr_roof_roughness, ruv).r;
+}
+
 // Roof tile colouring. Both classic palettes keep the cool slate tiles;
 // Nordic granite (Bohus) gets authentic weathered clay pantiles — muted
 // red-ochre and brownish terracotta, never neon orange — so the intact Great
@@ -739,6 +840,22 @@ void fragment() {
 			NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(micro, 0.0)).xyz);
 		}
 
+		// Phase 21B: crisp 2K PBR relief. The sharp triplanar wall map keeps
+		// battered towers and oblique bastion facets free of projection ghosting;
+		// the roof map is projected in the slope-aligned shingle frame so every
+		// hand-split course runs level on all four pitches.
+		if (use_pbr_albedo) {
+			if (is_roof) {
+				vec3 pn = pbr_roof_normal_slope(wp, wn);
+				vec3 pt = pn - wn * dot(pn, wn);
+				NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(pt, 0.0)).xyz * 0.88 * normal_dist_fade);
+			} else if (walk_pave < 0.5) {
+				vec3 pn = pbr_wall_normal_tri(wp, wn);
+				vec3 pt = pn - wn * dot(pn, wn);
+				NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(pt, 0.0)).xyz * 0.78 * normal_dist_fade);
+			}
+		}
+
 		// Per-virtual-stone tint and brightness, compressed hard toward the
 		// mean so a curved tower drum never reads as a checkerboard. Organic
 		// variety now comes from the world-space mineral patches below.
@@ -843,6 +960,19 @@ void fragment() {
 			albedo *= 0.90 + 0.16 * d.a;
 			albedo *= mix(0.84, 1.04, patches);
 		}
+		// Phase 21B: hand the crisp 2K albedo into the pipeline just before the
+		// weathering pass, so macro drift, rain wash, damp base, moss skirt and
+		// per-block tonal drift still run over every PBR-textured surface.
+		if (use_pbr_albedo) {
+			if (is_roof) {
+				// Bohus gables keep their warm terracotta cast over the shingle
+				// map; Baltic and Edwardian roofs keep natural blue-grey slate.
+				vec3 roof_tint = material_palette == 2 ? vec3(1.18, 0.74, 0.55) : vec3(0.60, 0.72, 0.90);
+				albedo = mix(albedo, pbr_roof_albedo_slope(wp, wn) * roof_tint, 0.86);
+			} else if (walk_pave < 0.5) {
+				albedo = mix(albedo, pbr_wall_albedo_tri(wp, wn) * mix(vec3(1.0), pbr_palette_tint(pal_light), 0.20), 0.84);
+			}
+		}
 		float contact_ao = 1.0;
 		// Brick and dressed trim keep soft olive moss/soot weathering instead
 		// of chalky white lichen blotches.
@@ -872,6 +1002,15 @@ void fragment() {
 		);
 		if (is_roof) {
 			ROUGHNESS = clamp(roof_rough, 0.0, 1.0);
+		}
+		// Phase 21B: real PBR roughness so every slate shingle and stone face
+		// carries its own golden-hour specular response.
+		if (use_pbr_albedo) {
+			if (is_roof) {
+				ROUGHNESS = mix(ROUGHNESS, pbr_roof_rough_slope(wp, wn), 0.90);
+			} else if (walk_pave < 0.5) {
+				ROUGHNESS = mix(ROUGHNESS, pbr_wall_rough_tri(wp, wn), 0.85);
+			}
 		}
 		ROUGHNESS = mix(ROUGHNESS, 0.56, corner_wear * 0.35);
 		SPECULAR = 0.32;
@@ -1025,6 +1164,19 @@ void fragment() {
 		vec3 micro = stone_micro_normal(wp, wn, aa_edge);
 		NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(micro, 0.0)).xyz);
 	}
+	// Phase 21B: 2K PBR relief on per-block geometry. The roof flag is the
+	// negative encoded height; wall-walk tops stay clean flagstone.
+	if (use_pbr_albedo) {
+		if (custom.a < 0.0) {
+			vec3 pn = pbr_roof_normal_slope(wp, wn);
+			vec3 pt = pn - wn * dot(pn, wn);
+			NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(pt, 0.0)).xyz * 0.88 * normal_dist_fade);
+		} else if (walk_pave < 0.5) {
+			vec3 pn = pbr_wall_normal_tri(wp, wn);
+			vec3 pt = pn - wn * dot(pn, wn);
+			NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(pt, 0.0)).xyz * 0.78 * normal_dist_fade);
+		}
+	}
 	float grain = fbm3(wp * grain_scale);
 	float patches = fbm3(wp * (grain_scale * 0.17) + vec3(7.1, 3.7, 11.3));
 	float streak_field = fbm3(vec3(wp.x * 1.8, wp.y * 0.22, wp.z * 1.8) + 5.0);
@@ -1160,6 +1312,18 @@ void fragment() {
 			albedo *= 1.0 - trim_damp * 0.26 - trim_crevice * 0.32;
 		}
 	}
+	// Phase 21B: inject the crisp 2K PBR albedo before weathering so every
+	// textured wall and roof keeps the organic age, damp base and macro drift.
+	if (use_pbr_albedo) {
+		if (custom.a < 0.0) {
+			// Terracotta over the shingle map on Bohus; natural dark blue-grey
+			// hand-split slate on Baltic and Edwardian roofs.
+			vec3 roof_tint = material_palette == 2 ? vec3(1.18, 0.74, 0.55) : vec3(0.60, 0.72, 0.90);
+			albedo = mix(albedo, pbr_roof_albedo_slope(wp, wn) * roof_tint, 0.86);
+		} else if (walk_pave < 0.5) {
+			albedo = mix(albedo, pbr_wall_albedo_tri(wp, wn) * mix(vec3(1.0), pbr_palette_tint(pal_light), 0.20), 0.84);
+		}
+	}
 	float contact_ao = 1.0;
 	// Brick and dressed trim take soft olive moss/soot weathering rather than
 	// chalky white lichen blotches.
@@ -1184,6 +1348,14 @@ void fragment() {
 	ALBEDO = albedo;
 	ROUGHNESS = clamp(0.58 + 0.16 * grain_mix + 0.18 * mortar + 0.12 * age - streaks * 0.10 * weathering_strength, 0.0, 1.0);
 	ROUGHNESS = mix(ROUGHNESS, clamp(roof_rough, 0.0, 1.0), slate);
+	// Phase 21B: real PBR roughness, keep the slate-vs-stone split intact.
+	if (use_pbr_albedo) {
+		if (slate > 0.5) {
+			ROUGHNESS = mix(ROUGHNESS, pbr_roof_rough_slope(wp, wn), 0.90);
+		} else if (walk_pave < 0.5) {
+			ROUGHNESS = mix(ROUGHNESS, pbr_wall_rough_tri(wp, wn), 0.85);
+		}
+	}
 	ROUGHNESS = mix(ROUGHNESS, 0.56, corner_wear * 0.35);
 	SPECULAR = 0.32;
 	METALLIC = 0.0;
@@ -1245,7 +1417,10 @@ void fragment() {
 		// Weathered paving stone with per-flagstone tone (0.86..1.14).
 		vec3 pave = pave_tint * (0.86 + 0.28 * flag_id);
 		pave *= 0.94 + 0.12 * flag_grain;
-		pave *= mix(0.48, 1.0, joint);
+		// Phase 21B: deepen the staggered flagstone joints slightly whenever the
+		// 2K PBR set is active, so Bohus granite wall-walks read crisply.
+		float joint_floor = use_pbr_albedo ? 0.36 : 0.48;
+		pave *= mix(joint_floor, 1.0, joint);
 		ALBEDO = mix(ALBEDO, pave, walk_pave);
 		ROUGHNESS = mix(ROUGHNESS, 0.88, walk_pave);
 		SPECULAR = mix(SPECULAR, 0.18, walk_pave);

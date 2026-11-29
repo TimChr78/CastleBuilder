@@ -1111,6 +1111,20 @@ func _make_cliff_rock_material(water_level: float) -> Material:
 			)
 			material.set_shader_parameter("cliff_normal_tex", normal_tex)
 			material.set_shader_parameter("cliff_detail_tex", detail_tex)
+			# Phase 21B: the authored 1024x1024 granite cliff PBR triple. The
+			# flag only flips on when all three maps actually loaded, so a
+			# checkout without the binary assets still renders the procedural
+			# cliff path instead of a black or untextured rock face.
+			var pbr_albedo: Variant = _textures.get("pbr_cliff_albedo", null)
+			var pbr_normal: Variant = _textures.get("pbr_cliff_normal", null)
+			var pbr_roughness: Variant = _textures.get("pbr_cliff_roughness", null)
+			material.set_shader_parameter(
+				"use_pbr_cliff",
+				pbr_albedo != null and pbr_normal != null and pbr_roughness != null
+			)
+			material.set_shader_parameter("pbr_cliff_albedo_tex", pbr_albedo)
+			material.set_shader_parameter("pbr_cliff_normal_tex", pbr_normal)
+			material.set_shader_parameter("pbr_cliff_roughness_tex", pbr_roughness)
 			material.set_shader_parameter("water_level", water_level)
 			return material
 	return _make_material()
@@ -1223,13 +1237,17 @@ func _site_seed(site_id: String) -> int:
 func _pine_target(site_id: String) -> int:
 	# Tiered Nordic spruce/pine: the dark conifer frame around the broadleaf
 	# wood on the higher slopes.
+	# Phase 21B: Bohus and the lake island carry ~30% more conifers so the crag
+	# and back ridge read as dense Nordic forest, not dotted specimens. The
+	# coastal headland deliberately keeps its old count: its foreground castle
+	# clear-zone and open sea-cliff rim must stay unobstructed.
 	match site_id:
 		"coastal_headland":
 			return 180
 		"lake_island":
-			return 240
+			return 310
 		"bohus_bagaholmen":
-			return 350
+			return 455
 		_:
 			return 260
 
@@ -1248,16 +1266,19 @@ func _birch_target(site_id: String) -> int:
 
 
 func _broadleaf_target(site_id: String) -> int:
-	# The lush rounded deciduous canopy that defines real Bohus: ~550 crowns
-	# on Bagaholmen's lower slopes and both riverbanks, plus a rich mixed wood
-	# on the lake island and the promontory.
+	# The lush rounded deciduous canopy that defines real Bohus: a deep
+	# broadleaf wood on Bagaholmen's lower slopes and both riverbanks, plus a
+	# rich mixed wood on the lake island and the promontory.
+	# Phase 21B: Bohus and the lake island gain ~30% more crowns — a continuous
+	# medieval riverbank forest — while the coastal headland keeps its original
+	# low count so the Headland gatehouse stays clear.
 	match site_id:
 		"coastal_headland":
 			return 120
 		"lake_island":
-			return 340
+			return 440
 		"bohus_bagaholmen":
-			return 550
+			return 715
 		_:
 			return 300
 
@@ -2670,13 +2691,16 @@ func _add_isle_tri(
 	st.add_vertex(c)
 
 
-## ~1020 distant pines and broadleaf crowns scattered across the horizon ring
-## (`r = 96..340 m`), clustered hard into groves along the north/south
+## Thousands of distant pines and broadleaf crowns scattered across the horizon
+## ring (`r = 96..340 m`), clustered hard into groves along the north/south
 ## riverbanks. Without them the ring's riverbanks end in a straight rectangle at
 ## the terrain border; the woodland now continues naturally toward the fog as a
 ## rich, continuous Nordic river valley instead of two bare bars of trees on an
 ## empty green sheet. Coastal headland never gets a ring, so it is skipped here
 ## too.
+## Phase 21B: both bands are 2.6x denser (~1560 / ~1090 crowns) so the Bohus
+## Hero and Keep Close-up views read as continuous forest along the banks and
+## back ridge instead of scattered dots.
 func _scatter_horizon_trees(
 	site_id: String, water_level: float, centre: Vector2
 ) -> void:
@@ -2685,8 +2709,8 @@ func _scatter_horizon_trees(
 	pine_rng.seed = _site_seed(site_id) + 71
 	var leaf_rng := RandomNumberGenerator.new()
 	leaf_rng.seed = _site_seed(site_id) + 73
-	var pine_target := 600
-	var leaf_target := 420
+	var pine_target := 1560
+	var leaf_target := 1092
 	var pine_layer := _create_layer(
 		"HorizonPines", _pine_mesh, null, pine_target, true
 	)
@@ -2788,9 +2812,11 @@ func _place_horizon_band(
 				continue
 			if rng.randf() > 1.0 - smoothstep(90.0, 240.0, bank) * 0.72:
 				continue
-		# Slightly larger distant crowns keep the forest mass readable through
-		# the depth fog instead of shrinking to specks.
-		var scale := rng.randf_range(0.85, 1.95)
+		# Phase 21B: a tighter 1.0..1.75 scale band keeps the denser bands
+		# reading as one continuous mass of mature woodland. Slightly larger
+		# distant crowns keep the forest mass readable through the depth fog
+		# instead of shrinking to specks.
+		var scale := rng.randf_range(1.0, 1.75)
 		mm.set_instance_transform(
 			placed, _transform_at(spot, scale, rng, 0.045)
 		)

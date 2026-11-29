@@ -22,6 +22,15 @@ render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_sc
 uniform bool use_cliff_textures = false;
 uniform sampler2D cliff_normal_tex : hint_normal, repeat_enable, filter_linear_mipmap_anisotropic;
 uniform sampler2D cliff_detail_tex : repeat_enable, filter_linear_mipmap_anisotropic;
+
+// Phase 21B: optional 2K PBR cliff set. Disabled by default so unbound
+// materials render exactly as before; when enabled the crisp 2K albedo, normal
+// and roughness maps turn the outcrops into real fractured Nordic granite while
+// the procedural moss, wet shoreline and winter snow keep running on top.
+uniform bool use_pbr_cliff = false;
+uniform sampler2D pbr_cliff_albedo_tex : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
+uniform sampler2D pbr_cliff_normal_tex : hint_normal, repeat_enable, filter_linear_mipmap_anisotropic;
+uniform sampler2D pbr_cliff_roughness_tex : repeat_enable, filter_linear_mipmap_anisotropic;
 uniform float water_level = 0.0;
 uniform vec4 rock_base : source_color = vec4(0.36, 0.37, 0.38, 1.0);
 uniform vec4 rock_warm : source_color = vec4(0.45, 0.43, 0.39, 1.0);
@@ -93,6 +102,37 @@ vec4 triplanar_cliff_detail(vec3 wp, vec3 n) {
 	return dx * w.x + dy * w.y + dz * w.z;
 }
 
+// --- Phase 21B: 2K PBR cliff sampling -----------------------------------
+// Same world-space triplanar projection (TRI_SCALE = 0.18) as the procedural
+// fracture maps, so vertical faces, overhangs and flat shelves stay equally
+// detailed with zero UV stretching.
+vec3 pbr_cliff_albedo_tri(vec3 wp, vec3 n) {
+	vec3 w = triplanar_weights(n);
+	vec3 cx = texture(pbr_cliff_albedo_tex, wp.zy * TRI_SCALE).rgb;
+	vec3 cy = texture(pbr_cliff_albedo_tex, wp.xz * TRI_SCALE).rgb;
+	vec3 cz = texture(pbr_cliff_albedo_tex, wp.xy * TRI_SCALE).rgb;
+	return cx * w.x + cy * w.y + cz * w.z;
+}
+
+vec3 pbr_cliff_normal_tri(vec3 wp, vec3 n) {
+	vec3 w = triplanar_weights(n);
+	vec3 nx = texture(pbr_cliff_normal_tex, wp.zy * TRI_SCALE).xyz * 2.0 - 1.0;
+	vec3 ny = texture(pbr_cliff_normal_tex, wp.xz * TRI_SCALE).xyz * 2.0 - 1.0;
+	vec3 nz = texture(pbr_cliff_normal_tex, wp.xy * TRI_SCALE).xyz * 2.0 - 1.0;
+	nx = vec3(nx.xy + n.zy, abs(nx.z) * n.x);
+	ny = vec3(ny.xy + n.xz, abs(ny.z) * n.y);
+	nz = vec3(nz.xy + n.xy, abs(nz.z) * n.z);
+	return normalize(nx * w.x + ny * w.y + nz * w.z);
+}
+
+float pbr_cliff_rough_tri(vec3 wp, vec3 n) {
+	vec3 w = triplanar_weights(n);
+	float rx = texture(pbr_cliff_roughness_tex, wp.zy * TRI_SCALE).r;
+	float ry = texture(pbr_cliff_roughness_tex, wp.xz * TRI_SCALE).r;
+	float rz = texture(pbr_cliff_roughness_tex, wp.xy * TRI_SCALE).r;
+	return rx * w.x + ry * w.y + rz * w.z;
+}
+
 void vertex() {
 	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_world_normal = normalize(MODEL_NORMAL_MATRIX * NORMAL);
@@ -120,6 +160,12 @@ void fragment() {
 		float fracture = 1.0 - smoothstep(0.0, 0.06, abs(fbm2(wp.xz * 0.9 + wp.y * 0.5) - 0.5));
 		crevice = clamp(0.58 + broad * 0.18 - fracture * 0.32, 0.0, 1.0);
 		warm = smoothstep(0.36, 0.78, broad);
+	}
+	// Phase 21B: inject the 2K fracture normal at 0.85 so the outcrops read as
+	// real split granite without overpowering the slab's stepped ledge shapes.
+	if (use_pbr_cliff) {
+		vec3 pn = pbr_cliff_normal_tri(wp, n);
+		cn = normalize(mix(cn, pn, 0.85));
 	}
 
 	// Bare rock base matched in linear space to terrain.gdshader's source_color
@@ -151,7 +197,15 @@ void fragment() {
 		bare_rock * vec3(1.10, 1.04, 0.94),
 		smoothstep(0.30, 0.78, warm) * 0.24
 	);
-	vec3 albedo = bare_rock;
+	// Phase 21B: crisp 2K fractured granite into bare_rock before the moss,
+	// wet shoreline and winter snow passes. The 0.45 value scale keeps the
+	// outcrops rooted in the dark weathered Bohus crag instead of brightening
+	// into pale boulders; 0.80 of the albedo then comes from the texture.
+	vec3 pbr_cliff_albedo = bare_rock;
+	if (use_pbr_cliff) {
+		pbr_cliff_albedo = mix(bare_rock, pbr_cliff_albedo_tri(wp, n) * 0.45, 0.80);
+	}
+	vec3 albedo = pbr_cliff_albedo;
 	albedo = mix(albedo, lichen_color.rgb * 0.86, lichen * 0.18);
 
 	// Broken, crevice-hugging dark Nordic moss on upwards-facing slab tops.
@@ -211,6 +265,11 @@ void fragment() {
 	ALBEDO = albedo;
 
 	float roughness = mix(0.86, 0.92, top_moss);
+	// Phase 21B: real 2K roughness so fractured granite crowns catch sharp
+	// golden-hour glints; the wet shoreline and snow overrides still win below.
+	if (use_pbr_cliff) {
+		roughness = mix(roughness, pbr_cliff_rough_tri(wp, n), 0.85);
+	}
 	roughness = mix(roughness, 0.24, wet);
 	roughness = mix(roughness, 0.62, snow_mask);
 	ROUGHNESS = roughness;

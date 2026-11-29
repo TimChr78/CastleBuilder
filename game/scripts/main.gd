@@ -567,18 +567,19 @@ func _setup_environment() -> void:
 	# the sunlit copper finials soft instead of clipped, and holds the Nordic
 	# greens saturated where ACES used to drivel them toward olive.
 	environment.tonemap_mode = Environment.TONE_MAPPER_AGX
-	environment.tonemap_exposure = 1.00
+	environment.tonemap_exposure = 1.04
 	# A wide white point gives AgX the gentle shoulder Tiny Glade's look needs.
 	environment.tonemap_white = 4.5
 
-	# Subtle filmic glow: warm lanterns, sunlit copper finials and the river's
+	# Subtle cinematic glow: sunlit cloudbanks, window lanterns and the river's
 	# specular glints bloom gently while HUD, stone and foliage stay crisp.
-	# Soft-light blend keeps the bloom inside the highlights.
+	# Soft-light blend keeps the bloom inside the highlights, so textures are
+	# never washed out by a milky full-screen haze.
 	environment.glow_enabled = true
 	environment.glow_normalized = true
-	environment.glow_intensity = 0.24
-	environment.glow_strength = 0.85
-	environment.glow_bloom = 0.08
+	environment.glow_intensity = 0.28
+	environment.glow_strength = 0.68
+	environment.glow_bloom = 0.12
 	environment.glow_hdr_threshold = 1.15
 	environment.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
 
@@ -655,8 +656,8 @@ func _setup_environment() -> void:
 	environment.volumetric_fog_sky_affect = 0.12
 
 	environment.adjustment_enabled = true
-	environment.adjustment_contrast = 1.07
-	environment.adjustment_saturation = 1.08
+	environment.adjustment_contrast = 1.08
+	environment.adjustment_saturation = 1.10
 
 	var world_environment := WorldEnvironment.new()
 	world_environment.name = "WorldEnvironment"
@@ -733,16 +734,17 @@ func _apply_sun_time(hour: float) -> void:
 	# 1.0 at midday, falling to 0.0 at the ends of the day.
 	var midday := clampf(1.0 - absf(hour - 13.25) / 7.25, 0.0, 1.0)
 	# Warm golden key through the 15-17 h late afternoon, cooling to a hot
-	# white noon and deepening to amber at dawn and dusk.
-	var sun_color := Color(1.0, 0.64, 0.40)
-	sun_color = sun_color.lerp(Color(1.0, 0.90, 0.76), smoothstep(0.0, 0.45, midday))
-	# 15.4 h startup lands on this warm golden-afternoon tint: golden without
-	# tipping the granite orange or washing the shade out to flat grey.
-	sun_color = sun_color.lerp(Color(1.0, 0.94, 0.84), smoothstep(0.50, 0.85, midday))
+	# white noon and deepening to amber at dawn and dusk. Phase 21A leans the
+	# 15.4 h startup onto exactly Color(1.0, 0.90, 0.74): sunlit stone, brick
+	# and treetops catch rich golden light while the shade stays cool blue-slate.
+	var sun_color := Color(1.0, 0.62, 0.38)
+	sun_color = sun_color.lerp(Color(1.0, 0.90, 0.74), smoothstep(0.0, 0.45, midday))
+	# Only the true midday peak whitens the key; the golden afternoon holds.
+	sun_color = sun_color.lerp(Color(1.0, 0.95, 0.86), smoothstep(0.72, 0.96, midday))
 	_sun.light_color = sun_color
 	# Loop 17B: push the key to a crisp warm afternoon intensity so the star
 	# bastions and Edwardian towers cast strong, clean sunny-day shadows.
-	_sun.light_energy = lerpf(2.15, 2.50, midday)
+	_sun.light_energy = lerpf(2.30, 2.65, midday)
 
 	# ProceduralSkyMaterial only: PhysicalSkyMaterial's turbidity / rayleigh /
 	# mie fields do not exist here, so the sky is retinted through the colours
@@ -763,6 +765,12 @@ func _apply_sun_time(hour: float) -> void:
 	sun_color = graded[0]
 	horizon = graded[1]
 	top_color = graded[2]
+	# Phase 21A: on the Headland the 3.6 km sea ends right at the sky, so pull
+	# the sky horizon itself toward the same cool maritime blue the fog uses.
+	# The water plane's horizon melt is synced to this colour, so the sea
+	# dissolves into the coastal sky with ZERO bright white horizontal bar.
+	if _active_site_id == "coastal_headland":
+		horizon = horizon.lerp(Color(0.56, 0.66, 0.78), 0.45)
 	_sun.light_color = sun_color
 	_sun.light_energy *= _season_energy_scale()
 	if _sky_shader_material != null:
@@ -813,7 +821,7 @@ func _apply_sun_time(hour: float) -> void:
 		# golden key owns the sunlit faces.
 		_environment.ambient_light_color = Color(0.56, 0.61, 0.67)
 		_environment.ambient_light_energy = lerpf(0.26, 0.34, midday)
-		_environment.tonemap_exposure = lerpf(0.96, 1.02, midday)
+		_environment.tonemap_exposure = lerpf(1.00, 1.06, midday)
 		_environment.volumetric_fog_albedo = horizon.lerp(
 			Color(0.74, 0.81, 0.88), 0.60
 		)
@@ -2214,12 +2222,36 @@ func _apply_scene(
 	_hud.call("set_style_selection", style_id)
 	_hud.call("set_site_selection", site_id)
 	var palette_index := 0
+	var pbr_wall_stem := "pbr_sandstone"
+	var pbr_wall_scale := 0.26
 	match str(data.get("material_palette", "limestone")):
 		"red_brick":
 			palette_index = 1
+			pbr_wall_stem = "pbr_brick"
+			pbr_wall_scale = 0.36
 		"nordic_granite":
 			palette_index = 2
+			pbr_wall_stem = "pbr_granite"
+			pbr_wall_scale = 0.24
 	_set_masonry_parameter("material_palette", palette_index)
+	var wall_alb: Variant = _procedural_textures.get("%s_albedo" % pbr_wall_stem, null)
+	var wall_nrm: Variant = _procedural_textures.get("%s_normal" % pbr_wall_stem, null)
+	var wall_rgh: Variant = _procedural_textures.get("%s_roughness" % pbr_wall_stem, null)
+	var roof_alb: Variant = _procedural_textures.get("pbr_slate_albedo", null)
+	var roof_nrm: Variant = _procedural_textures.get("pbr_slate_normal", null)
+	var roof_rgh: Variant = _procedural_textures.get("pbr_slate_roughness", null)
+	if wall_alb != null and wall_nrm != null and wall_rgh != null and roof_alb != null and roof_nrm != null and roof_rgh != null:
+		_set_masonry_parameter("pbr_wall_albedo", wall_alb)
+		_set_masonry_parameter("pbr_wall_normal", wall_nrm)
+		_set_masonry_parameter("pbr_wall_roughness", wall_rgh)
+		_set_masonry_parameter("pbr_roof_albedo", roof_alb)
+		_set_masonry_parameter("pbr_roof_normal", roof_nrm)
+		_set_masonry_parameter("pbr_roof_roughness", roof_rgh)
+		_set_masonry_parameter("pbr_wall_scale", pbr_wall_scale)
+		_set_masonry_parameter("pbr_roof_scale", 0.44)
+		_set_masonry_parameter("use_pbr_albedo", true)
+	else:
+		_set_masonry_parameter("use_pbr_albedo", false)
 
 	if reset_play:
 		_hud.call("clear_error")

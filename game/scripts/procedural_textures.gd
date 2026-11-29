@@ -18,6 +18,19 @@ const COURSE_COUNT := 6
 const COURSE_HEIGHT := float(SIZE) / float(COURSE_COUNT)
 const INV8 := 1.0 / 255.0
 
+## Phase 21B: the authored 1024x1024 seamless PBR texture families. Each value
+## is the file stem inside `res://assets/textures/pbr/`; the three maps of a
+## family share it and differ only by the `_albedo` / `_normal` /
+## `_roughness` suffix.
+const PBR_TEXTURE_STEMS := {
+	"brick": "brick_baltic",
+	"slate": "slate_roof",
+	"granite": "granite_nordic",
+	"sandstone": "sandstone_welsh",
+	"limestone": "limestone_dressed",
+	"cliff": "cliff_granite",
+}
+
 # Palette anchors, authored in display space.
 const MEADOW_LUSH := Color(0.38, 0.52, 0.27)
 const MEADOW_MOSS := Color(0.33, 0.47, 0.25)
@@ -58,6 +71,12 @@ static func build_all() -> Dictionary:
 	var leaf_cluster := _leaf_cluster_texture()
 	var pine_bough := _pine_bough_texture()
 
+	# Phase 21B: the six new 1024x1024 seamless PBR material families shipped in
+	# `assets/textures/pbr/`. Loaded here once so every material that binds them
+	# (dressed limestone, sandstone plinth, brick chimney, cliff rock) shares the
+	# same hardware-mipmapped ImageTexture instead of decoding the PNG per mesh.
+	var pbr := _load_pbr_set()
+
 	var elapsed_ms := float(Time.get_ticks_usec() - t_start) / 1000.0
 	print_verbose("Procedural textures built in %.2f ms" % elapsed_ms)
 
@@ -70,7 +89,54 @@ static func build_all() -> Dictionary:
 		"cliff_detail": cliff_detail,
 		"leaf_cluster": leaf_cluster,
 		"pine_bough": pine_bough,
+		"pbr_brick_albedo": pbr.get("brick_albedo", null),
+		"pbr_brick_normal": pbr.get("brick_normal", null),
+		"pbr_brick_roughness": pbr.get("brick_roughness", null),
+		"pbr_slate_albedo": pbr.get("slate_albedo", null),
+		"pbr_slate_normal": pbr.get("slate_normal", null),
+		"pbr_slate_roughness": pbr.get("slate_roughness", null),
+		"pbr_granite_albedo": pbr.get("granite_albedo", null),
+		"pbr_granite_normal": pbr.get("granite_normal", null),
+		"pbr_granite_roughness": pbr.get("granite_roughness", null),
+		"pbr_sandstone_albedo": pbr.get("sandstone_albedo", null),
+		"pbr_sandstone_normal": pbr.get("sandstone_normal", null),
+		"pbr_sandstone_roughness": pbr.get("sandstone_roughness", null),
+		"pbr_limestone_albedo": pbr.get("limestone_albedo", null),
+		"pbr_limestone_normal": pbr.get("limestone_normal", null),
+		"pbr_limestone_roughness": pbr.get("limestone_roughness", null),
+		"pbr_cliff_albedo": pbr.get("cliff_albedo", null),
+		"pbr_cliff_normal": pbr.get("cliff_normal", null),
+		"pbr_cliff_roughness": pbr.get("cliff_roughness", null),
 	}
+
+
+## Load every authored PBR map family once. Missing files resolve to `null` so a
+## checkout without the binary assets still boots on the procedural fallbacks.
+static func _load_pbr_set() -> Dictionary:
+	var out := {}
+	for family in PBR_TEXTURE_STEMS:
+		var stem: String = PBR_TEXTURE_STEMS[family]
+		for channel in ["albedo", "normal", "roughness"]:
+			out["%s_%s" % [family, channel]] = _load_pbr_texture(
+				"res://assets/textures/pbr/%s_%s.png" % [stem, channel]
+			)
+	return out
+
+
+## Load one authored PBR map from disk with a full hardware mip chain. The PNGs
+## are not imported Resources, so `Image.load_from_file` reads the bytes direct
+## off disk; `generate_mipmaps()` then gives the anisotropic sampler a trilinear
+## chain exactly like the procedural maps above.
+static func _load_pbr_texture(res_path: String) -> ImageTexture:
+	var absolute := ProjectSettings.globalize_path(res_path)
+	if not FileAccess.file_exists(absolute):
+		return null
+	var img := Image.load_from_file(absolute)
+	if img == null or img.is_empty():
+		return null
+	if not img.has_mipmaps():
+		img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
 
 
 # --- Noise setup -------------------------------------------------------------

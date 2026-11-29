@@ -9,7 +9,7 @@ Read [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) before making architectural 
 3. **Thin GDExtension binding (`core/keep-gd`).** Only commands in, mesh buffers / terrain tiles / events out.
 4. **Determinism.** Use sorted collections (`BTreeMap`, sorted IDs), quantized integer-millimetre layout inputs, and `libm` math where cross-platform determinism matters.
 5. **Scenes in code.** Keep `.tscn` files minimal; build UI and dynamic scene trees in GDScript so diffs stay clean and agent-friendly.
-6. **Zero-budget & licensing.** Procedural-first, CC0, or self-made assets only. Track third-party assets in a licence manifest. No AI-generated assets in shipped builds.
+6. **Zero-budget & licensing.** Procedural-first, CC0, self-made, or AI-generated seamless PBR surface textures only. Track third-party and generated assets in the licence manifest.
 7. **Pinned toolchain.** Check [`tools/versions.toml`](tools/versions.toml) before upgrading Godot, `gdext`, Blender, or Rust.
 
 ## Build & Test Commands

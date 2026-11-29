@@ -117,6 +117,12 @@ func set_textures(textures: Dictionary) -> void:
 ## plinths, merlons, walkways, coping and chimneys read as carved coursed stone
 ## with real mortar joints and zero UV stretching.
 func _apply_stone_textures() -> void:
+	_apply_ashlar_textures()
+	_apply_pbr_textures()
+
+
+## Phase 14A: the shared world-space triplanar ashlar relief pass.
+func _apply_ashlar_textures() -> void:
 	if not _textures.has("ashlar_normal") or not _textures.has("ashlar_detail"):
 		return
 	var normal_tex: Texture2D = _textures["ashlar_normal"]
@@ -192,6 +198,101 @@ func _apply_stone_textures() -> void:
 		# plinth keeps the full coursed relief and AO like the rest of the
 		# stonework (the old lighter AO bite is gone).
 		_plinth_material.uv1_scale = Vector3(0.28, 0.28, 0.28)
+
+
+## Phase 21B: bind the authored 1024x1024 seamless PBR maps — dressed
+## limestone, Welsh sandstone, Bohus granite, Baltic brick — onto the flat
+## StandardMaterial3D stonework. Runs after the ashlar pass so it deliberately
+## overrides that pass's normal/AO/scale on the materials it owns: a real
+## chiselled albedo + normal + roughness triple reads far better than the old
+## single grey relief map on merlons, coping, plinths and chimneys.
+func _apply_pbr_textures() -> void:
+	if not _textures.has("pbr_limestone_albedo"):
+		return
+	var limestone_albedo: Variant = _textures.get("pbr_limestone_albedo", null)
+	if limestone_albedo == null:
+		return
+	var limestone_normal: Variant = _textures.get("pbr_limestone_normal", null)
+	var limestone_rough: Variant = _textures.get("pbr_limestone_roughness", null)
+	# Dressed-ashlar limestone: every merlon body, walkway cap, kerb and basin
+	# wall now carries real chiselled stone instead of a grey tint.
+	for mat in [_limestone_material, _coping_material]:
+		if mat == null:
+			continue
+		mat.albedo_texture = limestone_albedo
+		mat.normal_texture = limestone_normal
+		mat.roughness_texture = limestone_rough
+		mat.roughness = 1.0
+		mat.normal_scale = 0.72
+		mat.normal_enabled = true
+		# The authored normal map already carries the surface relief, so the
+		# coursed-ashlar AO map is switched off to avoid a "+" mortar cross.
+		mat.ao_enabled = false
+		mat.uv1_scale = Vector3(0.45, 0.45, 0.45)
+		mat.uv1_triplanar = true
+		mat.uv1_world_triplanar = true
+		mat.uv1_triplanar_sharpness = 12.0
+		mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	if _limestone_material != null:
+		# Warm neutral dress so the limestone sits with the sandstone rather
+		# than turning the albedo map's own tone grey-violet.
+		_limestone_material.albedo_color = Color(0.86, 0.84, 0.80)
+	if _coping_material != null:
+		# Coping ledges take a slightly deeper weathered tint so the horizontal
+		# ledges separate from the vertical merlon faces under one sun.
+		_coping_material.albedo_color = Color(0.74, 0.72, 0.68)
+	if _plinth_material != null:
+		# Site-matched foundation course: Welsh sandstone at Edwardian sites,
+		# cool Bohus granite at Nordic ones.
+		var plinth_prefix := ""
+		if _style_id == "edwardian_welsh":
+			plinth_prefix = "pbr_sandstone"
+		elif _style_id == "nordic_granite":
+			plinth_prefix = "pbr_granite"
+		var plinth_albedo: Variant = _textures.get(plinth_prefix + "_albedo", null)
+		if plinth_prefix != "" and plinth_albedo != null:
+			_plinth_material.albedo_texture = plinth_albedo
+			_plinth_material.normal_texture = _textures.get(plinth_prefix + "_normal", null)
+			_plinth_material.roughness_texture = _textures.get(
+				plinth_prefix + "_roughness", null
+			)
+			_plinth_material.normal_enabled = true
+			_plinth_material.normal_scale = 0.85
+			_plinth_material.ao_enabled = false
+			_plinth_material.roughness = 1.0
+			_plinth_material.uv1_triplanar = true
+			_plinth_material.uv1_world_triplanar = true
+			_plinth_material.uv1_triplanar_sharpness = 12.0
+			_plinth_material.texture_filter = (
+				BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+			)
+			if plinth_prefix == "pbr_sandstone":
+				_plinth_material.uv1_scale = Vector3(0.32, 0.32, 0.32)
+				_plinth_material.albedo_color = Color(0.92, 0.90, 0.86)
+			else:
+				_plinth_material.uv1_scale = Vector3(0.30, 0.30, 0.30)
+				_plinth_material.albedo_color = Color(0.86, 0.86, 0.86)
+	if _chimney_material != null and _style_id == "baltic_brick":
+		# Baltic red-brick flues: real brick bond instead of a flat rust tint.
+		var brick_albedo: Variant = _textures.get("pbr_brick_albedo", null)
+		if brick_albedo != null:
+			_chimney_material.albedo_texture = brick_albedo
+			_chimney_material.normal_texture = _textures.get("pbr_brick_normal", null)
+			_chimney_material.roughness_texture = _textures.get(
+				"pbr_brick_roughness", null
+			)
+			_chimney_material.normal_enabled = true
+			_chimney_material.normal_scale = 0.80
+			_chimney_material.ao_enabled = false
+			_chimney_material.roughness = 1.0
+			_chimney_material.uv1_scale = Vector3(0.38, 0.38, 0.38)
+			_chimney_material.uv1_triplanar = true
+			_chimney_material.uv1_world_triplanar = true
+			_chimney_material.uv1_triplanar_sharpness = 12.0
+			_chimney_material.texture_filter = (
+				BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+			)
+			_chimney_material.albedo_color = Color(0.95, 0.92, 0.90)
 
 
 func _process(delta: float) -> void:
@@ -1191,6 +1292,15 @@ func _add_banner(candidate: Dictionary, index: int, style_id: String = "") -> vo
 		flag_material.cull_mode = BaseMaterial3D.CULL_DISABLED
 		flag_material.roughness = 0.84
 		flag_material.metallic = 0.0
+		# Phase 21B: the Edwardian quarterly crimson-and-gold heraldry is the
+		# most saturated cloth in the game and was reading muddy against a
+		# bright sky. A whisper of self-emission (the flag texture itself) keeps
+		# the tinctures vivid without turning the cloth into a glowing panel.
+		if style_id == "edwardian_welsh":
+			flag_material.emission_enabled = true
+			flag_material.emission = Color.WHITE
+			flag_material.emission_texture = flag_texture
+			flag_material.emission_energy_multiplier = 0.14
 		cloth_material = flag_material
 		cloth = _build_cloth(2.35, 1.35, Color.WHITE, Color.WHITE, Color.WHITE)
 	else:
@@ -3438,6 +3548,134 @@ func _add_river_jetty() -> void:
 	light.omni_attenuation = 1.6
 	light.shadow_enabled = false
 	root.add_child(light)
+
+	_add_moored_rowboat(root)
+
+
+## Phase 21B: a small weathered oak rowboat tied up alongside the jetty planks.
+## The hull is a five-station lofted shell (flat bottom, flared topsides, rising
+## sheer at bow and stern) so it floats with a believable rocker instead of
+## reading as a floating box. Two thwarts and a shipped oar finish the vignette.
+## Everything is deterministic: no RNG, no new lights.
+func _add_moored_rowboat(jetty_root: Node3D) -> void:
+	var boat := Node3D.new()
+	boat.name = "MooredRowboat"
+	# Sits outboard of the east pilings, parallel to the jetty, floating on the
+	# modelled water plane (the jetty deck rides 0.55 m above it) with ~7 cm of
+	# hull below the waterline so she sits in the river, not on top of it.
+	boat.position = Vector3(2.15, -0.62, 3.1)
+	boat.rotation.y = deg_to_rad(-7.0)
+	jetty_root.add_child(boat)
+
+	var hull_material := _make_material(Color(0.30, 0.23, 0.17), 0.96, 0.0)
+	# Dark, rain-soaked weathered oak rather than fresh planking.
+	hull_material.metallic_specular = 0.18
+	var hull := _build_rowboat_hull(2.85, 1.02, 0.42)
+	_add_mesh_instance(boat, hull, hull_material, Vector3.ZERO, "Hull", true)
+
+	# Gunwale rails: two thin capping strakes tracing the sheer line.
+	var rail := BoxMesh.new()
+	rail.size = Vector3(0.055, 0.075, 1.62)
+	for side in [-1.0, 1.0]:
+		var rail_instance := _add_mesh_instance(
+			boat,
+			rail,
+			_timber_dark_material,
+			Vector3(float(side) * 0.50, 0.44, 0.0),
+			"Gunwale",
+			true
+		)
+		rail_instance.rotation.z = float(side) * deg_to_rad(2.0)
+
+	# Two rowing thwarts across the beam.
+	var thwart := BoxMesh.new()
+	thwart.size = Vector3(0.92, 0.055, 0.24)
+	for tz in [-0.55, 0.62]:
+		_add_mesh_instance(
+			boat, thwart, _timber_material, Vector3(0.0, 0.40, tz), "Thwart", true
+		)
+
+	var thwart_riser := BoxMesh.new()
+	thwart_riser.size = Vector3(0.09, 0.24, 0.09)
+	for tz in [-0.55, 0.62]:
+		for side in [-1.0, 1.0]:
+			_add_mesh_instance(
+				boat,
+				thwart_riser,
+				_timber_dark_material,
+				Vector3(float(side) * 0.38, 0.28, tz),
+				"ThwartRiser",
+				false
+			)
+
+	# A single oar shipped across the thwarts, blade over the stern.
+	var oar_shaft := BoxMesh.new()
+	oar_shaft.size = Vector3(0.055, 0.05, 1.95)
+	var oar := _add_mesh_instance(
+		boat, oar_shaft, _timber_material, Vector3(0.22, 0.46, 0.12), "Oar", true
+	)
+	oar.rotation.y = deg_to_rad(11.0)
+	oar.rotation.x = deg_to_rad(4.0)
+	var oar_blade := BoxMesh.new()
+	oar_blade.size = Vector3(0.145, 0.022, 0.52)
+	var blade := _add_mesh_instance(
+		boat, oar_blade, _timber_material, Vector3(0.34, 0.47, 1.01), "OarBlade", true
+	)
+	blade.rotation.y = deg_to_rad(11.0)
+
+	# Mooring line: a slim dark rope from the bow up toward the jetty bollard.
+	var rope := CylinderMesh.new()
+	rope.top_radius = 0.022
+	rope.bottom_radius = 0.022
+	rope.height = 1.15
+	rope.radial_segments = 6
+	rope.rings = 1
+	var rope_instance := _add_mesh_instance(
+		boat, rope, _timber_dark_material, Vector3(-0.42, 0.16, -1.32), "MooringLine", false
+	)
+	rope_instance.rotation = Vector3(deg_to_rad(38.0), 0.0, deg_to_rad(-24.0))
+
+
+## Solid lofted rowboat hull: five cross-sections, each a four-point ring at the
+## keel and the gunwale. Widths taper to a fine bow and a tucked stern while the
+## keel and sheer both rise at the ends, giving the hull a real rocker.
+func _build_rowboat_hull(length: float, beam: float, depth: float) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# x: station position along the hull, y: half-beam fraction, z: rise fraction.
+	var stations: Array[Vector3] = [
+		Vector3(-0.500, 0.36, 0.62),
+		Vector3(-0.285, 0.82, 0.26),
+		Vector3(0.000, 1.00, 0.00),
+		Vector3(0.300, 0.84, 0.20),
+		Vector3(0.500, 0.32, 0.74),
+	]
+	var rings: Array = []
+	for station in stations:
+		var z := station.x * length
+		var half := station.y * beam * 0.5
+		var rise := station.z * depth
+		var keel_y := rise * 0.55
+		rings.append({
+			"bl": Vector3(-half, keel_y, z),
+			"br": Vector3(half, keel_y, z),
+			"tr": Vector3(half * 1.06, rise + depth, z),
+			"tl": Vector3(-half * 1.06, rise + depth, z),
+		})
+	var interior := Vector3(0.0, depth * 0.32, 0.0)
+	for i in range(rings.size() - 1):
+		var a: Dictionary = rings[i]
+		var b: Dictionary = rings[i + 1]
+		# Bottom, starboard topside, port topside, then the closed deck plane.
+		_add_solid_quad(st, a["bl"], b["bl"], b["br"], a["br"], interior)
+		_add_solid_quad(st, a["br"], b["br"], b["tr"], a["tr"], interior)
+		_add_solid_quad(st, a["tl"], b["tl"], b["bl"], a["bl"], interior)
+		_add_solid_quad(st, a["tl"], b["tl"], b["tr"], a["tr"], interior)
+	var stern: Dictionary = rings[0]
+	var bow: Dictionary = rings[rings.size() - 1]
+	_add_solid_quad(st, stern["br"], stern["bl"], stern["tl"], stern["tr"], interior)
+	_add_solid_quad(st, bow["bl"], bow["br"], bow["tr"], bow["tl"], interior)
+	return st.commit()
 
 
 ## Nearest terrain vertex height at a plan point. Falls back to 0.0 when no

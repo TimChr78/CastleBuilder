@@ -14,6 +14,11 @@
 // already [0, 1] there, unlike OpenGL Compatibility's [-1, 1]) and treats far
 // clip / open-ocean pixels as deep water, so the coastal sea and river mouths
 // keep their rich deep Nordic sapphire-teal instead of washing out to grey.
+//
+// Phase 21A replaces the flat teal fake with a Schlick Fresnel mirror: the
+// reflected ray is shaded with the live sky gradient plus the same lit
+// cream-gold cumulus deck the sky shader paints, so the Bohus river and the
+// Baltic reflect real bright weather while steep down-looks stay deep teal.
 
 shader_type spatial;
 render_mode blend_mix, cull_back, depth_draw_never, ambient_light_disabled, diffuse_burley, specular_schlick_ggx;
@@ -32,7 +37,7 @@ uniform float ripple_strength = 0.30;
 // deep colour fully takes over; `foam_distance` is the shallow band that
 // carries the shore foam.
 uniform float deep_distance = 2.8;
-uniform float foam_distance = 0.95;
+uniform float foam_distance = 1.35;
 uniform float fresnel_power = 4.2;
 uniform float min_alpha = 0.62;
 uniform float max_alpha = 0.94;
@@ -215,32 +220,68 @@ void fragment() {
 	float water_luma = dot(water, vec3(0.299, 0.587, 0.114));
 	water = clamp(mix(vec3(water_luma), water, 1.10), vec3(0.0), vec3(1.0));
 
-	// Fresnel sky reflection: strong at grazing angles, faint looking down.
-	// The blend is kept slightly below full so the Headland sea keeps its rich
-	// deep sapphire-teal colour instead of washing out to flat pale grey.
+	// --- Phase 21A: Schlick Fresnel + procedural sky/cloud reflection ----
+	// Real open water is nearly black looking straight down and turns into a
+	// mirror of the sky at grazing angles; this band gives the river and the
+	// sea that dramatic dark-teal-to-silver-blue swing instead of a flat sheet.
 	vec3 view_dir = normalize(CAMERA_POSITION_WORLD - v_world_pos);
-	float fresnel = pow(1.0 - clamp(dot(n, view_dir), 0.0, 1.0), fresnel_power);
-	fresnel = mix(0.04, 1.0, fresnel);
-	// Phase 14B: pull the sky reflection 62% toward a cool slate-teal before the
-	// Fresnel blend. Autumn's warm golden sky can no longer turn the river
-	// murky brown-grey, and the blue-green Nordic body contrasts against the
-	// warm orange autumn trees. The far-horizon melt below still uses the true
-	// sky colour so the waterline meets the sky exactly.
-	vec3 cool_sky = mix(sky_color.rgb, vec3(0.22, 0.42, 0.56), 0.62);
-	vec3 col = mix(water, cool_sky, fresnel * 0.28);
+	vec3 sun = normalize(sun_dir);
+	float ndv = clamp(dot(n, view_dir), 0.0, 1.0);
+	float fres = pow(1.0 - ndv, 4.2);
+	fres = mix(0.06, 0.54, fres);
+
+	// Reflected ray: what a mirror at this pixel would look at.
+	vec3 refl = reflect(-view_dir, n);
+	float rup = clamp(refl.y, 0.0, 1.0);
+
+	// Sky gradient along the reflected ray: the synced horizon colour at the
+	// bottom fading into a cool blue zenith, matching the sky shader's dome.
+	vec3 zenith_col = mix(sky_color.rgb, vec3(0.18, 0.36, 0.66), 0.58);
+	vec3 sky_refl = mix(sky_color.rgb, zenith_col, pow(rup, 0.55));
+
+	// Fast procedural cumulus reflection: the same domain-warped FBM deck as
+	// the sky shader, projected onto the reflected ray so the water mirrors
+	// real cream-gold sunlit cloudbanks above the castle instead of reading
+	// as dark flat teal.
+	vec2 r_uv = refl.xz / max(refl.y + 0.18, 0.12);
+	vec2 r_warp = vec2(
+		fbm2(r_uv * 0.42 + vec2(3.1, 1.7)),
+		fbm2(r_uv * 0.42 + vec2(7.7, 5.3))
+	) - 0.5;
+	float r_field = fbm2(r_uv * 0.68 + r_warp * 1.25);
+	float cloud_mask = smoothstep(0.52, 0.80, r_field);
+	cloud_mask *= smoothstep(0.02, 0.22, refl.y);
+	// Self-shadow sample toward the sun, so reflected clouds carry the same
+	// lit crowns and slate bellies as the ones in the sky.
+	vec2 sun_step = sun.xz * (0.16 + 0.30 * (1.0 - clamp(sun.y, 0.0, 1.0)));
+	float r_toward_sun = fbm2(r_uv * 0.68 + r_warp * 1.25 + sun_step);
+	float r_lit = smoothstep(0.86, 0.08, r_toward_sun);
+	vec3 r_lit_col = mix(vec3(1.06, 0.96, 0.84), sun_color * 0.95, 0.30);
+	vec3 r_shade_col = mix(zenith_col * 0.92, vec3(0.44, 0.47, 0.54), 0.55);
+	vec3 r_cloud_col = mix(r_shade_col, r_lit_col, r_lit);
+	sky_refl = mix(sky_refl, r_cloud_col, cloud_mask * 0.80);
+
+	// Soft golden sun-path shimmer: a wide warm wash of the sun's reflection
+	// lying across the ripples, plus a tighter core broken up by the swell.
+	float sun_path = pow(max(dot(refl, sun), 0.0), 40.0);
+	float sun_path_wide = pow(max(dot(refl, sun), 0.0), 6.0);
+	sky_refl += sun_color * (sun_path * 0.55 + sun_path_wide * 0.10);
+
+	// Deep teal troughs survive at steep view angles because Fresnel is tiny
+	// there; grazing pixels become a bright sky/cloud mirror.
+	vec3 col = mix(water, sky_refl, fres);
 
 	// Crisp sun glint: a tight Blinn-style highlight broken up by the fine
 	// ripple field so it reads as scattered sparkles rather than a blob.
-	vec3 sun = normalize(sun_dir);
 	// Subsurface teal-turquoise scatter on sunlit wave crests keeps the near
 	// water luminous rather than a flat opaque sheet.
 	float crest = smoothstep(-0.05, 0.45, h0);
 	float sun_face = clamp(dot(n, sun), 0.0, 1.0);
-	col += vec3(0.10, 0.32, 0.28) * (crest * sun_face * (1.0 - fresnel) * 0.20);
+	col += vec3(0.10, 0.32, 0.28) * (crest * sun_face * (1.0 - fres) * 0.20);
 	vec3 halfway = normalize(sun + view_dir);
 	float glint = pow(max(dot(n, halfway), 0.0), sun_glint_power);
 	float sparkle = 0.60 + 0.35 * smoothstep(-0.15, 0.65, s0);
-	glint *= sun_glint_strength * sparkle * (0.35 + 0.65 * fresnel);
+	glint *= sun_glint_strength * sparkle * (0.35 + 0.65 * fres);
 	// Hard-clamp the specular streak: the east river arm was blowing out to a
 	// chrome-white band in Plan view. 0.22 keeps a calm painterly sparkle with
 	// no diagonal rain-like glare streaks.
@@ -271,10 +312,20 @@ void fragment() {
 	// softer 0.26..0.72 ramp feathers the edge organically, melting the hard
 	// polygonal heightfield shoreline into a delicate lace.
 	foam *= smoothstep(0.26, 0.72, foam_noise);
-	foam = clamp(foam, 0.0, 1.0);
+	// Phase 21A: organic lacy wave rings wrapping the rocky shores. Slow
+	// concentric lapping bands keyed off the noisy depth, thresholded by the
+	// same warped field, so the foam reads as advancing wave fronts around the
+	// islands and the Bohus jetty rather than one solid white skirt. The band
+	// fades out by the outer foam ring, which keeps the far open ocean clean.
+	float ring = 0.5 + 0.5 * sin(d_noisy * 10.0 - t * 2.4 + foam_noise * 6.2);
+	ring = smoothstep(0.42, 0.96, ring);
+	ring *= 1.0 - smoothstep(
+		0.30, 1.0, d_noisy / max(foam_distance, 0.10)
+	);
+	foam = clamp(foam + ring * foam * 0.55, 0.0, 1.0);
 	// Clearly visible delicate lapping foam around both Bohus and Headland cliff
 	// shorelines, still capped below the sunlit stone so it never glows.
-	col = mix(col, foam_color.rgb * 0.92, foam * 0.48);
+	col = mix(col, foam_color.rgb * 0.92, foam * 0.54);
 
 	// Melt into the horizon: distant water converges on the exact sky horizon
 	// colour (main.gd keeps sky_color synced to it). The 420..960 m blend sits
@@ -295,7 +346,7 @@ void fragment() {
 	METALLIC = 0.0;
 	// Opaque by 0.35 depth so the stepped underwater terrain mesh edge never
 	// shows through the surface as a hard shelf line.
-	ALPHA = clamp(mix(0.74, 1.0, smoothstep(0.0, 0.35, max(depth_t, fresnel * 0.50))) + foam * 0.14, 0.0, 1.0);
+	ALPHA = clamp(mix(0.74, 1.0, smoothstep(0.0, 0.35, max(depth_t, fres * 0.50))) + foam * 0.14, 0.0, 1.0);
 	// Ambient light is disabled below (SDFGI cascade boundaries were painting a
 	// circular dark disc around Bagaholmen), so carry the body colour emissively.
 	EMISSION = col * 0.28;
