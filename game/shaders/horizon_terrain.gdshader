@@ -358,24 +358,29 @@ void fragment() {
 		);
 	}
 
-	// Phase 35A: exponential height-weighted aerial blue-mist perspective so
-	// the distant Bohus hills and ridges recede into layered atmospheric depth
-	// instead of terminating on a hard line against the sky.
+	// Phase 36A: aerial perspective confined to the far distance only. The old
+	// 240 m onset washed the mid-distance Swedish hills into pale beige/khaki
+	// "sand dune" tones; the fade now begins past 580 m so the mid-ground keeps
+	// 100% of its rich emerald/gold colour and only the far ridges recede.
 	float cam_dist = length(CAMERA_POSITION_WORLD - wp);
-	float aerial = 1.0 - exp(-max(cam_dist - 240.0, 0.0) * 0.00145);
+	float aerial = smoothstep(580.0, 1650.0, cam_dist);
+	aerial = pow(aerial, 1.15);
 	// Low valleys gather a little more mist than high exposed hill crests.
 	float h_weight = 1.0 - smoothstep(4.0, 48.0, wp.y) * 0.32;
 	float aerial_mix = clamp(aerial * h_weight, 0.0, 0.82);
-	// Season-driven mist palette: cool Nordic horizon blue-grey in Summer,
-	// slightly warmed in Autumn, bright winter-morning ice mist under snow.
-	vec3 aerial_summer = vec3(0.42, 0.54, 0.68);
-	vec3 aerial_autumn = mix(aerial_summer, vec3(0.56, 0.54, 0.52), autumn_warmth * 0.55);
-	vec3 aerial_winter = vec3(0.76, 0.82, 0.88);
+	// True linear cool Nordic atmospheric blue-slate (NOT bright beige): Summer
+	// blue-slate mist, a touch warmer/slate-grey in Autumn, bright ice-blue
+	// winter-morning haze under snow.
+	vec3 aerial_summer = vec3(0.14, 0.22, 0.34);
+	vec3 aerial_autumn = mix(aerial_summer, vec3(0.20, 0.22, 0.26), autumn_warmth * 0.55);
+	vec3 aerial_winter = vec3(0.50, 0.58, 0.68);
 	vec3 aerial_col = mix(aerial_autumn, aerial_winter, clamp(snow_cover, 0.0, 1.0));
-	albedo = mix(albedo, aerial_col, aerial_mix * 0.65);
+	// Gentle blend so the mid-distance fields stay fully saturated while the
+	// far back ridges melt into cool misty blue.
+	albedo = mix(albedo, aerial_col, aerial_mix * 0.55);
 	// Faint in-scattered light so far ridges genuinely dissolve into the mist
 	// rather than merely darkening toward it.
-	EMISSION = aerial_col * aerial_mix * 0.22;
+	EMISSION = aerial_col * aerial_mix * 0.14;
 
 	ALBEDO = albedo;
 

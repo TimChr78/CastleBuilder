@@ -188,11 +188,17 @@ void fragment() {
 	// Warm transmitted sunlight glowing through the fluffy leaf edges. Solid
 	// canopy lobes keep a much gentler ambient bounce. Snow-capped crowns dim
 	// the transmitted glow slightly so frost never glows like sunlit leaves.
+	// Phase 36A: golden-hour backlit translucency. The transmitted light is
+	// tinted with warm golden-green so sunlit crowns glow like real leaves held
+	// against a low evening sun, instead of glowing flat white-green. The
+	// scalar multipliers compensate for the tint's lower luminance so overall
+	// glow energy stays at the previous level.
+	const vec3 golden_backlight = vec3(0.42, 0.54, 0.20);
 	float backlight_scale = 1.0 - snow_cover * 0.35 * snow_crown;
 	if (use_leaf_cards) {
-		BACKLIGHT = ALBEDO * backlight_strength * backlight_scale;
+		BACKLIGHT = ALBEDO * golden_backlight * (backlight_strength * 2.6) * backlight_scale;
 	} else {
-		BACKLIGHT = ALBEDO * 0.14 * backlight_scale;
+		BACKLIGHT = ALBEDO * golden_backlight * 0.34 * backlight_scale;
 	}
 
 	// Leaf-cluster normal wobble: perturb the faceted lobe normal with the

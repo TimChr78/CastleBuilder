@@ -193,7 +193,8 @@ func rebuild(
 	_counts = {
 		"pines": 0, "birches": 0, "broadleaf": 0, "boulders": 0, "tufts": 0,
 		"grass_blades": 0, "cliff_slabs": 0, "ivy": 0, "shrubs": 0,
-		"wall_base_grass": 0, "wall_base_cobbles": 0, "root_tufts": 0
+		"wall_base_grass": 0, "wall_base_cobbles": 0, "root_tufts": 0,
+		"coastal_scrub": 0
 	}
 	_tree_spots.clear()
 	_tree_ground.clear()
@@ -250,6 +251,14 @@ func rebuild(
 	_build_tree_grid()
 	_scatter_boulders(verts, normals, zones, site_id, water_level, rock_rng)
 	_scatter_tufts(verts, normals, zones, castle_centre, site_id, water_level, tuft_rng)
+	# Phase 36B: the headland gains a dense wild coastal scrub/bracken/gorse
+	# carpet around the foreground mounds, ditch slopes and castle approaches.
+	if site_id == "coastal_headland":
+		var scrub_rng := RandomNumberGenerator.new()
+		scrub_rng.seed = _site_seed(site_id) + 173
+		_scatter_coastal_scrub(
+			verts, normals, zones, castle_centre, water_level, scrub_rng
+		)
 	_scatter_grass_carpet(
 		verts, normals, _build_grass_exclusion_zones(elements), site_id, water_level, grass_rng
 	)
@@ -728,6 +737,10 @@ func _scatter_tufts(
 		var spot := _jitter_position(rng, ground, 1.0)
 		if _is_excluded(Vector2(spot.x, spot.z), zones):
 			continue
+		# Phase 36B: leave the winding gatehouse footpath a clean 2.2 m corridor
+		# so the worn dirt track reads as a real walked line through the meadow.
+		if coastal and _coastal_footpath_distance(Vector2(spot.x, spot.z)) < 2.2:
+			continue
 		# Compact meadow tufts: never taller than ~0.45 m nor wider than
 		# ~0.35 m, so no tuft can read as a pale-green vertical card.
 		var scale := rng.randf_range(0.55, 0.90)
@@ -761,7 +774,9 @@ func _scatter_tufts(
 			var density := clampf(clump * 0.72 + drift * 0.28, 0.0, 1.0)
 			# Clearings stay genuinely clear; only a rare windswept stray tuft
 			# may seed the smooth open turf, which keeps the drifts organic.
-			if density < 0.42 and rng.randf() > 0.10:
+			# Phase 36B: with the higher budget the stands pack tighter into
+			# lush meadow drifts instead of thinning into an even dusting.
+			if density < 0.46 and rng.randf() > 0.08:
 				continue
 			# Stand cores grow tall and broad, drift margins stay low and tight,
 			# with a little per-tuft jitter so no two neighbours match.
@@ -789,6 +804,107 @@ func _scatter_tufts(
 		placed += 1
 	mm.visible_instance_count = placed
 	_counts["tufts"] = placed
+
+
+## Phase 36B: planar distance from `point` to the winding headland gatehouse
+## footpath centreline. The path runs from the castle forecourt (4, 0) out to
+## the meadow gate (26, 18), bowed by a sine so it reads as a natural desire
+## line. Sampled densely because callers only need an approximate clearance.
+func _coastal_footpath_distance(point: Vector2) -> float:
+	var a := Vector2(4.0, 0.0)
+	var b := Vector2(26.0, 18.0)
+	var best := INF
+	var steps := 48
+	for i in range(steps + 1):
+		var u := float(i) / float(steps)
+		var centre := a.lerp(b, u)
+		centre.y += sin(u * 4.2) * 2.4
+		best = minf(best, point.distance_squared_to(centre))
+	return sqrt(best)
+
+
+## Phase 36B: dense wild coastal scrub carpet across the headland. Low
+## bracken/gorse/heather cushions gather around the foreground mounds, ditch
+## slopes and castle approaches so the open Welsh lawn never reads as mown
+## parkland. Shadow casting is off so 240 extra bushes cannot pepper the turf
+## with heavy black blotches, and the winding gatehouse footpath stays clear.
+func _scatter_coastal_scrub(
+	verts: PackedVector3Array,
+	normals: PackedVector3Array,
+	zones: Array,
+	castle_centre: Variant,
+	water_level: float,
+	rng: RandomNumberGenerator
+) -> void:
+	if verts.is_empty() or normals.size() != verts.size() or _shrub_mesh == null:
+		return
+	var target := 240
+	var mm := _create_layer("CoastalScrub", _shrub_mesh, null, target, false).multimesh
+	var centre := Vector2.ZERO
+	if castle_centre is Vector2:
+		centre = castle_centre
+	var gorse_olive := Color(0.86, 0.98, 0.72)
+	var golden_bracken := Color(1.18, 1.06, 0.64)
+	var heather_green := Color(0.78, 0.92, 0.68)
+	var placed := 0
+	for _i in range(target * 160):
+		if placed >= target:
+			break
+		var index := rng.randi_range(0, verts.size() - 1)
+		var ground := verts[index]
+		var normal := normals[index]
+		# Low cushions can hug mound flanks and ditch slopes, but never a cliff.
+		if normal.y < 0.58:
+			continue
+		if ground.y < water_level + 1.2:
+			continue
+		var planar := Vector2(ground.x, ground.z)
+		var dist := planar.distance_to(centre)
+		# Keep the scrub in the readable castle approaches, not the far shore.
+		if dist < 8.0 or dist > 58.0:
+			continue
+		# Never crowd the winding gatehouse footpath: 2.4 m of turf stays bare.
+		if _coastal_footpath_distance(planar) < 2.4:
+			continue
+		if _is_excluded(planar, zones):
+			continue
+		var spot := _jitter_position(rng, ground, 1.4)
+		if _is_excluded(Vector2(spot.x, spot.z), zones):
+			continue
+		if _coastal_footpath_distance(Vector2(spot.x, spot.z)) < 2.4:
+			continue
+		# Organically clumped stands instead of a uniform polka-dot dusting.
+		if rng.randf() > _clump_density(spot, "coastal_headland", 7.3):
+			continue
+		# Low, wind-pruned coastal scrub: wide cushions, half the height.
+		var width := rng.randf_range(0.65, 1.55)
+		var height := rng.randf_range(0.45, 1.05)
+		var basis := Basis(Vector3.UP, rng.randf_range(0.0, TAU))
+		basis = basis.scaled(Vector3(
+			width * rng.randf_range(0.88, 1.16),
+			height,
+			width * rng.randf_range(0.88, 1.16)
+		))
+		mm.set_instance_transform(
+			placed, Transform3D(basis, spot - Vector3(0.0, 0.08, 0.0))
+		)
+		# Three-way coastal palette: deep gorse-olive, warm golden bracken and
+		# dark heather-green, softly blended so no two neighbours match.
+		var roll := rng.randf()
+		var tint: Color
+		if roll < 0.44:
+			tint = gorse_olive.lerp(golden_bracken, rng.randf() * 0.32)
+		elif roll < 0.78:
+			tint = golden_bracken.lerp(gorse_olive, rng.randf() * 0.55)
+		else:
+			tint = heather_green.lerp(gorse_olive, rng.randf() * 0.50)
+		var shade := rng.randf_range(0.90, 1.14)
+		mm.set_instance_color(
+			placed, Color(tint.r * shade, tint.g * shade, tint.b * shade)
+		)
+		placed += 1
+	mm.visible_instance_count = placed
+	_counts["coastal_scrub"] = placed
 
 
 ## Dense 3D meadow carpet: ~14,000 clumps of nine tapered 3D blades plus 1,400
@@ -1489,7 +1605,9 @@ func _boulder_target(site_id: String) -> int:
 func _tuft_target(site_id: String) -> int:
 	match site_id:
 		"coastal_headland":
-			return 500
+			# Phase 36B: the headland reads as a lived-in coastal pasture, so the
+			# meadow tufts almost double and gather into tighter lush drifts.
+			return 900
 		"lake_island":
 			return 620
 		"bohus_bagaholmen":
@@ -2349,7 +2467,7 @@ func _scatter_bohus_heath(
 	# Winding footpath centreline: the straight line from the south wall gate
 	# to the jetty, bowed gently by a sine so it reads as a worn desire line.
 	var path_a := Vector2(13.0, 24.0)
-	var path_b := Vector2(18.0, 43.0)
+	var path_b := Vector2(18.0, 44.0)
 	var path_dir := path_b - path_a
 	var path_len_sq := maxf(path_dir.length_squared(), 1e-6)
 	var path_perp := Vector2(-path_dir.y, path_dir.x).normalized()
@@ -2374,6 +2492,12 @@ func _scatter_bohus_heath(
 		var index := candidates[rng.randi_range(0, candidates.size() - 1)]
 		var ground := verts[index]
 		var planar := Vector2(ground.x, ground.z)
+		# Phase 36B: 1.8-2.4x larger lush coastal scrub so the juniper/heather
+		# cushions cascade down the crag and read at Hero distance instead of
+		# vanishing into tiny dots. The footpath check widens by the bush radius
+		# below so the enlarged shrubs still leave a clean 3.2 m corridor.
+		var scale := rng.randf_range(0.48, 0.92) * rng.randf_range(1.8, 2.4)
+		var path_clear := 1.6 + 0.65 * scale * 1.34
 		# Leave the ~3.2 m footpath bare; the sine bows its centreline so the
 		# clear band winds naturally instead of ruling a straight corridor.
 		var path_t := clampf(
@@ -2381,7 +2505,7 @@ func _scatter_bohus_heath(
 		)
 		var path_lateral := (planar - (path_a + path_dir * path_t)).dot(path_perp)
 		var path_bow := sin(path_t * PI * 1.5 + 0.35) * 0.85
-		if absf(path_lateral - path_bow) < 1.6:
+		if absf(path_lateral - path_bow) < path_clear:
 			continue
 		if _is_excluded(planar, zones):
 			continue
@@ -2395,10 +2519,9 @@ func _scatter_bohus_heath(
 			Vector2(spot.x, spot.z) - (path_a + path_dir * spot_t)
 		).dot(path_perp)
 		var spot_bow := sin(spot_t * PI * 1.5 + 0.35) * 0.85
-		if absf(spot_lateral - spot_bow) < 1.6:
+		if absf(spot_lateral - spot_bow) < path_clear:
 			continue
 		# Low, wide, wind-pruned heath cushions rather than tall bushes.
-		var scale := rng.randf_range(0.48, 0.92)
 		var basis := Basis(Vector3.UP, rng.randf_range(0.0, TAU))
 		basis = basis.scaled(Vector3(
 			scale * rng.randf_range(1.02, 1.34),
@@ -3768,17 +3891,20 @@ func _ensure_meshes() -> void:
 func _build_pine_mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	_add_cylinder(st, 0.0, 2.35, 0.24, 0.15, 7, PINE_TRUNK, PINE_TRUNK_LIGHT)
+	# Phase 36B: tall clear Scots-pine bole. The lowest bough tier now starts
+	# around a third of the tree's height, leaving the reddish-brown lower
+	# trunk genuinely visible instead of burying it in needles at the turf.
+	_add_cylinder(st, 0.0, 2.70, 0.26, 0.14, 7, PINE_TRUNK, PINE_TRUNK_LIGHT)
 	_add_branch(
-		st, Vector3(0.0, 1.75, 0.0), Vector3(0.62, 3.05, 0.28),
+		st, Vector3(0.0, 2.02, 0.0), Vector3(0.66, 3.15, 0.30),
 		0.09, 0.045, 5, PINE_TRUNK, PINE_TRUNK_LIGHT
 	)
 	_add_branch(
-		st, Vector3(0.0, 2.30, 0.0), Vector3(-0.58, 3.55, -0.30),
+		st, Vector3(0.0, 2.34, 0.0), Vector3(-0.60, 3.60, -0.32),
 		0.08, 0.040, 5, PINE_TRUNK, PINE_TRUNK_LIGHT
 	)
 	_add_branch(
-		st, Vector3(0.0, 3.05, 0.0), Vector3(0.32, 4.25, -0.46),
+		st, Vector3(0.0, 3.05, 0.0), Vector3(0.34, 4.30, -0.48),
 		0.07, 0.035, 5, PINE_TRUNK, PINE_TRUNK_LIGHT
 	)
 	var mesh := st.commit()
@@ -3786,48 +3912,52 @@ func _build_pine_mesh() -> ArrayMesh:
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 0x51F0
-	var crown_centre := Vector3(0.0, 3.85, 0.0)
+	# A slight crown offset plus a rising lean gives the conifer an asymmetric,
+	# wind-shaped poise instead of a perfectly vertical cone.
+	var crown_centre := Vector3(0.16, 3.95, -0.10)
+	var lean := Vector3(0.10, 0.0, -0.06)
 	# Inner foliage core: 20 small-to-medium cards hugging the trunk, pitched
 	# steeply rather than flat, so low-angle sunlight cannot slice through
 	# horizontal Venetian-blind gaps between tiers.
 	for i in range(20):
 		var t := float(i) / 19.0
-		var y := lerpf(1.25, 5.85, t)
-		var ring_radius := lerpf(0.62, 0.08, t)
+		var y := lerpf(2.30, 5.90, t)
+		var ring_radius := lerpf(0.58, 0.08, t)
 		var angle := rng.randf_range(0.0, TAU)
 		var centre := Vector3(cos(angle), 0.0, sin(angle)) * (
-			ring_radius * rng.randf_range(0.55, 1.0)
-		)
-		centre.y = y + rng.randf_range(-0.08, 0.08)
+			ring_radius * rng.randf_range(0.52, 1.0)
+		) + lean * t
+		centre.y = y + rng.randf_range(-0.09, 0.09)
 		var size := lerpf(1.75, 0.85, t)
 		var basis := Basis(Vector3.UP, angle + rng.randf_range(-0.5, 0.5))
 		basis = basis * Basis(Vector3.RIGHT, rng.randf_range(0.32, 0.68))
 		basis = basis * Basis(Vector3.BACK, rng.randf_range(0.0, TAU))
 		_add_leaf_card(
 			st, centre, size, basis, crown_centre,
-			PINE_DARK, PINE_LIGHT, 1.2, 6.2, rng.randf_range(0.90, 1.10)
+			PINE_DARK, PINE_LIGHT, 2.0, 6.2, rng.randf_range(0.90, 1.10)
 		)
-	# Outer drooping conical boughs: 56 cards overlapping continuously so the
-	# silhouette holds from every camera angle and the cast shadow is a solid
-	# organic evergreen mass with zero parallel comb stripes.
+	# Outer drooping conical boughs: 56 cards overlapping continuously. A
+	# low-frequency tier wobble and non-uniform bough sizes break the silhouette
+	# into irregular, layered, slightly asymmetric needle tiers.
 	for i in range(56):
 		var t := float(i) / 55.0
-		var y := lerpf(1.15, 6.25, t)
-		var ring_radius := lerpf(1.55, 0.12, pow(t, 0.90))
+		var y := lerpf(2.10, 6.25, t)
+		var tier_wobble := 0.86 + 0.18 * sin(t * 11.0 + 1.7)
+		var ring_radius := lerpf(1.55, 0.12, pow(t, 0.90)) * tier_wobble
 		var angle := rng.randf_range(0.0, TAU)
 		var centre := Vector3(cos(angle), 0.0, sin(angle)) * (
-			ring_radius * rng.randf_range(0.72, 1.0)
-		)
-		centre.y = y + rng.randf_range(-0.10, 0.10)
+			ring_radius * rng.randf_range(0.68, 1.02)
+		) + lean * t
+		centre.y = y + rng.randf_range(-0.12, 0.12)
 		var size := clampf(
-			lerpf(2.05, 1.05, t) * rng.randf_range(0.90, 1.08), 1.05, 2.05
+			lerpf(2.05, 1.05, t) * rng.randf_range(0.86, 1.10), 1.02, 2.08
 		)
 		var basis := Basis(Vector3.UP, angle + rng.randf_range(-0.6, 0.6))
 		basis = basis * Basis(Vector3.RIGHT, rng.randf_range(0.62, 1.08))
 		basis = basis * Basis(Vector3.BACK, rng.randf_range(0.0, TAU))
 		_add_leaf_card(
 			st, centre, size, basis, crown_centre,
-			PINE_DARK, PINE_LIGHT, 1.2, 6.2, rng.randf_range(0.90, 1.10)
+			PINE_DARK, PINE_LIGHT, 2.0, 6.3, rng.randf_range(0.90, 1.10)
 		)
 	st.commit(mesh)
 	return _finalize_tree_mesh(mesh, true)
@@ -3908,45 +4038,50 @@ func _build_broadleaf_mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	_add_cylinder(st, 0.0, 3.30, 0.28, 0.17, 7, BROADLEAF_BARK, BROADLEAF_BARK_LIGHT)
-	_add_branch(
-		st, Vector3(0.0, 2.30, 0.0), Vector3(1.02, 3.95, 0.34),
-		0.12, 0.060, 5, BROADLEAF_BARK, BROADLEAF_BARK_LIGHT
-	)
-	_add_branch(
-		st, Vector3(0.0, 2.55, 0.0), Vector3(-0.94, 4.15, -0.38),
-		0.11, 0.055, 5, BROADLEAF_BARK, BROADLEAF_BARK_LIGHT
-	)
-	_add_branch(
-		st, Vector3(0.0, 2.95, 0.0), Vector3(0.18, 4.45, -0.62),
-		0.09, 0.045, 5, BROADLEAF_BARK, BROADLEAF_BARK_LIGHT
-	)
+	# Phase 36B: four angled upper limbs diverge from the upper trunk (60-75%
+	# of its height), splitting the canopy into an open, multi-limbed oak/ash
+	# frame so the crown can never read as one central lollipop puff.
+	var upper_limbs: Array = [
+		[Vector3(0.0, 2.00, 0.0), Vector3(1.18, 3.95, 0.42), 0.125, 0.060],
+		[Vector3(0.0, 2.14, 0.0), Vector3(-1.10, 4.15, -0.48), 0.115, 0.055],
+		[Vector3(0.0, 2.30, 0.0), Vector3(0.34, 4.60, -0.82), 0.100, 0.050],
+		[Vector3(0.0, 2.48, 0.0), Vector3(-0.32, 4.35, 0.76), 0.090, 0.045],
+	]
+	for limb in upper_limbs:
+		_add_branch(
+			st, limb[0] as Vector3, limb[1] as Vector3, float(limb[2]), float(limb[3]),
+			5, BROADLEAF_BARK, BROADLEAF_BARK_LIGHT
+		)
 	var mesh := st.commit()
 
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 0x0A4C
-	var crown_centre := Vector3(0.0, 4.65, 0.0)
+	# Slightly off-centre crown so the whole silhouette leans a touch.
+	var crown_centre := Vector3(0.10, 4.75, -0.06)
+	# Six irregular leaf-card clusters at varied heights and radial offsets: the
+	# mass is deliberately ragged and asymmetric, with open sky between lobes.
 	var lobes: Array = [
-		[Vector3(0.0, 4.55, 0.0), 1.30],
-		[Vector3(1.12, 4.05, 0.34), 0.92],
-		[Vector3(-1.04, 4.20, -0.42), 0.96],
-		[Vector3(0.28, 5.35, -0.46), 0.84],
-		[Vector3(-0.42, 5.15, 0.56), 0.80],
-		[Vector3(0.72, 4.85, 0.62), 0.72],
+		[Vector3(0.0, 4.62, 0.02), 1.18],
+		[Vector3(1.48, 4.06, 0.40), 0.82],
+		[Vector3(-1.34, 4.42, -0.54), 0.86],
+		[Vector3(0.40, 5.52, -0.66), 0.72],
+		[Vector3(-0.70, 5.28, 0.72), 0.64],
+		[Vector3(0.98, 4.96, 0.74), 0.60],
 	]
-	for i in range(52):
+	for i in range(56):
 		var lobe: Array = lobes[i % lobes.size()]
 		var centre: Vector3 = lobe[0]
 		var radius: float = lobe[1]
 		centre += _random_in_unit_sphere(rng) * radius
-		var size := rng.randf_range(1.35, 2.05)
+		var size := rng.randf_range(1.15, 2.10)
 		var basis := Basis(Vector3.UP, rng.randf_range(0.0, TAU))
-		basis = basis * Basis(Vector3.RIGHT, rng.randf_range(-1.35, 1.35))
+		basis = basis * Basis(Vector3.RIGHT, rng.randf_range(-1.45, 1.45))
 		basis = basis * Basis(Vector3.BACK, rng.randf_range(0.0, TAU))
 		_add_leaf_card(
 			st, centre, size, basis, crown_centre,
 			BROADLEAF_LEAF_BOTTOM, BROADLEAF_LEAF_HIGHLIGHT,
-			3.2, 6.2, rng.randf_range(0.90, 1.10)
+			2.6, 6.6, rng.randf_range(0.88, 1.12)
 		)
 	st.commit(mesh)
 	return _finalize_tree_mesh(mesh, false)

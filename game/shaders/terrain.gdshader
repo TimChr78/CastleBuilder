@@ -560,6 +560,43 @@ void fragment() {
 		grass = mix(grass, autumn_meadow, autumn_warmth * 0.82 * autumn_shore);
 	}
 
+	// --- Phase 36A: Headland coastal heath & worn dirt footpath -----------
+	// Gated cleanly to the Headland site via its shore height so no other
+	// island ever grows these features.
+	bool is_headland = abs(shore_height + 0.3) < 0.05;
+	if (is_headland) {
+		// Richer wild coastal heath/bracken mottling: warm golden-bracken
+		// patches and deep heather-green pockets break the uniform green into
+		// living Swedish coastal heath. Two 3D fields at different scales so
+		// the patches read organic rather than as one repeating blob.
+		float heath_bracken = tri_noise(wp, n, 0.16, 2.5);
+		float heath_heather = tri_noise(wp, n, 0.37, 2.5);
+		float heath_gate = smoothstep(0.25, 0.65, grass_mask);
+		float bracken_patch = smoothstep(0.52, 0.84, heath_bracken) * heath_gate;
+		float heather_patch = smoothstep(0.54, 0.86, heath_heather) * heath_gate;
+		grass = mix(grass, vec3(0.24, 0.22, 0.09), bracken_patch * 0.34);
+		grass = mix(grass, vec3(0.07, 0.14, 0.05), heather_patch * 0.32);
+
+		// Worn sandy-ochre dirt track worn naturally from the gatehouse
+		// (vec2(4,0)) out across the foreground meadow/slope (vec2(26,18)),
+		// meandering as it goes instead of running dead straight.
+		float path_u = clamp((wp.x - 4.0) / 24.0, 0.0, 1.0);
+		vec2 path_pt = mix(vec2(4.0, 0.0), vec2(26.0, 18.0), path_u)
+			+ vec2(0.0, sin(path_u * 4.2) * 2.4);
+		// Ragged, natural verges: the centreline distance is perturbed by a
+		// 3D noise field so the track edge frays into the grass.
+		float pd = length(wp.xz - path_pt)
+			+ tri_noise(wp, n, 0.45, 2.5) * 1.1 - 0.55;
+		float path_mask = (1.0 - smoothstep(0.9, 2.6, pd))
+			* smoothstep(0.0, 0.12, path_u)
+			* (1.0 - smoothstep(0.88, 1.0, path_u))
+			* smoothstep(0.3, 0.7, grass_mask);
+		// Compacted warm sandy-ochre earth and gravel, mottled with grit.
+		vec3 path_earth = vec3(0.26, 0.20, 0.12)
+			* (0.85 + 0.30 * tri_noise(wp, n, 1.8, 2.5));
+		grass = mix(grass, path_earth, path_mask * 0.78);
+	}
+
 	vec3 albedo = grass;
 	albedo = mix(albedo, scree, clamp(scree_mask, 0.0, 1.0));
 	albedo = mix(albedo, bedrock, bedrock_mask);
