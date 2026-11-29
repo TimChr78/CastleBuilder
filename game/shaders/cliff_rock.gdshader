@@ -27,6 +27,10 @@ uniform vec4 rock_warm : source_color = vec4(0.45, 0.43, 0.39, 1.0);
 uniform vec4 moss_cap : source_color = vec4(0.24, 0.34, 0.16, 1.0);
 uniform vec4 lichen_color : source_color = vec4(0.44, 0.47, 0.36, 1.0);
 
+// Full visual seasons. Defaults keep Summer visuals unchanged.
+uniform vec3 season_grass_tint = vec3(1.0, 1.0, 1.0);
+uniform float snow_cover : hint_range(0.0, 1.0) = 0.0;
+
 // One world-space projection scale for every slab: 0.18 keeps the fracture
 // texture reading at metre scale across a 5 m outcrop.
 const float TRI_SCALE = 0.18;
@@ -126,7 +130,19 @@ void fragment() {
 	float top = smoothstep(0.55, 0.85, n.y);
 	float moss = top * smoothstep(0.34, 0.72, moss_field);
 	moss = clamp(moss, 0.0, 1.0);
-	albedo = mix(albedo, moss_cap.rgb * (0.86 + 0.28 * moss_field), moss);
+	albedo = mix(albedo, moss_cap.rgb * season_grass_tint * (0.86 + 0.28 * moss_field), moss);
+
+	// Winter snow on flat cliff ledges and slab tops, broken up by FBM so the
+	// crown of each outcrop catches a crisp sunlit dusting.
+	float snow_mask = 0.0;
+	if (snow_cover > 0.001) {
+		float snow_field = fbm2(wp.xz * 0.42 + vec2(13.0, 7.0));
+		float ledge = smoothstep(0.55, 0.85, n.y);
+		snow_mask = clamp(
+			ledge * smoothstep(0.30, 0.70, snow_field) * snow_cover, 0.0, 1.0
+		);
+		albedo = mix(albedo, vec3(0.86, 0.90, 0.95), snow_mask);
+	}
 
 	// Wet dark shoreline sheen: the lowest ~2.2 m of rock above the waterline
 	// darkens and glosses over as sea-lapped granite.
@@ -146,8 +162,10 @@ void fragment() {
 
 	float roughness = mix(0.86, 0.92, moss);
 	roughness = mix(roughness, 0.24, wet);
+	roughness = mix(roughness, 0.62, snow_mask);
 	ROUGHNESS = roughness;
 	SPECULAR = mix(0.28, 0.62, wet);
+	SPECULAR = mix(SPECULAR, 0.38, snow_mask);
 	METALLIC = 0.0;
 
 	// Crevice occlusion survives the direct-light pass so joints stay shadowed.

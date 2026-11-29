@@ -14,6 +14,11 @@
 shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
 
+// Full visual seasons. Default white tint + zero snow keeps Summer startup
+// visuals unchanged; Autumn/Spring retint the valley turf, Winter lays snow.
+uniform vec3 season_grass_tint = vec3(1.0, 1.0, 1.0);
+uniform float snow_cover : hint_range(0.0, 1.0) = 0.0;
+
 varying vec3 v_world_pos;
 varying vec3 v_world_normal;
 
@@ -104,6 +109,20 @@ void fragment() {
 	// Nordic olive-moss palette instead of flat saturated lime green.
 	float valley_luma = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
 	albedo = mix(albedo, vec3(valley_luma), 0.22);
+
+	// Seasonal grass tint (white in Summer, golden ochre in Autumn).
+	albedo *= season_grass_tint;
+
+	// Winter snow on upward-facing countryside, modulated by coarse FBM so the
+	// distant hills read as patchy snowfields rather than a flat white sheet.
+	if (snow_cover > 0.001) {
+		float snow_field = fbm2(wp.xz * 0.020 + vec2(11.0, 4.0));
+		float snow_up = smoothstep(0.45, 0.80, n.y);
+		float snow = clamp(
+			snow_up * smoothstep(0.28, 0.70, snow_field) * snow_cover, 0.0, 1.0
+		);
+		albedo = mix(albedo, vec3(0.84, 0.89, 0.94), snow);
+	}
 
 	ALBEDO = albedo;
 

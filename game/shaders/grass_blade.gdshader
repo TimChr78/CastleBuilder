@@ -18,6 +18,8 @@ uniform float wind_speed : hint_range(0.0, 5.0) = 1.6;
 uniform float fade_near = 75.0;
 uniform float fade_far = 135.0;
 uniform vec3 season_tint = vec3(1.0, 1.0, 1.0);
+// Winter rime on the blade tips. Summer default 0.0 keeps turf unchanged.
+uniform float snow_cover : hint_range(0.0, 1.0) = 0.0;
 
 void vertex() {
 	vec3 world_origin = MODEL_MATRIX[3].xyz;
@@ -57,6 +59,13 @@ void fragment() {
 	vec3 albedo = base * gradient;
 	albedo *= mix(vec3(1.0), vec3(1.06, 1.02, 0.92), smoothstep(0.45, 1.0, tip) * 0.5);
 	albedo *= season_tint;
+	// Winter frost rimes the upper blade toward pale snow. It strengthens
+	// toward the tip so the meadow floor stays warm beneath the frost line.
+	albedo = mix(
+		albedo,
+		vec3(0.82, 0.87, 0.92),
+		snow_cover * smoothstep(0.15, 0.85, tip) * 0.78
+	);
 	ALBEDO = clamp(albedo, vec3(0.0), vec3(1.0));
 
 	// Luminous sunlit grass glow.

@@ -39,6 +39,13 @@ uniform vec4 granite_dark_color : source_color = vec4(0.33, 0.36, 0.38, 1.0);
 uniform vec4 grass_tint : source_color = vec4(1.0, 1.0, 1.0, 1.0);
 uniform vec4 rock_tint : source_color = vec4(1.0, 1.0, 1.0, 1.0);
 
+// --- Full visual seasons -----------------------------------------------
+// Default white tint + zero snow keeps the Summer startup visuals unchanged.
+// Autumn warms the turf to golden ochre, Spring to a fresh mint; winter drives
+// snow_cover to lay crisp sunlit snow on upward-facing ground.
+uniform vec3 season_grass_tint = vec3(1.0, 1.0, 1.0);
+uniform float snow_cover : hint_range(0.0, 1.0) = 0.0;
+
 // World-space Y of the site's water level and the width of the damp band above
 // it. A non-positive band disables shoreline wetting entirely.
 uniform float shore_height = -1000.0;
@@ -277,6 +284,9 @@ void fragment() {
 	vec3 grass = mix(grass_lush.rgb, grass_dry.rgb, clamp(macro * 0.80 + elevation * 0.35, 0.0, 1.0));
 	grass *= 0.82 + 0.38 * detail;
 	grass *= grass_tint.rgb;
+	// Seasonal grass tint (white in Summer, golden ochre in Autumn, fresh mint
+	// in Spring). Multiplied before the painterly layers so every drift warms.
+	grass *= season_grass_tint;
 
 	// Lush painterly meadow: emerald hollows, sunlit warm-olive drifts and
 	// soft clover patches, all in warped XZ so no elevation contour bands
@@ -308,6 +318,17 @@ void fragment() {
 	float olive_field = fbm2(wp.xz * 0.19 + gwarp * 0.70 + vec2(31.0, 12.0));
 	float olive = smoothstep(0.48, 0.84, olive_field) * fp_med;
 	grass = mix(grass, grass * vec3(1.10, 1.03, 0.74), olive * 0.38);
+
+	// --- Broad two-hue macro meadow variation (~12-28 m spans) -----------
+	// Warm golden-olive dry drifts against cool emerald-moss hollows. This
+	// is the large tonal life that stops a whole meadow reading as one flat
+	// saturated green from hero or plan altitude.
+	float meadow_two = fbm2(wp.xz * 0.052 + gwarp * 0.35 + vec2(41.7, 6.3));
+	float meadow_two_vis = mix(0.5, meadow_two, fp_med);
+	float dry_hue = smoothstep(0.34, 0.72, meadow_two_vis);
+	grass = mix(grass, grass * vec3(1.16, 1.07, 0.74), dry_hue * 0.34);
+	float lush_hue = smoothstep(0.30, 0.68, 1.0 - meadow_two_vis);
+	grass = mix(grass, grass * vec3(0.82, 1.04, 0.88), lush_hue * 0.32);
 
 	// --- Multi-scale painterly meadow tonal depth -------------------------
 	// Very low-frequency fields that survive to the high plan view: broad
@@ -530,6 +551,23 @@ void fragment() {
 	crevice *= 1.0 - smoothstep(0.20, 0.60, grass_mask);
 	albedo *= 1.0 - crevice * 0.24;
 
+	// --- Full visual seasons: winter snow ---------------------------------
+	// Crisp sunlit snow on upward-facing ground above the shoreline, broken
+	// up by FBM so it never lays a flat white sheet over the whole meadow.
+	float snow_mask = 0.0;
+	if (snow_cover > 0.001) {
+		float snow_field =
+			fbm2(wp.xz * 0.26 + vec2(17.0, 5.0)) * 0.60
+			+ fbm2(wp.xz * 1.10 + vec2(3.0, 11.0)) * 0.40;
+		float snow_up = smoothstep(0.45, 0.80, n.y);
+		float snow_alt = smoothstep(shore_height + 0.4, shore_height + 2.0, wp.y);
+		snow_mask = clamp(
+			snow_up * snow_alt * smoothstep(0.30, 0.72, snow_field) * snow_cover,
+			0.0, 1.0
+		);
+		albedo = mix(albedo, vec3(0.86, 0.90, 0.95), snow_mask);
+	}
+
 	ALBEDO = albedo;
 
 	float base_roughness = mix(mix(0.95, 0.82, scree_mask), 0.72, bedrock_mask);
@@ -540,6 +578,11 @@ void fragment() {
 	ROUGHNESS = mix(mix(base_roughness, 0.40, wet * 0.75), 0.14, sheen);
 	ROUGHNESS = mix(ROUGHNESS, 0.55, submerged);
 	SPECULAR = mix(mix(0.25, 0.48, wet), 0.66, sheen);
+	// Crisp sunlit snow is smoother and more reflective than turf or rock.
+	if (snow_mask > 0.001) {
+		ROUGHNESS = mix(ROUGHNESS, 0.62, snow_mask);
+		SPECULAR = mix(SPECULAR, 0.38, snow_mask);
+	}
 	METALLIC = 0.0;
 
 	// Darken crevices through Godot's AO channel as well, so the occlusion

@@ -163,6 +163,7 @@ func rebuild(elements: Array, style_id: String, terrain_mesh: ArrayMesh = null) 
 	_add_architectural_windows(towers, keeps, elements)
 	_add_roof_dormers(towers, style_id)
 	_add_wall_buttresses(elements)
+	_add_keep_plinths(keeps, style_id, terrain_mesh, elements)
 	_add_courtyard_props(elements, towers, keeps, style_id, terrain_mesh)
 
 	_apply_visibility()
@@ -2061,6 +2062,114 @@ func _add_wall_buttresses(elements: Array) -> void:
 				root, cap_mesh, _coping_material, Vector3(0.0, rise, 0.17), "Cap", true
 			)
 			index += 1
+
+
+## Battered dressed-stone foundation plinth skirt beneath every non-Nordic keep
+## (Edwardian Welsh Headland, Baltic etc.). Opus noted the Headland keep looked
+## pasted onto the grass: a plinth +0.55 m wider than the footprint at its foot,
+## tapering inward over 2.0 m and sunk 1.6 m into the hillside, anchors it
+## massively into the terrain. Bohus keeps keep their granite footing untouched.
+## The Edwardian Headland showcase has no `keep` element (its great gatehouse
+## drums are the tallest mass), so when no keep exists the two largest towers
+## receive the same grounding skirt.
+func _add_keep_plinths(
+	keeps: Array,
+	style_id: String,
+	_terrain_mesh: ArrayMesh = null,
+	elements: Array = []
+) -> void:
+	if style_id == "nordic_granite":
+		return
+	var footprints: Array = keeps.duplicate()
+	if footprints.is_empty():
+		footprints = _plinth_fallback_footprints(elements)
+	for i in range(footprints.size()):
+		var keep: Dictionary = footprints[i]
+		var centre: Vector2 = keep["centre"]
+		var width := maxf(float(keep.get("width", 12.0)), 3.0)
+		var depth := maxf(float(keep.get("depth", 10.0)), 3.0)
+		var base_y := float(keep.get("base_y", 0.0))
+		var yaw := float(keep.get("yaw", 0.0))
+		var root := Node3D.new()
+		root.name = "KeepPlinth_%d" % i
+		root.position = Vector3(centre.x, base_y, centre.y)
+		root.rotation.y = yaw
+		add_child(root)
+		_detail_nodes.append(root)
+		_add_mesh_instance(
+			root,
+			_build_plinth_mesh(width, depth, 2.0, 1.6, 0.55),
+			_stone_material,
+			Vector3.ZERO,
+			"Plinth",
+			true
+		)
+
+
+## Largest non-Nordic tower/gatehouse footprints, used only when a showcase has
+## no explicit keep so the dominant mass still sits on a battered stone skirt.
+func _plinth_fallback_footprints(elements: Array) -> Array:
+	var towers: Array = []
+	for entry in elements:
+		if not (entry is Dictionary):
+			continue
+		var element: Dictionary = entry
+		if not str(element.get("kind", "")) in ["tower", "round_tower", "gatehouse"]:
+			continue
+		var centre: Variant = _element_centre(element)
+		if centre == null:
+			continue
+		var radius := maxf(float(element.get("radius", 3.0)), 1.5)
+		towers.append({
+			"centre": centre,
+			"base_y": float(element.get("base_y", 0.0)),
+			"width": radius * 2.0,
+			"depth": radius * 2.0,
+			"yaw": 0.0,
+			"height": float(element.get("height", 10.0)),
+		})
+	towers.sort_custom(
+		func(a: Dictionary, b: Dictionary) -> bool:
+			var a_mass := float(a.get("width", 0.0)) * float(a.get("height", 0.0))
+			var b_mass := float(b.get("width", 0.0)) * float(b.get("height", 0.0))
+			if not is_equal_approx(a_mass, b_mass):
+				return a_mass > b_mass
+			var a_centre: Vector2 = a.get("centre", Vector2.ZERO)
+			var b_centre: Vector2 = b.get("centre", Vector2.ZERO)
+			return a_centre.x * 31.0 + a_centre.y * 17.0 < b_centre.x * 31.0 + b_centre.y * 17.0
+	)
+	return towers.slice(0, mini(2, towers.size()))
+
+
+## Solid battered plinth frustum: `batter` wider at the sunk base than the keep
+## footprint, tapering back nearly flush at `height` above the keep's base.
+func _build_plinth_mesh(
+	width: float, depth: float, height: float, sink: float, batter: float
+) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var bottom_y := -maxf(sink, 0.0)
+	var top_y := maxf(height, 0.5)
+	var half_w_bottom := maxf(width, 0.5) * 0.5 + batter
+	var half_d_bottom := maxf(depth, 0.5) * 0.5 + batter
+	var half_w_top := maxf(width, 0.5) * 0.5 + 0.05
+	var half_d_top := maxf(depth, 0.5) * 0.5 + 0.05
+	var b0 := Vector3(-half_w_bottom, bottom_y, -half_d_bottom)
+	var b1 := Vector3(half_w_bottom, bottom_y, -half_d_bottom)
+	var b2 := Vector3(half_w_bottom, bottom_y, half_d_bottom)
+	var b3 := Vector3(-half_w_bottom, bottom_y, half_d_bottom)
+	var t0 := Vector3(-half_w_top, top_y, -half_d_top)
+	var t1 := Vector3(half_w_top, top_y, -half_d_top)
+	var t2 := Vector3(half_w_top, top_y, half_d_top)
+	var t3 := Vector3(-half_w_top, top_y, half_d_top)
+	var interior := Vector3(0.0, top_y * 0.25, 0.0)
+	_add_solid_quad(st, b0, b1, b2, b3, interior)
+	_add_solid_quad(st, t0, t1, t2, t3, interior)
+	_add_solid_quad(st, b0, b1, t1, t0, interior)
+	_add_solid_quad(st, b1, b2, t2, t1, interior)
+	_add_solid_quad(st, b2, b3, t3, t2, interior)
+	_add_solid_quad(st, b3, b0, t0, t3, interior)
+	return st.commit()
 
 
 ## Tapered stone buttress: a convex wedge whose front batter runs from

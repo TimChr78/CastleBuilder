@@ -16,6 +16,11 @@ signal exit_requested
 ## Opt-in diorama depth of field (miniature tilt-shift look). Off by default so
 ## the hero shots stay razor sharp unless the photographer asks for it.
 signal dof_toggled(enabled: bool)
+## Live visual season cycled by the photo-bar button. The host re-tints the
+## terrain, masonry, foliage and sky rig; nothing here touches the scene.
+signal season_changed(season_name: String)
+
+const SEASONS := ["summer", "autumn", "winter", "spring"]
 
 const DEFAULT_SUN_TIME := 16.5
 const MIN_SUN_TIME := 6.0
@@ -37,10 +42,12 @@ var _fov_slider: HSlider
 var _fov_label: Label
 var _capture_button: Button
 var _dof_toggle: CheckButton
+var _season_button: Button
 var _capture_status: Label
 var _last_capture_path := ""
 var _sun_time := DEFAULT_SUN_TIME
 var _fov := DEFAULT_FOV
+var _season := "summer"
 
 
 func _init() -> void:
@@ -66,8 +73,8 @@ func _build() -> void:
 	_bar = PanelContainer.new()
 	_bar.name = "PhotoBar"
 	_bar.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	_bar.offset_left = -360.0
-	_bar.offset_right = 360.0
+	_bar.offset_left = -415.0
+	_bar.offset_right = 415.0
 	_bar.offset_top = -78.0
 	_bar.offset_bottom = -18.0
 	_bar.grow_horizontal = Control.GROW_DIRECTION_BOTH
@@ -110,6 +117,16 @@ func _build() -> void:
 	_dof_toggle.focus_mode = Control.FOCUS_NONE
 	_dof_toggle.toggled.connect(_on_dof_toggled)
 	row.add_child(_dof_toggle)
+
+	# Compact live season switcher: one tap cycles the diorama through summer,
+	# autumn, winter and spring. The host owns every shader and lighting change.
+	_season_button = Button.new()
+	_season_button.text = "Summer"
+	_season_button.tooltip_text = "Cycle the diorama season"
+	_season_button.focus_mode = Control.FOCUS_NONE
+	_season_button.custom_minimum_size = Vector2(76.0, 0.0)
+	_season_button.pressed.connect(_on_season_pressed)
+	row.add_child(_season_button)
 
 	_capture_button = Button.new()
 	_capture_button.text = "Capture PNG"
@@ -213,6 +230,21 @@ func is_dof_enabled() -> bool:
 	return _dof_toggle != null and _dof_toggle.button_pressed
 
 
+## Sync the season button without emitting (host-driven, e.g. a Commission
+## season change or a scene reload).
+func set_season(season_name: String) -> void:
+	var season := season_name.to_lower()
+	if not SEASONS.has(season):
+		season = "summer"
+	_season = season
+	if _season_button != null:
+		_season_button.text = season.capitalize()
+
+
+func get_season() -> String:
+	return _season
+
+
 ## Save one clean PNG of the current viewport. The photo bar is hidden for the
 ## frame that is read, and restored afterwards. Returns the path, or "" when the
 ## viewport cannot be captured (e.g. headless).
@@ -255,6 +287,14 @@ func _on_capture_pressed() -> void:
 
 func _on_dof_toggled(pressed: bool) -> void:
 	dof_toggled.emit(pressed)
+
+
+func _on_season_pressed() -> void:
+	var index := SEASONS.find(_season)
+	_season = SEASONS[(index + 1) % SEASONS.size()]
+	if _season_button != null:
+		_season_button.text = _season.capitalize()
+	season_changed.emit(_season)
 
 
 func _apply_sun_to_host() -> void:

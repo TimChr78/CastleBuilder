@@ -48,6 +48,8 @@ uniform sampler2D leaf_alpha_tex : source_color, repeat_disable, filter_linear_m
 uniform float alpha_scissor : hint_range(0.1, 0.9) = 0.42;
 uniform vec3 season_tint = vec3(1.0, 1.0, 1.0);
 uniform float backlight_strength : hint_range(0.0, 1.0) = 0.36;
+// Winter snow dusting on upward-facing canopy crowns. Summer default 0.0.
+uniform float snow_cover : hint_range(0.0, 1.0) = 0.0;
 
 varying vec3 v_world_pos;
 varying vec3 v_world_normal;
@@ -165,6 +167,18 @@ void fragment() {
 		albedo *= leaf.rgb;
 	}
 	albedo *= season_tint;
+	// Winter frost dusts upward-facing canopy crowns with crisp sunlit snow,
+	// exactly like Tiny Glade's frosted crowns. FBM breaks the snow into soft
+	// clumps so a crown never reads as a pasted white cap.
+	float snow_crown = 0.0;
+	if (snow_cover > 0.001) {
+		float snow_field = fbm3(wp * 1.6 + vec3(5.0, 11.0, 3.0));
+		snow_crown = smoothstep(0.20, 0.72, wn.y);
+		float snow = clamp(
+			snow_crown * snow_cover * (0.55 + 0.45 * snow_field), 0.0, 0.92
+		);
+		albedo = mix(albedo, vec3(0.88, 0.92, 0.96), snow);
+	}
 	ALBEDO = clamp(albedo, vec3(0.0), vec3(1.0));
 
 	ROUGHNESS = foliage_roughness;
@@ -172,11 +186,13 @@ void fragment() {
 	METALLIC = 0.0;
 
 	// Warm transmitted sunlight glowing through the fluffy leaf edges. Solid
-	// canopy lobes keep a much gentler ambient bounce.
+	// canopy lobes keep a much gentler ambient bounce. Snow-capped crowns dim
+	// the transmitted glow slightly so frost never glows like sunlit leaves.
+	float backlight_scale = 1.0 - snow_cover * 0.35 * snow_crown;
 	if (use_leaf_cards) {
-		BACKLIGHT = ALBEDO * backlight_strength;
+		BACKLIGHT = ALBEDO * backlight_strength * backlight_scale;
 	} else {
-		BACKLIGHT = ALBEDO * 0.14;
+		BACKLIGHT = ALBEDO * 0.14 * backlight_scale;
 	}
 
 	// Leaf-cluster normal wobble: perturb the faceted lobe normal with the

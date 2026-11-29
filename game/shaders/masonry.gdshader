@@ -245,6 +245,29 @@ vec3 weathered_stone(vec3 albedo, vec3 wp, vec3 wn, float fresh_lift, out float 
 		mossy_earth,
 		ground_band * damp * 0.42 * weather
 	);
+	// --- Height-based weathering gradient ------------------------------
+	// Centuries-old masonry reads as a vertical gradient: a damp, mossy,
+	// near-black base (0.0..2.0 m above the wet base) easing smoothly into
+	// subtly sun-bleached, pale-lichen-speckled stone toward the upper wall
+	// (above_base > 5.0 m). Without this the wall looks like a freshly
+	// extruded slab; with it, every tower drum carries real age.
+	float damp_base = 1.0 - smoothstep(0.0, 2.0, above_base);
+	albedo = mix(
+		albedo,
+		albedo * vec3(0.80, 0.845, 0.79),
+		damp_base * 0.34 * weather
+	);
+	float bleached = smoothstep(2.0, 5.0, above_base);
+	albedo = mix(
+		albedo,
+		albedo * vec3(1.055, 1.045, 1.020) + vec3(0.020, 0.018, 0.014),
+		bleached * 0.55 * weather
+	);
+	// Pale lichen speckle gathers on the sunlit upper courses, never a flat
+	// pasted band: the FBM field breaks it into organic colonies.
+	float lichen_field = fbm3(wp * 1.7 + vec3(21.3, 6.1, 3.7));
+	float pale_lichen = smoothstep(0.62, 0.80, lichen_field) * bleached * weather;
+	albedo = mix(albedo, vec3(0.66, 0.68, 0.60), pale_lichen * 0.26);
 	// Strong 0.0-2.0 m ground-contact AO band so walls sit with weighty contact
 	// shadow on the terrain, not floating above it.
 	contact_ao = mix(0.54, 1.0, smoothstep(0.0, 2.0, above_base));
@@ -294,13 +317,13 @@ vec3 palette_mortar() {
 }
 
 // --- Hardware-mipmapped ashlar sampling (Loop 16B) --------------------
-// Isotropic triplanar world-space UVs at 7.5 m wide x 5.0 m tall: massive
-// authentic 1700s Bohuslän granite ashlar (~0.83 m tall x ~2.1 m wide blocks)
+// Isotropic triplanar world-space UVs at 10.5 m wide x 7.0 m tall: massive
+// authentic 1700s Bohuslän granite ashlar (~1.17 m tall x ~2.9 m wide blocks)
 // instead of small modern bricks. The same on-surface scale is used by every
 // projection, so straight walls, oblique facets and curved tower drums are
 // all 100% stretch-free with no seam, and the anisotropic mip chain kills
 // screen-door aliasing at every distance (including grazing rear walls).
-const vec2 ASHLAR_TEX_SCALE = vec2(1.0 / 7.5, 1.0 / 5.0);
+const vec2 ASHLAR_TEX_SCALE = vec2(1.0 / 10.5, 1.0 / 7.0);
 
 vec3 ashlar_triplanar_weights(vec3 wn) {
 	vec3 w = pow(abs(wn), vec3(6.0));
@@ -588,7 +611,12 @@ void fragment() {
 			// A = subtle mineral grain (damped so blocks never read like fabric).
 			vec4 d = triplanar_ashlar_detail(wp, wn);
 			float wall_mask = 1.0 - smoothstep(0.65, 0.85, abs(wn.y));
-			albedo = mix(albedo, palette_mortar() * (0.88 + 0.24 * d.b), (1.0 - d.g) * 0.58 * wall_mask);
+			// Fade mortar contrast with camera distance so hero-distance curtain
+			// walls read as smooth, cohesive weathered stone with zero moiré.
+			float mortar_dist_fade = 1.0 - smoothstep(
+				32.0, 78.0, length(wp - CAMERA_POSITION_WORLD)
+			);
+			albedo = mix(albedo, palette_mortar() * (0.88 + 0.24 * d.b), (1.0 - d.g) * mortar_dist_fade * 0.58 * wall_mask);
 			albedo *= 1.0 + (d.b - 0.5) * 0.24 * mix(0.35, 1.0, wall_mask);
 			albedo *= mix(1.0, 0.94 + 0.12 * d.a, 0.40);
 		}
@@ -807,7 +835,12 @@ void fragment() {
 		// A = subtle mineral grain (damped so blocks never read like fabric).
 		vec4 d = triplanar_ashlar_detail(wp, wn);
 		float wall_mask = 1.0 - smoothstep(0.65, 0.85, abs(wn.y));
-		albedo = mix(albedo, palette_mortar() * (0.88 + 0.24 * d.b), (1.0 - d.g) * 0.58 * wall_mask);
+		// Fade mortar contrast with camera distance so hero-distance curtain
+		// walls read as smooth, cohesive weathered stone with zero moiré.
+		float mortar_dist_fade = 1.0 - smoothstep(
+			32.0, 78.0, length(wp - CAMERA_POSITION_WORLD)
+		);
+		albedo = mix(albedo, palette_mortar() * (0.88 + 0.24 * d.b), (1.0 - d.g) * mortar_dist_fade * 0.58 * wall_mask);
 		albedo *= 1.0 + (d.b - 0.5) * 0.24 * mix(0.35, 1.0, wall_mask);
 		albedo *= mix(1.0, 0.94 + 0.12 * d.a, 0.40);
 	}

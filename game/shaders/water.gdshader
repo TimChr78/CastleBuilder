@@ -32,7 +32,7 @@ uniform float ripple_strength = 0.30;
 // deep colour fully takes over; `foam_distance` is the shallow band that
 // carries the shore foam.
 uniform float deep_distance = 4.2;
-uniform float foam_distance = 0.45;
+uniform float foam_distance = 0.72;
 uniform float fresnel_power = 4.2;
 uniform float min_alpha = 0.62;
 uniform float max_alpha = 0.94;
@@ -127,9 +127,21 @@ void fragment() {
 	float step_m = 0.35;
 	vec2 swell_p = p_flow * 0.22 + flow * 0.35;
 	vec2 chop_p = p_flow * 0.65 - flow * 0.60;
-	float h0 = water_swell(swell_p, t);
-	float hx = water_swell(swell_p + vec2(step_m * 0.22, 0.0), t);
-	float hz = water_swell(swell_p + vec2(0.0, step_m * 0.22), t);
+	// Second swell octave rotated 37° at a different spatial scale, blended
+	// 50/50 with the primary field. Two incommensurate rotated lattices mean
+	// neither Plan nor Hero view can resolve the caustic/swell tiling into a
+	// repeating pattern.
+	mat2 swell_rot = mat2(vec2(0.80, -0.60), vec2(0.60, 0.80));
+	vec2 swell_p2 = swell_rot * p_flow * 0.145 + flow * 0.12;
+	float h0a = water_swell(swell_p, t);
+	float hxa = water_swell(swell_p + vec2(step_m * 0.22, 0.0), t);
+	float hza = water_swell(swell_p + vec2(0.0, step_m * 0.22), t);
+	float h0b = water_swell(swell_p2, t);
+	float hxb = water_swell(swell_p2 + vec2(step_m * 0.145, 0.0), t);
+	float hzb = water_swell(swell_p2 + vec2(0.0, step_m * 0.145), t);
+	float h0 = mix(h0a, h0b, 0.5);
+	float hx = mix(hxa, hxb, 0.5);
+	float hz = mix(hza, hzb, 0.5);
 	float s0 = ripple_field(chop_p, t * 1.7);
 	float sx = ripple_field(chop_p + vec2(0.09 * 0.65, 0.0), t * 1.7);
 	float sz = ripple_field(chop_p + vec2(0.0, 0.09 * 0.65), t * 1.7);
@@ -219,6 +231,9 @@ void fragment() {
 	float glint = pow(max(dot(n, halfway), 0.0), sun_glint_power);
 	float sparkle = 0.55 + 0.75 * smoothstep(-0.15, 0.65, s0);
 	glint *= sun_glint_strength * sparkle * (0.35 + 0.65 * fresnel);
+	// Hard-clamp the specular streak: the east river arm was blowing out to a
+	// chrome-white band in Plan view. 0.35 keeps a crisp sun sparkle.
+	glint = clamp(glint, 0.0, 0.35);
 	// Calm overhead plan-view specular so the river never flashes chrome/ice
 	// when viewed nearly straight down, while keeping hero/headland waves crisp.
 	float top_down = smoothstep(0.55, 0.92, abs(view_dir.y));
@@ -240,12 +255,14 @@ void fragment() {
 	float foam_fine = fbm2(p_flow * 4.6 + foam_warp * 0.50 + vec2(-t * 1.1, t * 0.9));
 	foam_noise = mix(foam_noise, foam_fine, 0.32);
 	foam_noise = mix(0.5, foam_noise, 0.85);
-	// Hard noise gate: below ~0.52 there is no foam, so the band breaks into
-	// scattered wisps instead of tracing the whole coastline in white.
-	foam *= smoothstep(0.52, 0.84, foam_noise);
+	// Hard noise gate: below ~0.32 there is no foam, so the band breaks into
+	// scattered wisps instead of tracing the whole coastline in white. The
+	// softer 0.32..0.78 ramp feathers the edge organically, melting the hard
+	// polygonal heightfield shoreline into a delicate lace.
+	foam *= smoothstep(0.32, 0.78, foam_noise);
 	foam = clamp(foam, 0.0, 1.0);
 	// Capped well below the sunlit stone so the foam never glows.
-	col = mix(col, foam_color.rgb * 0.92, foam * 0.24);
+	col = mix(col, foam_color.rgb * 0.92, foam * 0.26);
 
 	// Melt into the horizon: distant water converges on the exact sky horizon
 	// colour (main.gd keeps sky_color synced to it). The 420..960 m blend sits
@@ -261,8 +278,8 @@ void fragment() {
 	ALBEDO = col;
 	ROUGHNESS = mix(0.20, 0.36, depth_t);
 	ROUGHNESS = mix(ROUGHNESS, 0.14, clamp(glint, 0.0, 0.70));
-	ROUGHNESS = mix(ROUGHNESS, 0.68, top_down * 0.88);
-	SPECULAR = mix(0.38, 0.12, top_down);
+	ROUGHNESS = mix(ROUGHNESS, 0.85, top_down * 0.96);
+	SPECULAR = mix(0.32, 0.03, top_down);
 	METALLIC = 0.0;
 	ALPHA = clamp(mix(min_alpha, max_alpha, max(depth_t, fresnel)) + foam * 0.10, 0.0, 0.96);
 

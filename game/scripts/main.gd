@@ -116,6 +116,13 @@ var _camera_attributes: CameraAttributesPractical
 var _dof_active := false
 ## Water height of the active site, reused when rebuilding procedural props.
 var _water_level := 0.0
+## Live visual season for the diorama ("summer" default). Driven by the
+## photo-bar season button and by Commission season changes; it re-tints the
+## terrain, masonry, foliage and sky rig without rebuilding any geometry.
+var _visual_season := "summer"
+## Last hour handed to `_apply_sun_time`; replayed so a season change can regrade
+## the whole lighting rig without inventing a new sun position.
+var _sun_hour := 15.4
 ## Cached procedural texture set (ashlar, meadow, cliff and the foliage
 ## leaf-cluster / pine-bough atlases) shared by the masonry, terrain and
 ## environment-prop materials.
@@ -685,6 +692,7 @@ func _setup_sun() -> void:
 func _apply_sun_time(hour: float) -> void:
 	if _sun == null:
 		return
+	_sun_hour = clampf(hour, 6.0, 20.5)
 	var t := clampf((hour - 6.0) / 14.5, 0.0, 1.0)
 	# A low, fast-setting arc: high and steady around noon, dropping to a warm
 	# horizon at dawn and dusk. The 1.8 exponent lifts the whole afternoon:
@@ -721,6 +729,15 @@ func _apply_sun_time(hour: float) -> void:
 	var top_color := Color(0.20, 0.34, 0.62).lerp(
 		Color(0.22, 0.40, 0.70), high_noon
 	)
+	# Seasonal grading rides on top of the hour palette so the time-of-day
+	# slider stays authoritative: autumn warms the key and horizon to copper,
+	# winter cools everything to crisp slate-blue, spring brightens the sky.
+	var graded := _season_grade_colors(sun_color, horizon, top_color)
+	sun_color = graded[0]
+	horizon = graded[1]
+	top_color = graded[2]
+	_sun.light_color = sun_color
+	_sun.light_energy *= _season_energy_scale()
 	if _sky_shader_material != null:
 		# Painterly cumulus sky: drive its zenith, horizon and sun tints in
 		# lockstep with the fog, so horizon == fog == water sky at every hour.
@@ -772,6 +789,85 @@ func _apply_sun_time(hour: float) -> void:
 			_water_material.set_shader_parameter("sun_dir", sun_dir)
 			_water_material.set_shader_parameter("sun_color", sun_color)
 			_water_material.set_shader_parameter("sky_color", horizon)
+
+
+## Live visual season (Phase 7B). Tints every shared shader and the procedural
+## environment in place — terrain, masonry, cutaway, foliage/grass/cliff layers
+## and the sun/sky/water mood — without rebuilding a single mesh. Safe to call
+## repeatedly and before the first scene rebuild (null material guards).
+func _apply_visual_season(season_name: String) -> void:
+	var season := season_name.to_lower()
+	if not season in ["summer", "autumn", "winter", "spring"]:
+		season = "summer"
+	_visual_season = season
+
+	var grass_tint := Vector3(1.0, 1.0, 1.0)
+	var snow_cover := 0.0
+	var winter_frost := 0.0
+	match season:
+		"autumn":
+			# Tiny Glade golden-copper autumn meadow.
+			grass_tint = Vector3(1.16, 0.92, 0.58)
+		"winter":
+			# Snow-diorama winter: cold bleached turf under thick snow.
+			grass_tint = Vector3(0.82, 0.88, 0.92)
+			snow_cover = 0.88
+			winter_frost = 0.85
+		"spring":
+			grass_tint = Vector3(0.95, 1.09, 0.88)
+	for material in [_terrain_material, _masonry_material, _cutaway_material]:
+		if material == null:
+			continue
+		var shader_material := material as ShaderMaterial
+		if shader_material == null:
+			continue
+		shader_material.set_shader_parameter("season_grass_tint", grass_tint)
+		shader_material.set_shader_parameter("snow_cover", snow_cover)
+		shader_material.set_shader_parameter("winter_frost", winter_frost)
+
+	# Scatter layers (canopies, grass, ivy, cliffs, horizon) own their tint.
+	if _environment_props != null and _environment_props.has_method("set_season"):
+		_environment_props.call("set_season", season)
+
+	# Keep the photo-bar button label in sync when the Commission season drives
+	# the change and when the host adopts a season at startup.
+	if _photo_mode != null and _photo_mode.has_method("set_season"):
+		_photo_mode.call("set_season", season)
+
+	# Regrade the sun/sky/water mood around the current hour.
+	_apply_sun_time(_sun_hour)
+
+
+## Season grading for the hour's base sun/horizon/zenith palette. Returns
+## [sun_color, horizon, top_color]; the hour formula stays the source of truth
+## so the time-of-day slider and the season always compose cleanly.
+func _season_grade_colors(
+	sun_color: Color, horizon: Color, top_color: Color
+) -> Array:
+	match _visual_season:
+		"autumn":
+			sun_color = sun_color.lerp(Color(1.0, 0.74, 0.44), 0.28)
+			horizon = horizon.lerp(Color(0.90, 0.76, 0.58), 0.35)
+			top_color = top_color.lerp(Color(0.24, 0.36, 0.56), 0.18)
+		"winter":
+			sun_color = sun_color.lerp(Color(0.86, 0.92, 1.0), 0.42)
+			horizon = horizon.lerp(Color(0.80, 0.86, 0.93), 0.55)
+			top_color = top_color.lerp(Color(0.30, 0.42, 0.62), 0.40)
+		"spring":
+			sun_color = sun_color.lerp(Color(1.0, 0.96, 0.82), 0.20)
+			horizon = horizon.lerp(Color(0.76, 0.84, 0.86), 0.25)
+	return [sun_color, horizon, top_color]
+
+
+## Slight key-light intensity trim per season: winter sun is softer and colder,
+## spring is a touch brighter and fresher, autumn/summer keep the hero exposure.
+func _season_energy_scale() -> float:
+	match _visual_season:
+		"winter":
+			return 0.90
+		"spring":
+			return 1.02
+	return 1.0
 
 
 ## Hold the per-site Forward+ shadow rig. The orbit camera used to retune the
@@ -936,6 +1032,7 @@ func _setup_photo_mode() -> void:
 	_photo_mode.connect("capture_requested", Callable(self, "_on_photo_capture_requested"))
 	_photo_mode.connect("exit_requested", Callable(self, "_on_photo_exit_requested"))
 	_photo_mode.connect("dof_toggled", Callable(self, "_on_photo_dof_toggled"))
+	_photo_mode.connect("season_changed", Callable(self, "_apply_visual_season"))
 	if _camera != null:
 		_default_fov = _camera.fov
 
@@ -1473,10 +1570,17 @@ func _refresh_commission_panel() -> void:
 func _apply_commission_season(state: Dictionary) -> void:
 	var commission: Variant = state.get("commission", {})
 	var frost := false
+	var season_name := ""
 	if commission is Dictionary:
 		frost = bool((commission as Dictionary).get("frost_active", false))
+		season_name = str((commission as Dictionary).get("season", "")).to_lower()
 	_winter_frost = frost
-	_set_masonry_parameter("winter_frost", 1.0 if frost else 0.0)
+	if season_name in ["summer", "autumn", "winter", "spring"]:
+		# Commission seasons drive the same live visual season as the photo-bar
+		# switcher, so the turf, foliage, masonry frost and sky mood all agree.
+		_apply_visual_season(season_name)
+	else:
+		_set_masonry_parameter("winter_frost", 1.0 if frost else 0.0)
 
 
 func _on_hud_commissions_requested() -> void:
