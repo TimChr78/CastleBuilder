@@ -748,51 +748,37 @@ void fragment() {
 	// Phase 34A: broaden the band down to near-flat slopes so Bohus's gently
 	// tilted south-east rubble apron above the jetty greens over too.
 	float crag_band = smoothstep(0.02, 0.14, slope) * (1.0 - smoothstep(0.72, 0.80, slope));
-	// Keep the shoreline rock dark and bare: the living crag turf only starts
-	// a couple of metres above the site's water level. Phase 33A widens the
-	// band down toward the shore so the whole south apron greened over.
-	crag_band *= smoothstep(shore_height + 1.2, shore_height + 2.4, wp.y);
+	// Organic noisy transition above the waterline so there is no ruler-straight band.
+	float shore_jitter = (fbm2(wp.xz * 0.28 + vec2(3.1, 7.9)) - 0.5) * 1.1;
+	crag_band *= smoothstep(shore_height + 0.5 + shore_jitter, shore_height + 2.0 + shore_jitter, wp.y);
 	if (crag_band > 0.001) {
-		float crag_weave = fbm2(wp.xz * 0.14 + vec2(4.1, 8.7));
-		float crag_soil = fbm2(wp.xz * 0.42 + vec2(9.7, 3.4));
-		// Blend the broad drift with the finer soil field so the turf reads as
-		// irregular organic patches rather than a smooth gradient wash.
-		float crag_field = crag_weave * 0.68 + crag_soil * 0.32;
-		// Phase 33A: lower patch threshold plus a gentler cover ramp lets the
-		// crag field itself read as a winding organic path of bare earth
-		// threading between broad mossy heath, instead of huge bald patches.
-		// Phase 34A: let the patch field run where the bedrock mask is only
-		// moderate, so the scree aprons are covered too, not just bare bedrock.
-		float crag_patch = smoothstep(0.16, 0.50, crag_field) * crag_band * max(bedrock_mask, scree_mask * 0.85);
-		// Rich Nordic moss-green against warm earthy heather rather than the old
-		// near-charcoal moss tone, so the crag ground reads unmistakably green.
-		// Phase 32A: slightly brighter, broader moss cover so the band between
-		// Bohus's curtain wall and the shore reads as lush Nordic moss/heath
-		// weaving around granite outcrops rather than bare dark dirt.
-		vec3 crag_moss = grass_lush.rgb * 1.04;
-		vec3 crag_heather = mix(grass_dry.rgb * 0.78, heather_color.rgb, 0.5);
-		vec3 crag_turf = mix(crag_moss, crag_heather, smoothstep(0.30, 0.82, crag_soil));
-		crag_turf *= 0.88 + 0.24 * crag_weave;
-		// Autumn turns these pockets into warm olive-umber stubble.
-		crag_turf = mix(crag_turf, vec3(0.16, 0.13, 0.06), autumn_warmth * 0.60);
-		// Phase 34A: richer, broader cover so mossy heath & heather weave across
-		// the entire south apron down to the shoreline rock.
-		float crag_cover = smoothstep(0.10, 0.42, crag_patch) * 0.94;
+		float crag_weave = fbm2(wp.xz * 0.18 + vec2(4.1, 8.7));
+		float crag_soil = fbm2(wp.xz * 0.48 + vec2(9.7, 3.4));
+		float crag_grit = fbm2(wp.xz * 1.90 + vec2(2.3, 11.4));
+		float crag_field = crag_weave * 0.62 + crag_soil * 0.38;
+		float crag_patch = smoothstep(0.22, 0.58, crag_field) * crag_band * max(bedrock_mask, scree_mask * 0.85);
+		// Deep forest moss & dark earthy peat-heather matching Nordic crag references.
+		vec3 crag_moss = grass_lush.rgb * 0.44 * season_grass_tint;
+		vec3 crag_earth = vec3(0.085, 0.064, 0.040) * (0.78 + 0.44 * crag_grit);
+		vec3 crag_turf = mix(crag_moss, crag_earth, smoothstep(0.28, 0.74, crag_soil));
+		crag_turf *= 0.80 + 0.36 * crag_grit;
+		crag_turf = mix(crag_turf, vec3(0.14, 0.11, 0.05), autumn_warmth * 0.60);
+		float crag_cover = smoothstep(0.12, 0.46, crag_patch) * 0.78;
 		albedo = mix(albedo, crag_turf, clamp(crag_cover, 0.0, 1.0));
 	}
 
-	// Damp shoreline: darken and desaturate ground near the site's water level,
-	// and read the submerged lakebed as wet pebbles/sediment.
+	// Damp shoreline: dark wet Nordic granite & river-washed stone right into the
+	// waterline (organic noisy height edge, no pale sand beach stripe).
 	float shore_valid = step(0.001, wet_shore_band);
 	float above_water = wp.y - shore_height;
-	float wet = shore_valid * (1.0 - smoothstep(0.0, wet_shore_band, max(above_water, 0.0)));
-	float submerged = shore_valid * (1.0 - smoothstep(-0.05, 0.30, above_water));
-	float pebble = fbm2(wp.xz * 5.2 + vec2(7.3, 1.9));
-	vec3 wet_ground = wet_shore_color.rgb * (0.84 + 0.32 * rock_noise);
-	vec3 lakebed = mix(lakebed_color.rgb, wet_shore_color.rgb, pebble * 0.45);
-	lakebed *= 0.80 + 0.34 * pebble;
-	albedo = mix(albedo, wet_ground, wet * 0.60);
-	albedo = mix(albedo, lakebed, submerged * 0.72);
+	float wet_jitter = (fbm2(wp.xz * 0.42 + vec2(5.7, 2.3)) - 0.5) * 0.65;
+	float wet = shore_valid * (1.0 - smoothstep(0.0, wet_shore_band, max(above_water + wet_jitter, 0.0)));
+	float submerged = shore_valid * (1.0 - smoothstep(-0.08, 0.25, above_water + wet_jitter * 0.35));
+	float pebble = fbm2(wp.xz * 4.6 + vec2(7.3, 1.9));
+	vec3 wet_ground = vec3(0.050, 0.054, 0.052) * (0.76 + 0.48 * rock_noise) * (0.84 + 0.32 * pebble);
+	vec3 lakebed = vec3(0.038, 0.044, 0.046) * (0.78 + 0.44 * pebble);
+	albedo = mix(albedo, wet_ground, wet * 0.76);
+	albedo = mix(albedo, lakebed, submerged * 0.86);
 
 	// Moss creeps onto the lower rock faces just above the waterline.
 	float rock_moss = smoothstep(0.54, 0.86, fbm2(wp.xz * 0.31 + vec2(21.0, 8.0)));
@@ -1039,11 +1025,11 @@ void fragment() {
 	float sheen = wet_rock * wet_rock_sheen;
 	// Wet coastal granite gets an extra specular kick on steep faces.
 	sheen = clamp(sheen * (1.0 + 0.22 * bedrock_mask), 0.0, 1.0);
-	ROUGHNESS = mix(mix(base_roughness, 0.40, wet * 0.75), 0.14, sheen);
-	ROUGHNESS = mix(ROUGHNESS, 0.55, submerged);
+	ROUGHNESS = mix(mix(base_roughness, 0.62, wet * 0.75), 0.52, sheen);
+	ROUGHNESS = mix(ROUGHNESS, 0.68, submerged);
 	// Phase 43C: sandy-ochre gravel tread is matte grit, not polished turf.
 	ROUGHNESS = mix(ROUGHNESS, 0.96, path_gloss_gate);
-	SPECULAR = mix(mix(mix(0.25, 0.48, wet), 0.66, sheen), 0.15, damp_floor);
+	SPECULAR = mix(mix(mix(0.25, 0.30, wet), 0.34, sheen), 0.15, damp_floor);
 	// Crisp sunlit snow is smoother and more reflective than turf or rock.
 	if (snow_mask > 0.001) {
 		ROUGHNESS = mix(ROUGHNESS, 0.62, snow_mask);
@@ -1051,7 +1037,7 @@ void fragment() {
 	}
 	// Phase 38B: the wet shoreline band is glossier than the dry bank above it,
 	// so the water reads as lapping a damp, reflective edge.
-	ROUGHNESS = mix(ROUGHNESS, 0.26, wet_shore);
+	ROUGHNESS = mix(ROUGHNESS, 0.58, wet_shore);
 	METALLIC = 0.0;
 
 	// Darken crevices through Godot's AO channel as well, so the occlusion
@@ -1113,17 +1099,8 @@ void fragment() {
 #if CURRENT_RENDERER == RENDERER_COMPATIBILITY
 	EMISSION = albedo * sky_fill;
 #else
-	// Phase 15B: lift the shadowed meadow midtones so leeward grassy ditch
-	// banks and foreground slopes never crush into dark near-black streaks.
-	// Phase 18B: lift the shadowed meadow sky-fill so shaded Headland
-	// foreground turf never crushes into near-black pools; sunlit highlights
-	// stay unchanged.
-	// Phase 19B: lift shadowed meadow turf to a natural, readable ~35-38%
-	// forest-shaded green (up from ~18% near-black) while cliffs keep
-	// grass_mask == 0 and stay crisp and sunlit.
-	// Phase 29A: a stronger, more generous shaded-turf fill so the coarse 2 m
-	// grass mounds never flip leeward triangles to near-black; rock cliffs keep
-	// grass_mask == 0 so they stay fully craggy and unchanged.
-	EMISSION = albedo * sky_fill * mix(0.30, 1.25, smoothstep(0.15, 0.70, grass_mask));
+	// Step 1's SDFGI + SSIL supply real multi-bounce shadow fill in Forward+;
+	// keep terrain EMISSION off so slopes and shorelines never self-glow.
+	EMISSION = vec3(0.0);
 #endif
 }
