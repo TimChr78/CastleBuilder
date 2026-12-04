@@ -146,8 +146,8 @@ const GRANITE_MOSS := Color(0.24, 0.30, 0.21)
 # Wall ivy sways more gently than tree crowns. Wall shrubs use a separate
 # palette for their baked leaf tones.
 const IVY_CARD_WIND := 0.03
-const SHRUB_LEAF_BOTTOM := Color(0.22, 0.34, 0.16)
-const SHRUB_LEAF_TOP := Color(0.38, 0.54, 0.24)
+const SHRUB_LEAF_BOTTOM := Color(0.28, 0.40, 0.20)
+const SHRUB_LEAF_TOP := Color(0.46, 0.62, 0.30)
 
 # Meadow-green grass/heather blades: a deep shaded root rising to a sunlit
 # olive-green tip. The old yellow-brown card colours read as scattered cubes.
@@ -6267,42 +6267,44 @@ func _build_wall_shrub_mesh() -> ArrayMesh:
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 0x5A4B
-	var crown_centre := Vector3(0.0, 0.46, 0.0)
+	# Place the spherical-normal centre below ground so every leaf card on the
+	# shrub — including the lower skirt — carries an upward/outward dome normal
+	# that catches sky light instead of pointing underground and crushing black.
+	var crown_centre := Vector3(0.0, -0.35, 0.0)
 	var puffs: Array = []
-	# One crown puff, a mid ring and a wider lower ring: a rounded dome, never
-	# a stacked snowman. Radii stay inside the 0.4..0.65 m half-diameter band.
-	puffs.append([Vector3(0.0, 0.80, 0.0), 0.44])
+	puffs.append([Vector3(0.0, 0.68, 0.0), 0.36])
 	for i in range(5):
 		var angle := TAU * float(i) / 5.0 + rng.randf_range(-0.25, 0.25)
 		puffs.append([
-			Vector3(cos(angle) * 0.30, 0.58, sin(angle) * 0.30),
-			rng.randf_range(0.40, 0.54),
+			Vector3(cos(angle) * 0.26, 0.48, sin(angle) * 0.26),
+			rng.randf_range(0.32, 0.44),
 		])
 	for i in range(8):
 		var angle := TAU * float(i) / 8.0 + rng.randf_range(-0.22, 0.22)
 		puffs.append([
-			Vector3(cos(angle) * 0.46, 0.27, sin(angle) * 0.46),
-			rng.randf_range(0.36, 0.50),
+			Vector3(cos(angle) * 0.40, 0.24, sin(angle) * 0.40),
+			rng.randf_range(0.28, 0.40),
 		])
 	for puff in puffs:
 		var puff_centre: Vector3 = puff[0]
 		var puff_radius: float = puff[1]
-		for _card in range(5):
-			var card_centre := puff_centre + _random_in_unit_sphere(rng) * puff_radius * 0.52
+		for _card in range(6):
+			var card_centre := puff_centre + _random_in_unit_sphere(rng) * puff_radius * 0.55
+			card_centre.y = maxf(card_centre.y, 0.08)
 			var basis := Basis(Vector3.UP, rng.randf_range(0.0, TAU))
-			basis = basis * Basis(Vector3.RIGHT, rng.randf_range(-1.25, 1.25))
+			basis = basis * Basis(Vector3.RIGHT, rng.randf_range(-0.85, 0.85))
 			basis = basis * Basis(Vector3.BACK, rng.randf_range(0.0, TAU))
 			_add_leaf_card(
 				st,
 				card_centre,
-				rng.randf_range(0.46, 0.66),
+				rng.randf_range(0.26, 0.40),
 				basis,
 				crown_centre,
 				SHRUB_LEAF_BOTTOM,
 				SHRUB_LEAF_TOP,
 				0.0,
-				1.15,
-				rng.randf_range(0.90, 1.10)
+				1.05,
+				rng.randf_range(0.92, 1.12)
 			)
 	var shrub := st.commit()
 
@@ -6326,9 +6328,9 @@ func _build_wall_shrub_mesh() -> ArrayMesh:
 	for i in range(bloom_centres.size()):
 		_add_blossom_cluster(
 			st,
-			bloom_centres[i],
-			rng.randf_range(0.055, 0.075),
-			blossom_colors[i],
+			bloom_centres[i] * Vector3(0.82, 0.82, 0.82),
+			rng.randf_range(0.026, 0.038),
+			blossom_colors[i].lerp(Color(0.58, 0.54, 0.48), 0.28),
 			rng
 		)
 	st.commit(shrub)
