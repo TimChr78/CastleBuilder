@@ -251,9 +251,9 @@ void fragment() {
 	// Plan/Headland range, so the medium swell never fades into a flat mirror.
 	float med_gain = 1.0 + smoothstep(24.0, 240.0, cam_dist) * 0.55;
 	float summer = summer_water ? 1.0 : 0.0;
-	// The river keeps the same wind texture through Summer and Autumn.
-	float chop_gain = bohus_river ? 1.55 : 1.0 + 0.42 * summer;
-	float wavelet_gain = bohus_river ? 1.45 : 1.0 + 0.32 * summer;
+	// The river keeps crisp wind chop & wavelets catching sunlit glints.
+	float chop_gain = bohus_river ? 2.15 : 1.0 + 0.42 * summer;
+	float wavelet_gain = bohus_river ? 1.85 : 1.0 + 0.32 * summer;
 	n = normalize(n + swell * swell_fade + chop * chop_fade * chop_gain
 		+ ocean * ocean_fade + med_swell * med_fade * med_gain * wavelet_gain);
 
@@ -787,32 +787,20 @@ void fragment() {
 	// reflection reads as crisp dark mirror water at every distance. The old
 	// 0.20..0.36 body plus the near-0.85 overhead push was turning the near river
 	// into a pale diffuse periwinkle sheet under direct sun.
-	ROUGHNESS = mix(0.05, 0.11, depth_t);
-	ROUGHNESS = mix(ROUGHNESS, 0.05, clamp(glint, 0.0, 0.70));
-	// Phase 42B: open-water wind-ruffle roughness. Calm slicks stay glassy at
-	// 0.06 while wind-ruffled patches rise to 0.19, so the sun catches
-	// different amounts of scatter across one continuous river/sea body.
-	ROUGHNESS = mix(ROUGHNESS, mix(0.06, 0.19, wind_mod), open_water * 0.90);
-	// A faint matte bias remains for steep overhead views, but far short of the
-	// old 0.85 push, so the wind-rippled dark slate body keeps its crisp
-	// wavelets and micro-glints in Plan view instead of washing out.
-	ROUGHNESS = mix(ROUGHNESS, 0.20, top_down * 0.35);
-	// Phase 37A: matte snowy ice so frosted floes and shelves read crisply
-	// against the dark reflective Winter river instead of glinting like water.
-	ROUGHNESS = mix(ROUGHNESS, 0.07, winter_factor);
+	ROUGHNESS = mix(0.03, 0.08, depth_t);
+	ROUGHNESS = mix(ROUGHNESS, 0.03, clamp(glint, 0.0, 0.70));
+	ROUGHNESS = mix(ROUGHNESS, mix(0.04, 0.13, wind_mod), open_water * 0.90);
+	ROUGHNESS = mix(ROUGHNESS, 0.14, top_down * 0.30);
+	ROUGHNESS = mix(ROUGHNESS, 0.06, winter_factor);
 	ROUGHNESS = mix(ROUGHNESS, bohus_river ? 0.46 : mix(0.78, 0.62, brash_share), ice_mask);
-	// Phase 42B: a slightly higher overhead specular floor (0.03 -> 0.10) lets
-	// the wind-ripple micro-glints survive the steep Plan Summer down-look.
-	SPECULAR = mix(0.32, 0.10, top_down);
+	SPECULAR = mix(0.58, 0.24, top_down);
 	SPECULAR = mix(SPECULAR, mix(0.14, 0.25, brash_share), ice_mask);
 	METALLIC = 0.0;
-	// Opaque by 0.35 depth so the stepped underwater terrain mesh edge never
-	// shows through the surface as a hard shelf line.
-	ALPHA = clamp(mix(mix(0.74, 0.90, summer_lake), 1.0, smoothstep(0.0, 0.35, max(depth_t, fres * 0.50))) + foam * 0.14, 0.0, 1.0);
+	ALPHA = clamp(mix(mix(0.78, 0.92, summer_lake), 1.0, smoothstep(0.0, 0.35, max(depth_t, fres * 0.50))) + foam * 0.12, 0.0, 1.0);
 	ALPHA = mix(ALPHA, 1.0, ice_mask);
-	// Ambient light is disabled below (SDFGI cascade boundaries were painting a
-	// circular dark disc around Bagaholmen), so carry the body colour emissively.
-	EMISSION = mix(col * mix(0.28, 0.18, horizon), sky_color.rgb * 0.94, horizon_mist * 0.92);
+	// Restrained emissive body floor (0.07) so shaded river water & ripple
+	// troughs stay deep dark mirror-slate while far horizon still dissolves cleanly.
+	EMISSION = mix(col * mix(0.07, 0.05, horizon), sky_color.rgb * 0.94, horizon_mist * 0.92);
 	if (bohus_river) {
 		// Cool fill stays blue under warm direct winter sunlight.
 		EMISSION += vec3(0.04, 0.08, 0.14) * ice_mask * (1.0 - horizon_mist);

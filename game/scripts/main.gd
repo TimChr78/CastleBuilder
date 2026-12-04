@@ -425,9 +425,9 @@ func _apply_site_look(site_id: String) -> void:
 			# luminance to the deep channel so the forks and the basin read as
 			# a single emerald-teal water body from the plan view, never a
 			# bright turquoise band edged with white.
-			water_shallow = Color(0.11, 0.30, 0.35)
-			water_deep = Color(0.04, 0.13, 0.21)
-			water_foam = Color(0.70, 0.76, 0.76)
+			water_shallow = Color(0.05, 0.11, 0.12)
+			water_deep = Color(0.018, 0.042, 0.055)
+			water_foam = Color(0.68, 0.72, 0.72)
 			wet_base_y = 19.5
 		"coastal_headland":
 			# Lush windswept coastal turf over weathered slate-grey sea cliffs.
