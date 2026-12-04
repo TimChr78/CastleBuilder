@@ -242,6 +242,8 @@ func _run() -> void:
 		camera.set("_target_distance", dist)
 		if sun != null and camera.has_method("update_shadow_splits"):
 			camera.call("update_shadow_splits", sun)
+		if main.has_method("_update_dof_distances"):
+			main.call("_update_dof_distances", dist)
 
 		# Warmup frames so shadows, SSAO, and LODs settle completely.
 		for _w in range(6):
