@@ -560,6 +560,86 @@
       "url": "https://polyhaven.com/a/rock_09",
       "shipped": true,
       "ai_generated": false
+    },
+    {
+      "path": "game/assets/textures/pbr/cc0_roof_slates_03/albedo.jpg",
+      "kind": "texture",
+      "source": "Poly Haven roof_slates_03 1K photogrammetry CC0 PBR map.",
+      "author": "Poly Haven (Dimitrios Savva / Rico Cilliers)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/roof_slates_03",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/textures/pbr/cc0_roof_slates_03/ao.png",
+      "kind": "texture",
+      "source": "Poly Haven roof_slates_03 1K photogrammetry CC0 PBR map.",
+      "author": "Poly Haven (Dimitrios Savva / Rico Cilliers)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/roof_slates_03",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/textures/pbr/cc0_roof_slates_03/normal.png",
+      "kind": "texture",
+      "source": "Poly Haven roof_slates_03 1K photogrammetry CC0 PBR map.",
+      "author": "Poly Haven (Dimitrios Savva / Rico Cilliers)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/roof_slates_03",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/textures/pbr/cc0_roof_slates_03/roughness.png",
+      "kind": "texture",
+      "source": "Poly Haven roof_slates_03 1K photogrammetry CC0 PBR map.",
+      "author": "Poly Haven (Dimitrios Savva / Rico Cilliers)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/roof_slates_03",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/textures/pbr/cc0_rock_face_03/albedo.jpg",
+      "kind": "texture",
+      "source": "Poly Haven rock_face_03 1K photogrammetry CC0 PBR map.",
+      "author": "Poly Haven (Dimitrios Savva / Rico Cilliers)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/rock_face_03",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/textures/pbr/cc0_rock_face_03/ao.png",
+      "kind": "texture",
+      "source": "Poly Haven rock_face_03 1K photogrammetry CC0 PBR map.",
+      "author": "Poly Haven (Dimitrios Savva / Rico Cilliers)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/rock_face_03",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/textures/pbr/cc0_rock_face_03/normal.png",
+      "kind": "texture",
+      "source": "Poly Haven rock_face_03 1K photogrammetry CC0 PBR map.",
+      "author": "Poly Haven (Dimitrios Savva / Rico Cilliers)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/rock_face_03",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/textures/pbr/cc0_rock_face_03/roughness.png",
+      "kind": "texture",
+      "source": "Poly Haven rock_face_03 1K photogrammetry CC0 PBR map.",
+      "author": "Poly Haven (Dimitrios Savva / Rico Cilliers)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/rock_face_03",
+      "shipped": true,
+      "ai_generated": false
     }
   ]
 }

@@ -57,6 +57,14 @@ Keepwright ships only procedural, self-made, MIT, CC0-1.0, CC-BY-4.0, or AI-gene
 | height.png | `game/assets/textures/pbr/cc0_castle_wall_slates/height.png` | Poly Haven (Dimitrios Savva / Rico Cilliers) | CC0-1.0 | [polyhaven.com/a/castle_wall_slates](https://polyhaven.com/a/castle_wall_slates) |
 | normal.png | `game/assets/textures/pbr/cc0_castle_wall_slates/normal.png` | Poly Haven (Dimitrios Savva / Rico Cilliers) | CC0-1.0 | [polyhaven.com/a/castle_wall_slates](https://polyhaven.com/a/castle_wall_slates) |
 | roughness.png | `game/assets/textures/pbr/cc0_castle_wall_slates/roughness.png` | Poly Haven (Dimitrios Savva / Rico Cilliers) | CC0-1.0 | [polyhaven.com/a/castle_wall_slates](https://polyhaven.com/a/castle_wall_slates) |
+| albedo.jpg | `game/assets/textures/pbr/cc0_rock_face_03/albedo.jpg` | Poly Haven (Dimitrios Savva / Rico Cilliers) | CC0-1.0 | [polyhaven.com/a/rock_face_03](https://polyhaven.com/a/rock_face_03) |
+| ao.png | `game/assets/textures/pbr/cc0_rock_face_03/ao.png` | Poly Haven (Dimitrios Savva / Rico Cilliers) | CC0-1.0 | [polyhaven.com/a/rock_face_03](https://polyhaven.com/a/rock_face_03) |
+| normal.png | `game/assets/textures/pbr/cc0_rock_face_03/normal.png` | Poly Haven (Dimitrios Savva / Rico Cilliers) | CC0-1.0 | [polyhaven.com/a/rock_face_03](https://polyhaven.com/a/rock_face_03) |
+| roughness.png | `game/assets/textures/pbr/cc0_rock_face_03/roughness.png` | Poly Haven (Dimitrios Savva / Rico Cilliers) | CC0-1.0 | [polyhaven.com/a/rock_face_03](https://polyhaven.com/a/rock_face_03) |
+| albedo.jpg | `game/assets/textures/pbr/cc0_roof_slates_03/albedo.jpg` | Poly Haven (Dimitrios Savva / Rico Cilliers) | CC0-1.0 | [polyhaven.com/a/roof_slates_03](https://polyhaven.com/a/roof_slates_03) |
+| ao.png | `game/assets/textures/pbr/cc0_roof_slates_03/ao.png` | Poly Haven (Dimitrios Savva / Rico Cilliers) | CC0-1.0 | [polyhaven.com/a/roof_slates_03](https://polyhaven.com/a/roof_slates_03) |
+| normal.png | `game/assets/textures/pbr/cc0_roof_slates_03/normal.png` | Poly Haven (Dimitrios Savva / Rico Cilliers) | CC0-1.0 | [polyhaven.com/a/roof_slates_03](https://polyhaven.com/a/roof_slates_03) |
+| roughness.png | `game/assets/textures/pbr/cc0_roof_slates_03/roughness.png` | Poly Haven (Dimitrios Savva / Rico Cilliers) | CC0-1.0 | [polyhaven.com/a/roof_slates_03](https://polyhaven.com/a/roof_slates_03) |
 | cliff_granite_albedo.png | `game/assets/textures/pbr/cliff_granite_albedo.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
 | granite_nordic_albedo.png | `game/assets/textures/pbr/granite_nordic_albedo.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
 | limestone_dressed_albedo.png | `game/assets/textures/pbr/limestone_dressed_albedo.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
@@ -91,7 +99,7 @@ Keepwright ships only procedural, self-made, MIT, CC0-1.0, CC-BY-4.0, or AI-gene
 
 | Licence | Shipped entries |
 | --- | ---: |
-| CC0-1.0 | 13 |
+| CC0-1.0 | 21 |
 | self-made | 43 |
 
 Manifest schema version 1.

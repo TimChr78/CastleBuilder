@@ -203,7 +203,10 @@ void fragment() {
 	// into pale boulders; 0.80 of the albedo then comes from the texture.
 	vec3 pbr_cliff_albedo = bare_rock;
 	if (use_pbr_cliff) {
-		pbr_cliff_albedo = mix(bare_rock, pbr_cliff_albedo_tri(wp, n) * 0.45, 0.80);
+		vec3 raw_cliff = pbr_cliff_albedo_tri(wp, n);
+		float cluma = dot(raw_cliff, vec3(0.299, 0.587, 0.114));
+		vec3 nordic_cliff = mix(raw_cliff, vec3(cluma), 0.78) * vec3(0.32, 0.35, 0.39);
+		pbr_cliff_albedo = mix(bare_rock, nordic_cliff, 0.85);
 	}
 	vec3 albedo = pbr_cliff_albedo;
 	albedo = mix(albedo, lichen_color.rgb * 0.86, lichen * 0.18);

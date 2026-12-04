@@ -120,6 +120,21 @@ static func _load_pbr_set() -> Dictionary:
 			out["%s_%s" % [family, channel]] = _load_pbr_texture(
 				"res://assets/textures/pbr/%s_%s.png" % [stem, channel]
 			)
+	# Step 3D: prefer scanned CC0 Poly Haven PBR sets over the legacy self-made maps.
+	var cc0_overrides := {
+		"granite": "res://assets/textures/pbr/cc0_castle_wall_slates/",
+		"slate": "res://assets/textures/pbr/cc0_roof_slates_03/",
+		"cliff": "res://assets/textures/pbr/cc0_rock_face_03/",
+	}
+	for family in cc0_overrides:
+		var folder: String = cc0_overrides[family]
+		var alb := _load_pbr_texture(folder + "albedo.jpg")
+		var nrm := _load_pbr_texture(folder + "normal.png")
+		var rgh := _load_pbr_texture(folder + "roughness.png")
+		if alb != null and nrm != null and rgh != null:
+			out["%s_albedo" % family] = alb
+			out["%s_normal" % family] = nrm
+			out["%s_roughness" % family] = rgh
 	return out
 
 
