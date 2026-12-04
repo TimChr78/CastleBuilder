@@ -4086,7 +4086,7 @@ func _scatter_wall_base_grounding(
 			)
 			var point := Vector3(px, ground_y, pz)
 			if rng.randf() < 0.24 and flower_placed < flower_mm.instance_count:
-				var flower_scale := rng.randf_range(0.95, 1.30)
+				var flower_scale := rng.randf_range(0.62, 0.92)
 				flower_mm.set_instance_transform(
 					flower_placed,
 					_transform_at(
@@ -4100,14 +4100,14 @@ func _scatter_wall_base_grounding(
 				)
 				flower_placed += 1
 			elif grass_placed < grass_mm.instance_count:
-				var grass_scale := rng.randf_range(1.18, 1.95)
+				var grass_scale := rng.randf_range(0.58, 1.02)
 				var grass_transform := _transform_at(
-					point - Vector3(0.0, 0.02, 0.0), grass_scale, rng, 0.11
+					point - Vector3(0.0, 0.02, 0.0), grass_scale, rng, 0.14
 				)
-				grass_transform.basis.y *= rng.randf_range(1.15, 1.45)
+				grass_transform.basis.y *= rng.randf_range(0.75, 1.12)
 				grass_mm.set_instance_transform(grass_placed, grass_transform)
-				var meadow := Color(0.24, 0.46, 0.17).lerp(
-					Color(0.38, 0.56, 0.23), rng.randf()
+				var meadow := Color(0.14, 0.24, 0.09).lerp(
+					Color(0.23, 0.31, 0.12), rng.randf()
 				)
 				grass_mm.set_instance_color(
 					grass_placed,
@@ -4148,7 +4148,7 @@ func _scatter_wall_base_grounding(
 			)
 			var point := Vector3(tpx, tgy, tpz)
 			if rng.randf() < 0.26 and flower_placed < flower_mm.instance_count:
-				var flower_scale := rng.randf_range(0.95, 1.30)
+				var flower_scale := rng.randf_range(0.62, 0.92)
 				flower_mm.set_instance_transform(
 					flower_placed,
 					_transform_at(
@@ -4162,14 +4162,14 @@ func _scatter_wall_base_grounding(
 				)
 				flower_placed += 1
 			elif grass_placed < grass_mm.instance_count:
-				var grass_scale := rng.randf_range(1.18, 1.95)
+				var grass_scale := rng.randf_range(0.58, 1.02)
 				var grass_transform := _transform_at(
-					point - Vector3(0.0, 0.02, 0.0), grass_scale, rng, 0.11
+					point - Vector3(0.0, 0.02, 0.0), grass_scale, rng, 0.14
 				)
-				grass_transform.basis.y *= rng.randf_range(1.15, 1.45)
+				grass_transform.basis.y *= rng.randf_range(0.75, 1.12)
 				grass_mm.set_instance_transform(grass_placed, grass_transform)
-				var meadow := Color(0.24, 0.46, 0.17).lerp(
-					Color(0.38, 0.56, 0.23), rng.randf()
+				var meadow := Color(0.14, 0.24, 0.09).lerp(
+					Color(0.23, 0.31, 0.12), rng.randf()
 				)
 				grass_mm.set_instance_color(
 					grass_placed,

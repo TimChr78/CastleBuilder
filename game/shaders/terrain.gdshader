@@ -1003,19 +1003,28 @@ void fragment() {
 		float soil_crevice = 1.0 - smoothstep(0.24, 0.54, moss_cushion * 0.65 + moss_grain * 0.35);
 		moss_fuzz_h = moss_cushion * 0.45 + moss_grain * 0.35 + moss_fuzz * 0.20;
 		albedo *= mix(1.0, 0.68 + 0.56 * moss_fuzz_h, close_turf * 0.85);
-		// Warm damp brown earth pockets with crisp edges + rich mossy turf.
-		vec3 earth_litter = vec3(0.32, 0.24, 0.16) * (0.80 + 0.40 * moss_grain);
-		vec3 velvet_moss = vec3(0.14, 0.22, 0.065) * (0.80 + 0.44 * moss_fuzz);
-		vec3 dry_thatch = vec3(0.30, 0.24, 0.12) * (0.80 + 0.40 * moss_grain);
-		vec3 dark_loam = vec3(0.11, 0.09, 0.055);
-		albedo = mix(albedo, earth_litter, (0.20 + 0.76 * bare_soil) * close_turf);
-		albedo = mix(albedo, velvet_moss, smoothstep(0.46, 0.76, moss_cushion) * (1.0 - bare_soil) * close_turf * 0.52);
-		albedo = mix(albedo, dry_thatch, thatch * close_turf * 0.40);
-		albedo = mix(albedo, dark_loam, soil_crevice * close_turf * 0.44);
-		// Soft velvety grazing-angle fuzz sheen on moss cushions.
+		// Rich damp Nordic brown earth, deep olive velvet moss, muted dry
+		// thatch and scattered limestone pebbles/gravel chips near walls and
+		// bare soil pockets (calibrated in linear space so bare earth reads as
+		// dark loamy soil instead of pale sand).
+		float pebble_cell = fbm2(wp.xz * 7.8 + vec2(13.7, 5.1)) * 0.55
+			+ fbm2(wp.xz * 19.5 + vec2(2.3, 14.9)) * 0.45;
+		float pebble_mask = smoothstep(0.64, 0.77, pebble_cell)
+			* clamp(bare_soil * 0.85 + wall_contact * 0.55 + 0.22, 0.0, 1.0);
+		vec3 earth_litter = vec3(0.088, 0.064, 0.042) * (0.76 + 0.48 * moss_grain);
+		vec3 velvet_moss = vec3(0.058, 0.098, 0.032) * (0.78 + 0.44 * moss_fuzz);
+		vec3 dry_thatch = vec3(0.118, 0.094, 0.048) * (0.78 + 0.44 * moss_grain);
+		vec3 dark_loam = vec3(0.036, 0.028, 0.018);
+		vec3 soil_pebble = vec3(0.195, 0.188, 0.168) * (0.78 + 0.44 * moss_fuzz);
+		albedo = mix(albedo, earth_litter, (0.24 + 0.74 * bare_soil) * close_turf);
+		albedo = mix(albedo, velvet_moss, smoothstep(0.44, 0.74, moss_cushion) * (1.0 - bare_soil) * close_turf * 0.56);
+		albedo = mix(albedo, dry_thatch, thatch * close_turf * 0.38);
+		albedo = mix(albedo, dark_loam, soil_crevice * close_turf * 0.52);
+		albedo = mix(albedo, soil_pebble, pebble_mask * close_turf * 0.82);
+		// Subtle velvety grazing-angle fuzz sheen on moss cushions.
 		vec3 view_w = normalize(CAMERA_POSITION_WORLD - wp);
 		float fuzz_rim = pow(clamp(1.0 - abs(dot(n, view_w)), 0.0, 1.0), 2.4);
-		albedo += vec3(0.045, 0.062, 0.020) * fuzz_rim * smoothstep(0.35, 0.75, moss_cushion) * (1.0 - bare_soil) * close_turf;
+		albedo += vec3(0.022, 0.032, 0.010) * fuzz_rim * smoothstep(0.35, 0.75, moss_cushion) * (1.0 - bare_soil) * close_turf;
 	}
 
 	ALBEDO = albedo;
@@ -1079,10 +1088,10 @@ void fragment() {
 	float turf_bump_w = close_turf * (1.0 - cliff_norm_w) * (1.0 - smoothstep(10.0, 22.0, length(wp - CAMERA_POSITION_WORLD)));
 	if (turf_bump_w > 0.001) {
 		float eps = 0.045;
-		float m0 = fbm2(wp.xz * 15.0 + vec2(11.4, 2.3)) * 0.6 + fbm2(wp.xz * 38.0 + vec2(5.9, 17.2)) * 0.4;
-		float mx = fbm2((wp.xz + vec2(eps, 0.0)) * 15.0 + vec2(11.4, 2.3)) * 0.6 + fbm2((wp.xz + vec2(eps, 0.0)) * 38.0 + vec2(5.9, 17.2)) * 0.4;
-		float mz = fbm2((wp.xz + vec2(0.0, eps)) * 15.0 + vec2(11.4, 2.3)) * 0.6 + fbm2((wp.xz + vec2(0.0, eps)) * 38.0 + vec2(5.9, 17.2)) * 0.4;
-		vec3 mgrad = vec3(m0 - mx, 0.0, m0 - mz) * (3.2 * turf_bump_w);
+		float m0 = fbm2(wp.xz * 7.8 + vec2(13.7, 5.1)) * 0.45 + fbm2(wp.xz * 19.5 + vec2(2.3, 14.9)) * 0.35 + fbm2(wp.xz * 38.0 + vec2(5.9, 17.2)) * 0.20;
+		float mx = fbm2((wp.xz + vec2(eps, 0.0)) * 7.8 + vec2(13.7, 5.1)) * 0.45 + fbm2((wp.xz + vec2(eps, 0.0)) * 19.5 + vec2(2.3, 14.9)) * 0.35 + fbm2((wp.xz + vec2(eps, 0.0)) * 38.0 + vec2(5.9, 17.2)) * 0.20;
+		float mz = fbm2((wp.xz + vec2(0.0, eps)) * 7.8 + vec2(13.7, 5.1)) * 0.45 + fbm2((wp.xz + vec2(0.0, eps)) * 19.5 + vec2(2.3, 14.9)) * 0.35 + fbm2((wp.xz + vec2(0.0, eps)) * 38.0 + vec2(5.9, 17.2)) * 0.20;
+		vec3 mgrad = vec3(m0 - mx, 0.0, m0 - mz) * (4.6 * turf_bump_w);
 		mgrad -= n * dot(mgrad, n);
 		bumped = normalize(bumped + mgrad);
 	}
