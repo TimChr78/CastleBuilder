@@ -272,22 +272,24 @@ func _apply_pbr_textures() -> void:
 		return
 	var limestone_normal: Variant = _textures.get("pbr_limestone_normal", null)
 	var limestone_rough: Variant = _textures.get("pbr_limestone_roughness", null)
-	# Dressed-ashlar limestone: every merlon body and walkway cap carries real
-	# chiselled stone instead of a grey tint. Edwardian sites use sandstone above.
+	# Dressed-ashlar trim: merlons, walkway caps, stringcourses and eave corbels.
+	# Edwardian sites use Welsh sandstone above; Nordic granite (Bohus) uses
+	# cool weathered local granite so corbels, ledges and basin copings unify
+	# with the fortress masonry instead of standing out as pale cream-tan teeth.
+	var use_nordic_granite := _style_id == "nordic_granite" and _textures.get("pbr_granite_albedo", null) != null
+	var trim_albedo: Texture2D = _textures.get("pbr_granite_albedo") if use_nordic_granite else limestone_albedo
+	var trim_normal: Texture2D = _textures.get("pbr_granite_normal") if use_nordic_granite else limestone_normal
+	var trim_rough: Texture2D = _textures.get("pbr_granite_roughness") if use_nordic_granite else limestone_rough
+	var trim_tint := Color(0.40, 0.44, 0.49) if use_nordic_granite else Color(0.56, 0.52, 0.46)
+	var trim_scale := 0.45 if use_nordic_granite else 1.05
 	if _limestone_material != null and _style_id != "edwardian_welsh":
-		_limestone_material.albedo_texture = limestone_albedo
-		_limestone_material.normal_texture = limestone_normal
-		_limestone_material.roughness_texture = limestone_rough
-		# Phase 43D: relief raised again (1.05 -> 1.55) with tighter 1.05
-		# world-space courses and extra roughness so every foreground merlon
-		# body shows rich chiselled grain instead of a smooth flat tan block.
-		_limestone_material.normal_scale = 1.55
+		_limestone_material.albedo_texture = trim_albedo
+		_limestone_material.normal_texture = trim_normal
+		_limestone_material.roughness_texture = trim_rough
+		_limestone_material.normal_scale = 1.25 if use_nordic_granite else 1.55
 		_limestone_material.normal_enabled = true
-		# Phase 43D: soot-age AO carved from the authored roughness map (a
-		# continuous stone grain, unlike the coursed ashlar detail map whose
-		# mortar grid used to paint a "+" cross on every small merlon).
-		_limestone_material.ao_enabled = _bind_soot_ao(_limestone_material, limestone_rough)
-		_limestone_material.uv1_scale = Vector3(1.05, 1.05, 1.05)
+		_limestone_material.ao_enabled = _bind_soot_ao(_limestone_material, trim_rough)
+		_limestone_material.uv1_scale = Vector3(trim_scale, trim_scale, trim_scale)
 	# Apply subtle vertical wood-grain normal relief to timber & shutters so
 	# window frames, mullions and beams never read as flat untextured plastic.
 	for tmat in [_timber_material, _timber_dark_material]:
@@ -308,33 +310,27 @@ func _apply_pbr_textures() -> void:
 		)
 		# Phase 43D: warm-age the dress toward weathered smoky-ochre medieval
 		# stone so the caps stop reading as clean beige next to the grimy walls.
-		_limestone_material.albedo_color = Color(0.56, 0.52, 0.46)
+		_limestone_material.albedo_color = trim_tint
 		_limestone_material.roughness = 0.96
 		_limestone_material.metallic_specular = 0.24
 	if _coping_material != null and _style_id != "edwardian_welsh":
-		# Merlon caps and trims on the Baltic sites: crisp pitted
-		# dressed limestone with a slightly deeper weathered tint so the
-		# horizontal caps separate from the vertical merlon faces under one sun.
-		# Phase 23B: tighter map scale and stronger relief so every cap shows
-		# unmistakable chiselled grain instead of a flat tan slab.
-		# Phase 43D: relief 1.35 -> 1.55, courses tightened to 1.05 and soot-age
-		# AO restored from the roughness map, so the Keep Close-up caps carry
-		# the same grimed, chiselled grain as the weathered brick below them.
-		_coping_material.albedo_texture = limestone_albedo
-		_coping_material.normal_texture = limestone_normal
-		_coping_material.roughness_texture = limestone_rough
+		# Keep coping kerbs, stringcourses and basin walls in the same stone
+		# family as the trim above.
+		_coping_material.albedo_texture = trim_albedo
+		_coping_material.normal_texture = trim_normal
+		_coping_material.roughness_texture = trim_rough
 		_coping_material.roughness = 0.96
-		_coping_material.normal_scale = 1.55
+		_coping_material.normal_scale = 1.25 if use_nordic_granite else 1.55
 		_coping_material.normal_enabled = true
-		_coping_material.ao_enabled = _bind_soot_ao(_coping_material, limestone_rough)
-		_coping_material.uv1_scale = Vector3(1.05, 1.05, 1.05)
+		_coping_material.ao_enabled = _bind_soot_ao(_coping_material, trim_rough)
+		_coping_material.uv1_scale = Vector3(trim_scale, trim_scale, trim_scale)
 		_coping_material.uv1_triplanar = true
 		_coping_material.uv1_world_triplanar = true
 		_coping_material.uv1_triplanar_sharpness = 12.0
 		_coping_material.texture_filter = (
 			BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 		)
-		_coping_material.albedo_color = Color(0.56, 0.52, 0.46)
+		_coping_material.albedo_color = trim_tint
 	# Phase 23B: Bohus wall-tops are granite, not dressed limestone.
 	_configure_bohus_coping_material()
 	if _plinth_material != null:
@@ -485,9 +481,9 @@ func _configure_bohus_coping_material() -> void:
 	_bohus_coping_material.texture_filter = (
 		BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	)
-	# Phase 24B: a cooler, darker granite (0.76 -> 0.58) so Bohus's wall-top
-	# copings and overhangs separate crisply from the warm sunlit walls.
-	_bohus_coping_material.albedo_color = Color(0.58, 0.60, 0.62)
+	# Cool weathered Nordic granite so Bohus's wall-top copings and ledges
+	# unify with the slate-granite masonry instead of glaring pale beige.
+	_bohus_coping_material.albedo_color = Color(0.40, 0.44, 0.49)
 
 
 ## Phase 23B: the style-specific materials are dropped when `_style_id` changes,
@@ -564,9 +560,9 @@ func _ensure_buttress_material() -> void:
 			map_scale = 0.52
 		"nordic_granite":
 			prefix = "pbr_granite"
-			# Match the Nordic granite plinth so Bohus piers stay cool grey.
-			tint = Color(0.86, 0.86, 0.86)
-			map_scale = 0.30
+			# Match the cool weathered Nordic slate-granite curtain wall.
+			tint = Color(0.42, 0.46, 0.51)
+			map_scale = 0.36
 	if _buttress_material == null:
 		_buttress_material = _make_material(tint, 0.94, 0.0)
 	_buttress_material.albedo_color = tint
