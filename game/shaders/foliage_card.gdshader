@@ -170,12 +170,11 @@ void fragment() {
 	SPECULAR = 0.20;
 	METALLIC = 0.0;
 
-	// Warm sunlit translucency through the outer rim, dimmed on the shaded
-	// interior and by snow so frost never glows like a sunlit leaf.
-	BACKLIGHT = ALBEDO * vec3(0.65, 0.58, 0.25)
+	// Subtle sunlit translucency through outer leaves (SDFGI/SSIL supply bounce).
+	BACKLIGHT = ALBEDO * vec3(0.30, 0.34, 0.14)
 		* clamp(v_ao, 0.2, 1.0) * (1.0 - snow_cover * 0.85);
 
 	wn = normalize(mix(wn, vec3(0.0, 1.0, 0.0), 0.22));
 	NORMAL = normalize((VIEW_MATRIX * vec4(wn, 0.0)).xyz);
-	EMISSION = ALBEDO * vec3(0.055, 0.075, 0.105) * (1.0 - snow_cover * 0.55);
+	EMISSION = vec3(0.0);
 }

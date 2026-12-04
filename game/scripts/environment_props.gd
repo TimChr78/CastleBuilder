@@ -2255,13 +2255,15 @@ func _surface_material(mesh: ArrayMesh, surface: int) -> Material:
 func _apply_season_tints() -> void:
 	if is_instance_valid(_bohus_ice):
 		_bohus_ice.visible = _season == "winter"
-	var grass := Vector3(1.0, 1.0, 1.0)
-	var broad := Vector3(1.0, 1.0, 1.0)
-	var birch := Vector3(1.0, 1.0, 1.0)
-	var pine := Vector3(1.0, 1.0, 1.0)
-	var shrub := Vector3(1.0, 1.0, 1.0)
+	# Step 3A: deep, rich Nordic summer foliage greens (linear-space multipliers
+	# calibrated for Step 1's SDFGI + SSIL + 2.55 raking sun).
+	var grass := Vector3(0.42, 0.56, 0.30)
+	var broad := Vector3(0.32, 0.46, 0.24)
+	var birch := Vector3(0.40, 0.54, 0.28)
+	var pine := Vector3(0.24, 0.38, 0.22)
+	var shrub := Vector3(0.24, 0.38, 0.18)
 	var cliff := Vector3(1.0, 1.0, 1.0)
-	var horizon := Vector3(1.0, 1.0, 1.0)
+	var horizon := Vector3(0.48, 0.60, 0.40)
 	var warmth := 0.0
 	var turf_snow := 0.0
 	var crown_snow := 0.0
@@ -2313,7 +2315,9 @@ func _apply_season_tints() -> void:
 	_apply_tree_season(
 		_pine_mesh, _pine_card_mat, pine, crown_snow, minf(warmth, 0.08)
 	)
-	var ivy_tint := Vector3(1.24, 0.97, 0.81) if _season == "autumn" else shrub
+	var ivy_tint := Vector3(1.24, 0.97, 0.81) if _season == "autumn" else (
+		Vector3(0.18, 0.30, 0.14) if _season == "summer" else shrub
+	)
 	_apply_material_season(_ivy_season_material, ivy_tint, shrub_snow, warmth * 0.20)
 	_apply_material_season(_shrub_season_material, shrub, shrub_snow, warmth)
 	_apply_material_season(_cliff_season_material, cliff, cliff_snow, warmth)

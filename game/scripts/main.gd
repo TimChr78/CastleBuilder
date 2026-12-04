@@ -1213,7 +1213,7 @@ func _apply_visual_season(season_name: String) -> void:
 	_visual_season = season
 	_apply_season_color_lut()
 
-	var grass_tint := Vector3(1.08, 1.12, 0.85)
+	var grass_tint := Vector3(0.58, 0.72, 0.44)
 	var snow_cover := 0.0
 	var winter_frost := 0.0
 	# Whole-frame autumn warmth: drives the low golden sun bleed in the terrain,

@@ -271,15 +271,15 @@ void fragment() {
 	SPECULAR = 0.22;
 	METALLIC = 0.0;
 
-	// Golden-hour sunlight glowing through the upper blade tips only.
-	BACKLIGHT = ALBEDO * vec3(0.68, 0.62, 0.26) * smoothstep(0.45, 1.0, t) * (1.0 - snow_cover * 0.85);
+	// Subtle sunlit translucency through upper blade tips only.
+	BACKLIGHT = ALBEDO * vec3(0.32, 0.34, 0.14) * smoothstep(0.45, 1.0, t) * (1.0 - snow_cover * 0.85);
 
-	// Restrained sky-hemisphere fill in Forward+ so shaded grass actually sits
-	// in shade instead of glowing uniformly like self-lit CG.
+	// Real-time SDFGI + SSIL provide natural shadow bounce in Forward+; keep
+	// EMISSION off so shaded grass sits naturally in deep shade.
 	float fill_scale = 1.0 - snow_cover * 0.70;
 #if CURRENT_RENDERER == RENDERER_COMPATIBILITY
 	EMISSION = ALBEDO * vec3(0.24, 0.30, 0.18) * 0.35 * fill_scale;
 #else
-	EMISSION = ALBEDO * vec3(0.20, 0.24, 0.16) * 0.10 * fill_scale;
+	EMISSION = vec3(0.0);
 #endif
 }
