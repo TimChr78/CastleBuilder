@@ -3262,76 +3262,69 @@ func _curved_window_kit_for(cache: Dictionary, axis_dist: float, radius: float) 
 ## is always shielded by the curved jambs.
 func _build_curved_window_kit(axis_dist: float, radius: float) -> Dictionary:
 	var r := maxf(radius, 0.8)
-	# A slightly narrower opening than the flat 0.60 m frame keeps the arc tight.
-	var half_w := 0.27
+	# Crisp recessed medieval casement window: continuous jambs, projecting
+	# drip sill and head lintel directly seated on the jambs (no floating
+	# crown bar or scattered voussoir blocks above the frame).
+	var half_w := 0.28
 	var half_angle := asin(clampf(half_w / r, 0.02, 0.86))
-	var jamb_angle := asin(clampf((half_w + 0.15) / r, 0.03, 0.90))
+	var jamb_angle := asin(clampf((half_w + 0.11) / r, 0.03, 0.90))
 	var frame := SurfaceTool.new()
 	frame.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for side in [-1.0, 1.0]:
 		var a0: float = side * half_angle
 		var a1: float = side * jamb_angle
+		# Left/right outer timber jambs protruding 8.5 cm proud of the drum for
+		# a deep shadow reveal over the recessed glass and mullions.
 		_append_curved_ring_segment(
 			frame, axis_dist, minf(a0, a1), maxf(a0, a1),
-			r - 0.30, r + 0.035, -0.68, 0.68, 2
+			r - 0.28, r + 0.085, -0.56, 0.58, 2
 		)
-		# Lined reveal cheek inside each jamb: a real shadow pocket, still curved.
-		var cheek: float = side * maxf(half_angle - 0.05 / r, 0.004)
-		_append_curved_ring_segment(
-			frame, axis_dist, minf(cheek, a0), maxf(cheek, a0),
-			r - 0.02, r + 0.028, -0.60, 0.60, 1
-		)
-	var sill_angle := asin(clampf((half_w + 0.17) / r, 0.03, 0.90))
+	# Projecting lower drip sill seated cleanly under the jambs.
+	var sill_angle := asin(clampf((half_w + 0.16) / r, 0.03, 0.90))
 	_append_curved_ring_segment(
 		frame, axis_dist, -sill_angle, sill_angle,
-		r - 0.24, r + 0.060, -0.72, -0.54, 3
+		r - 0.24, r + 0.125, -0.68, -0.55, 3
 	)
-	var lintel_angle := asin(clampf((half_w + 0.18) / r, 0.03, 0.90))
+	# Head lintel directly crowning the jambs (zero gap above the frame).
+	var lintel_angle := asin(clampf((half_w + 0.15) / r, 0.03, 0.90))
 	_append_curved_ring_segment(
 		frame, axis_dist, -lintel_angle, lintel_angle,
-		r - 0.24, r + 0.055, 0.99, 1.15, 3
+		r - 0.24, r + 0.110, 0.57, 0.71, 3
 	)
-	# Arch of five voussoirs, each curved to the drum face.
-	for i in range(5):
-		var a := PI * float(i) / 4.0
-		var v_angle := asin(clampf(cos(a) * 0.36 / r, -0.82, 0.82))
-		var v_half := asin(clampf(0.10 / r, 0.004, 0.30))
-		var vy := 0.55 + sin(a) * 0.34
-		_append_curved_ring_segment(
-			frame, axis_dist, v_angle - v_half, v_angle + v_half,
-			r - 0.22, r + 0.032, vy - 0.09, vy + 0.09, 1
-		)
 	frame.generate_tangents()
 
 	var recess := SurfaceTool.new()
 	recess.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var recess_angle := asin(clampf(0.32 / r, 0.02, 0.88))
+	var recess_angle := asin(clampf((half_w + 0.02) / r, 0.02, 0.88))
 	_append_curved_ring_segment(
 		recess, axis_dist, -recess_angle, recess_angle,
-		r + 0.003, r + 0.011, -0.62, 0.62, 3
+		r + 0.002, r + 0.012, -0.56, 0.58, 3
 	)
 	recess.generate_tangents()
 
 	var pane_st := SurfaceTool.new()
 	pane_st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var pane_angle := asin(clampf(0.26 / r, 0.02, 0.86))
+	var pane_angle := asin(clampf((half_w + 0.01) / r, 0.02, 0.86))
 	_append_curved_ring_segment(
 		pane_st, axis_dist, -pane_angle, pane_angle,
-		r + 0.014, r + 0.026, -0.525, 0.525, 3
+		r + 0.014, r + 0.026, -0.55, 0.57, 3
 	)
 	pane_st.generate_tangents()
 
+	# Fine recessed 2x3 casement mullions (1 vertical bar + 2 horizontal
+	# transoms), set inside the jamb reveal so the frame casts a real shadow.
 	var cross := SurfaceTool.new()
 	cross.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var cross_half := asin(clampf(0.0275 / r, 0.002, 0.20))
+	var cross_half := asin(clampf(0.020 / r, 0.002, 0.20))
 	_append_curved_ring_segment(
 		cross, axis_dist, -cross_half, cross_half,
-		r + 0.026, r + 0.042, -0.525, 0.525, 1
+		r + 0.026, r + 0.048, -0.55, 0.57, 1
 	)
-	_append_curved_ring_segment(
-		cross, axis_dist, -pane_angle, pane_angle,
-		r + 0.026, r + 0.042, -0.0275, 0.0275, 3
-	)
+	for ty in [-0.18, 0.19]:
+		_append_curved_ring_segment(
+			cross, axis_dist, -pane_angle, pane_angle,
+			r + 0.026, r + 0.048, float(ty) - 0.018, float(ty) + 0.018, 3
+		)
 	cross.generate_tangents()
 
 	return {
