@@ -133,48 +133,47 @@ void fragment() {
 	float edge_dist = vf.y;
 	float cell_id = vf.z;
 	float edge_aa = clamp(fwidth(edge_dist) * 0.75, 0.005, 0.12);
-	// Fade each parcel into shared meadow at the boundary, then grow broken
-	// hedgerow patches over the transition.
-	float parcel_interior = smoothstep(0.0, 0.11 + edge_aa, edge_dist);
+	// Fade each parcel cleanly at the boundary, then grow crisp narrow
+	// hedgerow/treeline strips and occasional dusty farm verges over it.
+	float parcel_interior = smoothstep(0.0, 0.032 + edge_aa, edge_dist);
 	float hedge_noise_vis = 1.0 - smoothstep(0.10, 0.45, px * 0.09);
 	float hedge_noise = mix(0.55, fbm2(wp.xz * 0.09 + vec2(13.7, 6.1)), hedge_noise_vis);
-	float hedge_breaks = smoothstep(0.36, 0.67, fbm2(wp.xz * 0.034 + vec2(4.1, 16.7)));
-	float hedge_width = mix(0.050, 0.115, hedge_noise);
+	float hedge_breaks = smoothstep(0.34, 0.64, fbm2(wp.xz * 0.034 + vec2(4.1, 16.7)));
+	float hedge_width = mix(0.022, 0.056, hedge_noise);
 	float parcel_visibility = 1.0 - smoothstep(0.35, 0.85, snow_cover);
 	float hedge_soft = (1.0 - smoothstep(0.0, hedge_width + edge_aa, edge_dist))
 		* hedge_breaks * (1.0 - smoothstep(5.0, 18.0, px))
 		* parcel_visibility;
-	float is_woodland = step(cell_id, 0.22);
+	float track_edge = (1.0 - smoothstep(0.0, 0.018 + edge_aa, edge_dist))
+		* (1.0 - hedge_breaks) * smoothstep(0.45, 0.72, fract(cell_id * 9.13))
+		* (1.0 - smoothstep(3.0, 12.0, px)) * parcel_visibility;
+	float is_woodland = step(cell_id, 0.24);
 	float parcel_var = fract(cell_id * 17.31);
-	float slope_rock = smoothstep(0.06, 0.30, 1.0 - n.y);
+	float slope_rock = smoothstep(0.08, 0.34, 1.0 - n.y);
 	float field_open_w = field_gate * (1.0 - slope_rock);
 	float parcel_w = field_open_w * parcel_interior;
 	float field_summer_w = parcel_visibility * (1.0 - autumn_warmth);
 	float field_autumn_w = autumn_warmth * parcel_visibility;
 
-	// Phase 28A: four distinct medieval land-use classes per parcel, with real
-	// brightness contrast between lush pasture, sunlit hay meadow, damp clover
-	// and warm tilled upland, so the Summer countryside reads as genuinely
-	// managed farmland rather than two alternating green tints.
+	// Sunlit late-summer Nordic valley crop classes: golden wheat/barley,
+	// pale oat stubble, warm ploughed taupe earth, sage pasture, and deep
+	// clover meadow — brighter and warmer than the dark conifer belts so
+	// treelines and hedgerows read crisply against the open valley.
 	float summer_w = field_summer_w * parcel_w;
-	// Phase 44C: five natural muted Nordic crop tones instead of four flat
-	// tints, so neighbouring parcels read as real managed countryside: deep
-	// clover-emerald, muted sage pasture, warm golden barley, pale dry stubble
-	// and dark freshly-ploughed loam.
 	vec3 summer_crop;
-	if (parcel_var < 0.20) {
-		summer_crop = vec3(0.032, 0.098, 0.034);   // deep clover-emerald
-	} else if (parcel_var < 0.40) {
-		summer_crop = vec3(0.108, 0.142, 0.086);   // muted sage pasture
-	} else if (parcel_var < 0.60) {
-		summer_crop = vec3(0.205, 0.178, 0.072);   // warm golden-barley
-	} else if (parcel_var < 0.80) {
-		summer_crop = vec3(0.188, 0.172, 0.118);   // pale dry-stubble
+	if (parcel_var < 0.16) {
+		summer_crop = vec3(0.068, 0.118, 0.048);   // deep clover meadow
+	} else if (parcel_var < 0.38) {
+		summer_crop = vec3(0.142, 0.168, 0.086);   // sunlit sage-olive pasture
+	} else if (parcel_var < 0.64) {
+		summer_crop = vec3(0.305, 0.248, 0.112);   // sunlit golden wheat / barley
+	} else if (parcel_var < 0.84) {
+		summer_crop = vec3(0.248, 0.218, 0.145);   // pale dry oat stubble
 	} else {
-		summer_crop = vec3(0.058, 0.042, 0.027);   // dark freshly-ploughed loam
+		summer_crop = vec3(0.148, 0.118, 0.082);   // warm ploughed ochre-taupe earth
 	}
-	// Phase 44C: strong internal soil/moisture brightness variation (±22%)
-	// inside every parcel so NO field reads as a flat single-colour polygon.
+	// Internal soil/moisture brightness variation inside every parcel so no
+	// field reads as a flat single-colour polygon.
 	float soil_vis = 1.0 - smoothstep(0.10, 0.45, px * 0.075);
 	float moist_vis = 1.0 - smoothstep(0.10, 0.45, px * 0.031);
 	float soil_var = mix(0.5,
@@ -182,51 +181,68 @@ void fragment() {
 	float moisture = mix(0.5,
 		fbm2(wp.xz * 0.031 + vec2(parcel_var * 17.0, parcel_var * 9.0)), moist_vis);
 	vec3 summer_crop_var = summer_crop
-		* (1.0 + (soil_var - 0.5) * 0.30 + (moisture - 0.5) * 0.14);
-	albedo = mix(albedo, summer_crop_var, summer_w * 0.76);
-	albedo = mix(albedo, vec3(0.020, 0.052, 0.016), summer_w * 0.78 * is_woodland);
-	albedo = mix(albedo, vec3(0.028, 0.064, 0.024), field_summer_w * field_open_w * 0.55 * hedge_soft);
+		* (1.0 + (soil_var - 0.5) * 0.34 + (moisture - 0.5) * 0.18);
+	albedo = mix(albedo, summer_crop_var, summer_w * 0.86);
+	// Dusty pale farm track / field verge along un-hedged parcel edges.
+	albedo = mix(albedo, vec3(0.23, 0.195, 0.135), field_summer_w * field_open_w * track_edge * 0.55);
 
-	// --- Phase 37A: per-field ploughed/mown furrow stripes -------------------
-	// Each Voronoi parcel gets its own deterministic orientation so neighbouring
-	// fields are worked in different directions, like real medieval strips. The
-	// fine stripe is band-limited by the pixel footprint so the plan and hero
-	// views never shimmer, and it is suppressed on woodland parcels and mostly
-	// buried under Winter snow.
+	// Band-limited conifer/deciduous canopy micro-grain for woodland parcels
+	// and hedgerows so distant forest belts read as textured tree crowns
+	// instead of smooth painted green polygons.
+	float canopy_vis = 1.0 - smoothstep(0.12, 0.55, px * 0.18);
+	float canopy_fine = mix(0.5,
+		fbm2(wp.xz * 0.22 + vec2(7.3, 19.1)) * 0.65
+		+ value_noise2(wp.xz * 0.48 + vec2(2.9, 11.7)) * 0.35,
+		canopy_vis);
+	vec3 woodland_col = mix(vec3(0.018, 0.042, 0.016), vec3(0.056, 0.088, 0.034),
+		smoothstep(0.22, 0.78, canopy_fine));
+	albedo = mix(albedo, woodland_col, summer_w * 0.88 * is_woodland);
+	albedo = mix(albedo, woodland_col * 0.92, field_summer_w * field_open_w * 0.82 * hedge_soft);
+
+	// --- Per-field ploughed/mown furrow & harvest swath stripes --------------
+	// Combine broad hay/harvest swaths (visible at 200-650 m) with finer
+	// plough furrows (visible closer in), each oriented per parcel.
+	float swath_fade = 1.0 - smoothstep(1.8, 6.0, px);
 	float furrow_fade = 1.0 - smoothstep(0.8, 3.8, px);
 	float f_ang = cell_id * 6.28318;
 	float cs = cos(f_ang);
 	float sn = sin(f_ang);
-	float furrow_coord = (cs * wp.x - sn * wp.z) * 0.85 + fbm2(wp.xz * 0.03) * 1.4;
+	float furrow_base = (cs * wp.x - sn * wp.z) + fbm2(wp.xz * 0.028) * 1.6;
+	float swath = 0.5 + 0.5 * sin(furrow_base * 0.32);
+	float furrow_coord = furrow_base * 0.85;
 	float furrow = 0.5 + 0.5 * sin(furrow_coord);
-	albedo *= mix(1.0, 0.88 + 0.22 * furrow, parcel_w * furrow_fade * (1.0 - is_woodland) * parcel_visibility);
+	float crop_stripe_mask = parcel_w * (1.0 - is_woodland) * parcel_visibility * (1.0 - hedge_soft);
+	albedo *= mix(1.0, 0.90 + 0.18 * swath, crop_stripe_mask * swath_fade);
+	albedo *= mix(1.0, 0.88 + 0.22 * furrow, crop_stripe_mask * furrow_fade);
 
-	// Directional soil clods break up the regular furrows at closer distances.
+	// Directional soil/grass micro-grain breaks up smooth polygons even at
+	// mid-far overview distances (~150-450 m).
 	vec2 grain_uv = vec2(cs * wp.x - sn * wp.z, sn * wp.x + cs * wp.z);
+	float grain_med = fbm2(grain_uv * vec2(0.28, 0.11));
 	float grain = fbm2(grain_uv * vec2(0.76, 0.24));
-	float grain_w = parcel_w * (1.0 - is_woodland) * parcel_visibility
-		* (1.0 - hedge_soft) * (1.0 - smoothstep(0.22, 1.10, px));
+	float grain_med_w = crop_stripe_mask * (1.0 - smoothstep(0.9, 3.6, px));
+	float grain_w = crop_stripe_mask * (1.0 - smoothstep(0.22, 1.10, px));
+	albedo *= 1.0 + (grain_med - 0.5) * 0.22 * grain_med_w;
 	albedo *= 1.0 + (grain - 0.5) * 0.18 * grain_w;
 
-	// --- Phase 42B: macro crop/meadow relief -------------------------------
-	// Gentle rolling micro-undulation plus the directional per-field furrow
-	// slope perturb the shading normal, so hillsides catch golden-hour light
-	// with real relief instead of reading as flat single-colour polygons. Both
-	// fade out once one relief feature drops below a few pixels, so there is
-	// zero moire at distance.
+	// --- Macro crop/meadow relief + canopy crown normal bump -----------------
 	float relief_fade = 1.0 - smoothstep(1.2, 6.5, px);
 	vec2 relief_p = wp.xz * 0.06;
 	float u0 = fbm2(relief_p);
 	float ux = fbm2(relief_p + vec2(0.04, 0.0));
 	float uz = fbm2(relief_p + vec2(0.0, 0.04));
 	vec3 relief_slope = vec3(u0 - ux, 0.0, u0 - uz) * 2.6;
-	float furrow_slope = cos(furrow_coord) * 0.85
-		* parcel_w * furrow_fade * (1.0 - is_woodland)
-		* parcel_visibility;
+	float furrow_slope = cos(furrow_coord) * 0.85 * crop_stripe_mask * furrow_fade;
 	vec3 furrow_n = vec3(cs, 0.0, -sn) * furrow_slope * 0.045;
-	vec3 relief_n = relief_slope * 0.32 * relief_fade + furrow_n;
-	// Hedgerow crests crown slightly so the soft strips catch light as raised
-	// scrub/treeline rather than a flat painted dark line.
+	vec3 relief_n = relief_slope * 0.34 * relief_fade + furrow_n;
+	// Canopy crown normal perturbation on woodland parcels & hedgerows so
+	// distant forest belts catch raking sunlight as textured treetops.
+	float c0 = canopy_fine;
+	float cx = fbm2((wp.xz + vec2(1.4, 0.0)) * 0.22 + vec2(7.3, 19.1));
+	float cz = fbm2((wp.xz + vec2(0.0, 1.4)) * 0.22 + vec2(7.3, 19.1));
+	vec3 canopy_n = vec3(c0 - cx, 0.0, c0 - cz) * 1.8 * canopy_vis;
+	float tree_mask = clamp(is_woodland * parcel_w + hedge_soft * field_open_w, 0.0, 1.0);
+	relief_n += canopy_n * tree_mask * 0.55;
 	relief_n += vec3(relief_slope.x, 0.0, relief_slope.z)
 		* (hedge_soft * field_gate * 0.45) * relief_fade;
 
@@ -248,8 +264,11 @@ void fragment() {
 	float ridge_rock = slope_rock
 		* smoothstep(0.38, 0.70, fbm2(wp.xz * 0.022 + vec2(17.0, 2.3)))
 		* smoothstep(4.0, 12.0, wp.y);
-	albedo = mix(albedo, albedo * vec3(0.48, 0.60, 0.48), macro_forest * 0.55);
-	albedo = mix(albedo, albedo * vec3(1.16, 1.10, 0.82), macro_pasture * 0.40);
+	// Apply macro forest darkening mostly off open summer crop parcels so
+	// sunlit golden wheat & pasture stay bright while pine belts stay deep.
+	float forest_belt_w = macro_forest * mix(0.55, 0.26, summer_w * (1.0 - is_woodland));
+	albedo = mix(albedo, mix(albedo * vec3(0.42, 0.56, 0.44), woodland_col, 0.35), forest_belt_w);
+	albedo = mix(albedo, albedo * vec3(1.16, 1.10, 0.84), macro_pasture * 0.36);
 	// Phase 26A: wider, softer slope threshold and a lighter blend weight so the
 	// exposed granite fades organically into the snow/turf instead of stamping
 	// a harsh dark linear streak down the steep hillside.
@@ -460,24 +479,24 @@ void fragment() {
 	// Low valleys gather a little more mist than high exposed hill crests.
 	float h_weight = 1.0 - smoothstep(4.0, 48.0, wp.y) * 0.19;
 	float aerial_mix = clamp(aerial * h_weight, 0.0, 0.86);
-	// Season-matched cool Nordic horizon tones: Summer blue-slate, muted
-	// grey-blue Autumn, pale icy Winter mist.
-	vec3 aerial_summer = vec3(0.12, 0.23, 0.29);
+	// Season-matched cool Nordic horizon tones: pale misty blue-grey Summer
+	// ridges, muted grey-blue Autumn, pale icy Winter mist.
+	vec3 aerial_summer = vec3(0.32, 0.38, 0.45);
 	vec3 aerial_autumn = vec3(0.34, 0.36, 0.40);
 	vec3 aerial_winter = vec3(0.74, 0.81, 0.90);
 	vec3 aerial_col = mix(aerial_summer, aerial_autumn,
 		clamp(autumn_warmth, 0.0, 1.0) * (1.0 - clamp(snow_cover, 0.0, 1.0)));
 	aerial_col = mix(aerial_col, aerial_winter, clamp(snow_cover, 0.0, 1.0));
 	float mist_strength = max(snow_cover, autumn_warmth);
-	albedo = mix(albedo, aerial_col, aerial_mix * mix(0.40, 0.86, mist_strength));
+	albedo = mix(albedo, aerial_col, aerial_mix * mix(0.48, 0.86, mist_strength));
 	// A last whisper-thin mist wash on the farthest ridges so they melt fully
 	// into the horizon band.
 	float far_haze = smoothstep(900.0, 1500.0, cam_dist);
-	albedo = mix(albedo, aerial_col, far_haze * mix(0.05, 0.18, mist_strength));
+	albedo = mix(albedo, aerial_col, far_haze * mix(0.14, 0.22, mist_strength));
 	// Faint in-scattered light so far ridges genuinely dissolve into the mist
 	// rather than merely darkening toward it.
-	EMISSION = aerial_col * (aerial_mix * 0.16 + far_haze * 0.04)
-		* mix(0.25, 1.0, mist_strength);
+	EMISSION = aerial_col * (aerial_mix * 0.10 + far_haze * 0.04)
+		* mix(0.30, 1.0, mist_strength);
 
 	ALBEDO = albedo;
 
