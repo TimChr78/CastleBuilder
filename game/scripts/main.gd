@@ -139,7 +139,7 @@ var _sun_hour := 16.2
 var _procedural_textures: Dictionary = {}
 var _reduced_motion := false
 
-var _masonry_material: ShaderMaterial
+var _masonry_material: Material
 var _cutaway_material: ShaderMaterial
 var _terrain_material: ShaderMaterial
 var _water_material: ShaderMaterial
@@ -280,10 +280,45 @@ func _process(delta: float) -> void:
 	_update_coplay_heartbeat(delta)
 
 
+func _load_pbr_texture(res_path: String) -> Texture2D:
+	var abs_path := ProjectSettings.globalize_path(res_path)
+	if FileAccess.file_exists(abs_path):
+		var img := Image.load_from_file(abs_path)
+		if img != null and not img.is_empty():
+			img.generate_mipmaps()
+			return ImageTexture.create_from_image(img)
+	if ResourceLoader.exists(res_path):
+		return load(res_path) as Texture2D
+	return null
+
+
+const MASONRY_SIMPLE_SHADER := preload("res://shaders/masonry_simple.gdshader")
+
+
+func _make_standard_masonry_material() -> ShaderMaterial:
+	var mat := ShaderMaterial.new()
+	mat.shader = MASONRY_SIMPLE_SHADER
+	var base := "res://assets/textures/pbr/cc0_castle_wall_slates/"
+	mat.set_shader_parameter("albedo_tex", _load_pbr_texture(base + "albedo.jpg"))
+	mat.set_shader_parameter("normal_tex", _load_pbr_texture(base + "normal.png"))
+	mat.set_shader_parameter("roughness_tex", _load_pbr_texture(base + "roughness.png"))
+	mat.set_shader_parameter("ao_tex", _load_pbr_texture(base + "ao.png"))
+	mat.set_shader_parameter("height_tex", _load_pbr_texture(base + "height.png"))
+	mat.set_shader_parameter("stone_tint", Color(0.64, 0.70, 0.78))
+	mat.set_shader_parameter("desaturate", 0.34)
+	mat.set_shader_parameter("tile_scale", 0.24)
+	mat.set_shader_parameter("normal_strength", 1.65)
+	mat.set_shader_parameter("parallax_depth", 0.028)
+	mat.set_shader_parameter("ao_strength", 0.65)
+	mat.set_shader_parameter("macro_variation", 0.22)
+	mat.set_shader_parameter("build_front", 1.0)
+	return mat
+
+
 func _make_materials() -> void:
-	_masonry_material = ShaderMaterial.new()
-	_masonry_material.shader = MASONRY_SHADER
-	_masonry_material.set_shader_parameter("build_front", 1.0)
+	# Step 2 (Remove before you add): replace the 2,225-line masonry.gdshader
+	# with a clean StandardMaterial3D driven by a scanned CC0 PBR stone set.
+	_masonry_material = _make_standard_masonry_material()
 
 	# Dollhouse pass: identical shading, but with back-face culling disabled so
 	# sliced walls show their interior. Only assigned while a cut is active.
@@ -321,8 +356,8 @@ func _apply_procedural_textures() -> void:
 ## Mirror a shared masonry uniform onto both render passes so a material swap
 ## never shows a stale construction front, palette, frost or light direction.
 func _set_masonry_parameter(parameter: StringName, value: Variant) -> void:
-	if _masonry_material != null:
-		_masonry_material.set_shader_parameter(parameter, value)
+	if _masonry_material is ShaderMaterial:
+		(_masonry_material as ShaderMaterial).set_shader_parameter(parameter, value)
 	if _cutaway_material != null:
 		_cutaway_material.set_shader_parameter(parameter, value)
 
@@ -3063,7 +3098,7 @@ func _apply_cutaway() -> void:
 
 
 ## Material for chunk meshes under the current cutaway state (M4b).
-func _active_masonry_material() -> ShaderMaterial:
+func _active_masonry_material() -> Material:
 	if _cutaway_mode > 0 and _cutaway_material != null:
 		return _cutaway_material
 	return _masonry_material

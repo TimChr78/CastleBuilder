@@ -695,6 +695,7 @@ func rebuild(elements: Array, style_id: String, terrain_mesh: ArrayMesh = null) 
 	# the upper battered faces. Both are emissive/geometry-only, no new lights.
 	_add_wall_torches(elements, keeps)
 	_add_heraldic_banners(elements, keeps, style_id)
+	_add_weathering_decals(elements, towers)
 
 	_apply_visibility()
 
@@ -3412,6 +3413,27 @@ func _add_window_assembly(
 	if surround == null:
 		surround = _stone_material
 	_add_mesh_instance(root, kit["frame"], surround, Vector3.ZERO, "Frame", true)
+	# Step 2B: deliberate rainwater/soot runoff streak projected below every window sill.
+	var sill_tex := _get_decal_texture("res://assets/textures/decals/grime_streak.png")
+	if sill_tex != null:
+		var sill_decal := Decal.new()
+		sill_decal.name = "SillGrimeDecal"
+		sill_decal.texture_albedo = sill_tex
+		sill_decal.size = Vector3(1.65, 1.10, 2.60)
+		sill_decal.albedo_mix = 0.72
+		sill_decal.normal_fade = 0.45
+		sill_decal.upper_fade = 0.20
+		sill_decal.lower_fade = 0.25
+		sill_decal.distance_fade_enabled = true
+		sill_decal.distance_fade_begin = 95.0
+		sill_decal.distance_fade_length = 25.0
+		# In window local space, +Z is outward normal and -Y is down.
+		# Decal projects along local -Y, with texture V pointing along local +Z.
+		sill_decal.transform = Transform3D(
+			Basis(Vector3(1.0, 0.0, 0.0), Vector3(0.0, 0.0, 1.0), Vector3(0.0, -1.0, 0.0)),
+			Vector3(0.0, -1.60, 0.12)
+		)
+		root.add_child(sill_decal)
 	# Phase 45A: 0.22 m deep dark interior shadow box behind the glazing so the
 	# window is a real hole in the wall, not a pane stuck on the face.
 	_add_mesh_instance(
@@ -5267,3 +5289,153 @@ func _clear() -> void:
 				remove_child(node)
 				node.free()
 		(list as Array).clear()
+
+
+var _decal_textures: Dictionary = {}
+
+
+func _get_decal_texture(res_path: String) -> Texture2D:
+	if _decal_textures.has(res_path):
+		return _decal_textures[res_path]
+	var tex: Texture2D = null
+	var abs_path := ProjectSettings.globalize_path(res_path)
+	if FileAccess.file_exists(abs_path):
+		var img := Image.load_from_file(abs_path)
+		if img != null and not img.is_empty():
+			img.generate_mipmaps()
+			tex = ImageTexture.create_from_image(img)
+	elif ResourceLoader.exists(res_path):
+		tex = load(res_path) as Texture2D
+	_decal_textures[res_path] = tex
+	return tex
+
+
+func _spawn_wall_decal(
+	parent: Node3D,
+	tex: Texture2D,
+	world_pos: Vector3,
+	outward: Vector3,
+	width: float,
+	height: float,
+	depth: float,
+	albedo_mix: float,
+	fade_dist: float
+) -> void:
+	var n := Vector3(outward.x, 0.0, outward.z)
+	if n.length_squared() < 1e-4:
+		return
+	n = n.normalized()
+	var z_axis := Vector3.DOWN
+	var x_axis := n.cross(z_axis).normalized()
+	var decal := Decal.new()
+	decal.texture_albedo = tex
+	decal.size = Vector3(width, depth, height)
+	decal.albedo_mix = albedo_mix
+	decal.normal_fade = 0.48
+	decal.upper_fade = 0.22
+	decal.lower_fade = 0.25
+	decal.distance_fade_enabled = true
+	decal.distance_fade_begin = fade_dist
+	decal.distance_fade_length = 30.0
+	decal.transform = Transform3D(Basis(x_axis, n, z_axis), world_pos)
+	parent.add_child(decal)
+
+
+## Step 2B: deliberate, keep-core-driven architectural weathering decals.
+## Places damp/moss bands along wall & tower bases and rainwater/soot streaks
+## below wall parapets and tower eaves (window sill streaks are added in
+## _add_window_assembly).
+func _add_weathering_decals(elements: Array, towers: Array) -> void:
+	var grime_tex := _get_decal_texture("res://assets/textures/decals/grime_streak.png")
+	var base_tex := _get_decal_texture("res://assets/textures/decals/wall_base_moss.png")
+	if grime_tex == null and base_tex == null:
+		return
+
+	var root := Node3D.new()
+	root.name = "WeatheringDecals"
+	add_child(root)
+	_detail_nodes.append(root)
+
+	# 1. Curtain wall bases (damp earth + moss) and upper parapet/cornice streaks.
+	for wall in _collect_walls(elements):
+		var start: Vector2 = wall["start"]
+		var end: Vector2 = wall["end"]
+		var length := float(wall["length"])
+		var thickness := float(wall["thickness"])
+		var base_y := float(wall["base_y"])
+		var height := float(wall["height"])
+		var dir := (end - start).normalized()
+		var left_n := Vector3(-dir.y, 0.0, dir.x)
+		var seg_count := maxi(1, int(round(length / 6.5)))
+		var seg_w := (length / float(seg_count)) * 1.18
+
+		for side_val in [-1.0, 1.0]:
+			var side := float(side_val)
+			var outward: Vector3 = left_n * side
+			var offset_xz := Vector2(outward.x, outward.z) * (thickness * 0.5 + 0.20)
+			for s in range(seg_count):
+				var frac := (float(s) + 0.5) / float(seg_count)
+				var pt := start.lerp(end, frac) + offset_xz
+				if base_tex != null:
+					_spawn_wall_decal(
+						root,
+						base_tex,
+						Vector3(pt.x, base_y + 1.10, pt.y),
+						outward,
+						seg_w,
+						2.45,
+						1.40,
+						0.78,
+						155.0
+					)
+				if grime_tex != null and height >= 4.5:
+					_spawn_wall_decal(
+						root,
+						grime_tex,
+						Vector3(pt.x, base_y + height - 1.15, pt.y),
+						outward,
+						seg_w,
+						2.35,
+						1.30,
+						0.60,
+						145.0
+					)
+
+	# 2. Tower bases (damp moss ring) and under-eave runoff streaks.
+	for tower in towers:
+		var centre: Vector2 = tower["centre"]
+		var radius := float(tower["radius"])
+		var base_y := float(tower["base_y"])
+		var top_y := float(tower["top"])
+		var height := top_y - base_y
+		var panels := 6
+		var panel_w := (TAU * radius / float(panels)) * 1.32
+		for p in range(panels):
+			var ang := TAU * float(p) / float(panels)
+			var outward := Vector3(cos(ang), 0.0, sin(ang))
+			var px := centre.x + outward.x * (radius + 0.25)
+			var pz := centre.y + outward.z * (radius + 0.25)
+			if base_tex != null:
+				_spawn_wall_decal(
+					root,
+					base_tex,
+					Vector3(px, base_y + 1.15, pz),
+					outward,
+					panel_w,
+					2.55,
+					1.50,
+					0.80,
+					155.0
+				)
+			if grime_tex != null and height >= 5.0:
+				_spawn_wall_decal(
+					root,
+					grime_tex,
+					Vector3(px, top_y - 1.35, pz),
+					outward,
+					panel_w,
+					2.70,
+					1.50,
+					0.64,
+					145.0
+				)

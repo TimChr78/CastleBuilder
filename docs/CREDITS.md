@@ -13,6 +13,7 @@ Keepwright ships only procedural, self-made, MIT, CC0-1.0, CC-BY-4.0, or AI-gene
 | foliage_card.gdshader | `game/shaders/foliage_card.gdshader` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
 | masonry.gdshader | `game/shaders/masonry.gdshader` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
 | masonry_cutaway.gdshader | `game/shaders/masonry_cutaway.gdshader` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
+| masonry_simple.gdshader | `game/shaders/masonry_simple.gdshader` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
 | terrain.gdshader | `game/shaders/terrain.gdshader` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
 | water.gdshader | `game/shaders/water.gdshader` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
 
@@ -38,6 +39,8 @@ Keepwright ships only procedural, self-made, MIT, CC0-1.0, CC-BY-4.0, or AI-gene
 
 | Asset | Path | Author | Licence | Source |
 | --- | --- | --- | --- | --- |
+| grime_streak.png | `game/assets/textures/decals/grime_streak.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
+| wall_base_moss.png | `game/assets/textures/decals/wall_base_moss.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
 | foliage_birch_card.png | `game/assets/textures/foliage_birch_card.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
 | foliage_broadleaf_card.png | `game/assets/textures/foliage_broadleaf_card.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
 | foliage_pine_card.png | `game/assets/textures/foliage_pine_card.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
@@ -46,6 +49,11 @@ Keepwright ships only procedural, self-made, MIT, CC0-1.0, CC-BY-4.0, or AI-gene
 | lut_summer_golden.png | `game/assets/textures/lut_summer_golden.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
 | lut_winter_nordic.png | `game/assets/textures/lut_winter_nordic.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
 | brick_baltic_albedo.png | `game/assets/textures/pbr/brick_baltic_albedo.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
+| albedo.jpg | `game/assets/textures/pbr/cc0_castle_wall_slates/albedo.jpg` | Poly Haven (Dimitrios Savva / Rico Cilliers) | CC0-1.0 | [polyhaven.com/a/castle_wall_slates](https://polyhaven.com/a/castle_wall_slates) |
+| ao.png | `game/assets/textures/pbr/cc0_castle_wall_slates/ao.png` | Poly Haven (Dimitrios Savva / Rico Cilliers) | CC0-1.0 | [polyhaven.com/a/castle_wall_slates](https://polyhaven.com/a/castle_wall_slates) |
+| height.png | `game/assets/textures/pbr/cc0_castle_wall_slates/height.png` | Poly Haven (Dimitrios Savva / Rico Cilliers) | CC0-1.0 | [polyhaven.com/a/castle_wall_slates](https://polyhaven.com/a/castle_wall_slates) |
+| normal.png | `game/assets/textures/pbr/cc0_castle_wall_slates/normal.png` | Poly Haven (Dimitrios Savva / Rico Cilliers) | CC0-1.0 | [polyhaven.com/a/castle_wall_slates](https://polyhaven.com/a/castle_wall_slates) |
+| roughness.png | `game/assets/textures/pbr/cc0_castle_wall_slates/roughness.png` | Poly Haven (Dimitrios Savva / Rico Cilliers) | CC0-1.0 | [polyhaven.com/a/castle_wall_slates](https://polyhaven.com/a/castle_wall_slates) |
 | cliff_granite_albedo.png | `game/assets/textures/pbr/cliff_granite_albedo.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
 | granite_nordic_albedo.png | `game/assets/textures/pbr/granite_nordic_albedo.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
 | limestone_dressed_albedo.png | `game/assets/textures/pbr/limestone_dressed_albedo.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
@@ -78,7 +86,7 @@ Keepwright ships only procedural, self-made, MIT, CC0-1.0, CC-BY-4.0, or AI-gene
 
 | Licence | Shipped entries |
 | --- | ---: |
-| CC0-1.0 | 3 |
-| self-made | 40 |
+| CC0-1.0 | 8 |
+| self-made | 43 |
 
 Manifest schema version 1.
