@@ -39,6 +39,9 @@ Keepwright ships only procedural, self-made, MIT, CC0-1.0, CC-BY-4.0, or AI-gene
 
 | Asset | Path | Author | Licence | Source |
 | --- | --- | --- | --- | --- |
+| rock_09_arm_1k.jpg | `game/assets/models/rocks_cc0/rock_09/textures/rock_09_arm_1k.jpg` | Poly Haven (Dimitrios Savva / Rico Cilliers) | CC0-1.0 | [polyhaven.com/a/rock_09](https://polyhaven.com/a/rock_09) |
+| rock_09_diff_1k.jpg | `game/assets/models/rocks_cc0/rock_09/textures/rock_09_diff_1k.jpg` | Poly Haven (Dimitrios Savva / Rico Cilliers) | CC0-1.0 | [polyhaven.com/a/rock_09](https://polyhaven.com/a/rock_09) |
+| rock_09_nor_gl_1k.jpg | `game/assets/models/rocks_cc0/rock_09/textures/rock_09_nor_gl_1k.jpg` | Poly Haven (Dimitrios Savva / Rico Cilliers) | CC0-1.0 | [polyhaven.com/a/rock_09](https://polyhaven.com/a/rock_09) |
 | grime_streak.png | `game/assets/textures/decals/grime_streak.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
 | wall_base_moss.png | `game/assets/textures/decals/wall_base_moss.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
 | foliage_birch_card.png | `game/assets/textures/foliage_birch_card.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
@@ -72,6 +75,8 @@ Keepwright ships only procedural, self-made, MIT, CC0-1.0, CC-BY-4.0, or AI-gene
 | cliff_2.glb | `game/assets/models/cliffs/cliff_2.glb` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
 | cliff_3.glb | `game/assets/models/cliffs/cliff_3.glb` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
 | cliff_4.glb | `game/assets/models/cliffs/cliff_4.glb` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
+| rock_09.bin | `game/assets/models/rocks_cc0/rock_09/rock_09.bin` | Poly Haven (Dimitrios Savva / Rico Cilliers) | CC0-1.0 | [polyhaven.com/a/rock_09](https://polyhaven.com/a/rock_09) |
+| rock_09_1k.gltf | `game/assets/models/rocks_cc0/rock_09/rock_09_1k.gltf` | Poly Haven (Dimitrios Savva / Rico Cilliers) | CC0-1.0 | [polyhaven.com/a/rock_09](https://polyhaven.com/a/rock_09) |
 | birch_0.glb | `game/assets/models/trees/birch_0.glb` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
 | birch_1.glb | `game/assets/models/trees/birch_1.glb` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
 | birch_2.glb | `game/assets/models/trees/birch_2.glb` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
@@ -86,7 +91,7 @@ Keepwright ships only procedural, self-made, MIT, CC0-1.0, CC-BY-4.0, or AI-gene
 
 | Licence | Shipped entries |
 | --- | ---: |
-| CC0-1.0 | 8 |
+| CC0-1.0 | 13 |
 | self-made | 43 |
 
 Manifest schema version 1.

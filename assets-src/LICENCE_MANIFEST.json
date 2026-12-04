@@ -510,6 +510,56 @@
       "url": "https://github.com/TimChr78/CastleBuilder",
       "shipped": true,
       "ai_generated": false
+    },
+    {
+      "path": "game/assets/models/rocks_cc0/rock_09/rock_09.bin",
+      "kind": "model",
+      "source": "Poly Haven rock_09 1K photogrammetry CC0 rock asset.",
+      "author": "Poly Haven (Dimitrios Savva / Rico Cilliers)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/rock_09",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/models/rocks_cc0/rock_09/rock_09_1k.gltf",
+      "kind": "model",
+      "source": "Poly Haven rock_09 1K photogrammetry CC0 rock asset.",
+      "author": "Poly Haven (Dimitrios Savva / Rico Cilliers)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/rock_09",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/models/rocks_cc0/rock_09/textures/rock_09_arm_1k.jpg",
+      "kind": "texture",
+      "source": "Poly Haven rock_09 1K photogrammetry CC0 rock asset.",
+      "author": "Poly Haven (Dimitrios Savva / Rico Cilliers)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/rock_09",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/models/rocks_cc0/rock_09/textures/rock_09_diff_1k.jpg",
+      "kind": "texture",
+      "source": "Poly Haven rock_09 1K photogrammetry CC0 rock asset.",
+      "author": "Poly Haven (Dimitrios Savva / Rico Cilliers)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/rock_09",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/models/rocks_cc0/rock_09/textures/rock_09_nor_gl_1k.jpg",
+      "kind": "texture",
+      "source": "Poly Haven rock_09 1K photogrammetry CC0 rock asset.",
+      "author": "Poly Haven (Dimitrios Savva / Rico Cilliers)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/rock_09",
+      "shipped": true,
+      "ai_generated": false
     }
   ]
 }

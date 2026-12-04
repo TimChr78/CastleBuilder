@@ -236,6 +236,7 @@ var _pine_bark_mat: StandardMaterial3D
 var _birch_bark_mat: StandardMaterial3D
 var _broadleaf_bark_mat: StandardMaterial3D
 var _boulder_mesh: ArrayMesh
+var _cc0_rock_material: StandardMaterial3D
 var _tuft_mesh: ArrayMesh
 var _grass_clump_mesh: ArrayMesh
 var _grass_blade_mesh: ArrayMesh
@@ -459,7 +460,7 @@ func rebuild(
 	# trunk-to-turf seams with dense living clumps instead of a crisp line.
 	var grounding_rng := RandomNumberGenerator.new()
 	grounding_rng.seed = _site_seed(site_id) + 137
-	_scatter_wall_base_grounding(elements, site_id, grounding_rng)
+	_scatter_wall_base_grounding(verts, elements, site_id, grounding_rng)
 	_scatter_gatehouse_flagstones(verts, elements, castle_centre, grounding_rng)
 	_scatter_tree_root_tufts(site_id, grounding_rng)
 
@@ -957,7 +958,8 @@ func _scatter_boulders(
 	var target := _boulder_target(site_id)
 	var bohus := site_id == "bohus_bagaholmen"
 	var coastal := site_id == "coastal_headland"
-	var mmi := _create_layer("Boulders", _boulder_mesh, _make_material(), target, true)
+	var boulder_mat: Material = _cc0_rock_material if _cc0_rock_material != null else _make_material()
+	var mmi := _create_layer("Boulders", _boulder_mesh, boulder_mat, target, true)
 	var mm := mmi.multimesh
 	var placed := 0
 	for _i in range(target * 40):
@@ -3687,7 +3689,7 @@ func _scatter_bohus_heath(
 		"BohusHeathTufts", _tuft_mesh, _make_tuft_material(), tuft_target, false
 	).multimesh
 	var cobble_mm := _create_layer(
-		"BohusCreviceRubble", _boulder_mesh, _make_material(), shrub_target, false
+		"BohusCreviceRubble", _build_boulder_mesh(), _make_material(), shrub_target, false
 	).multimesh
 	var cobble_placed := 0
 	var shrub_placed := 0
@@ -3951,9 +3953,47 @@ func _place_wall_shrub(
 ## the 0.10..0.95 m band outside the footing. Wall start/end heights are the
 ## exact sampled terrain heights exported by keep-gd, so the fringe is seated on
 ## the real turf and the hard 90-degree stone-to-meadow seam dissolves.
+func _sample_grid_y(
+	verts: PackedVector3Array,
+	side: int,
+	min_x: float,
+	min_z: float,
+	step_x: float,
+	step_z: float,
+	x: float,
+	z: float,
+	fallback_y: float
+) -> float:
+	if side < 2 or step_x <= 0.0 or step_z <= 0.0:
+		return fallback_y
+	var fx := (x - min_x) / step_x
+	var fz := (z - min_z) / step_z
+	if fx < 0.0 or fz < 0.0 or fx >= float(side - 1) or fz >= float(side - 1):
+		return fallback_y
+	var ix := int(floor(fx))
+	var iz := int(floor(fz))
+	var tx := fx - float(ix)
+	var tz := fz - float(iz)
+	var y00 := verts[iz * side + ix].y
+	var y10 := verts[iz * side + ix + 1].y
+	var y01 := verts[(iz + 1) * side + ix].y
+	var y11 := verts[(iz + 1) * side + ix + 1].y
+	return lerpf(lerpf(y00, y10, tx), lerpf(y01, y11, tx), tz)
+
+
 func _scatter_wall_base_grounding(
-	elements: Array, site_id: String, rng: RandomNumberGenerator
+	verts: PackedVector3Array, elements: Array, site_id: String, rng: RandomNumberGenerator
 ) -> void:
+	var grid_side := int(round(sqrt(float(verts.size()))))
+	var grid_min_x := 0.0
+	var grid_min_z := 0.0
+	var grid_step_x := 0.0
+	var grid_step_z := 0.0
+	if grid_side >= 2 and grid_side * grid_side == verts.size():
+		grid_min_x = verts[0].x
+		grid_min_z = verts[0].z
+		grid_step_x = (verts[grid_side - 1].x - grid_min_x) / float(grid_side - 1)
+		grid_step_z = (verts[(grid_side - 1) * grid_side].z - grid_min_z) / float(grid_side - 1)
 	var walls: Array = []
 	var towers: Array = []
 	for entry in elements:
@@ -3977,7 +4017,7 @@ func _scatter_wall_base_grounding(
 	var grass_material: Material = _grass_material
 	if grass_material == null:
 		grass_material = _make_grass_material()
-	var cobble_material := _make_material()
+	var cobble_material: StandardMaterial3D = _cc0_rock_material if _cc0_rock_material != null else _make_material()
 	_base_cobble_material = cobble_material
 	var grass_layer := _create_layer(
 		"WallBaseGrass", _grass_clump_mesh, grass_material, 3400, false
@@ -3988,9 +4028,9 @@ func _scatter_wall_base_grounding(
 	)
 	flower_layer.visibility_range_end = 105.0
 	var cobble_layer := _create_layer(
-		"WallBaseCobbles", _boulder_mesh, cobble_material, 2400, false
+		"WallBaseCobbles", _boulder_mesh, cobble_material, 420, true
 	)
-	cobble_layer.visibility_range_end = 95.0
+	cobble_layer.visibility_range_end = 60.0
 	var grass_mm := grass_layer.multimesh
 	var flower_mm := flower_layer.multimesh
 	var cobble_mm := cobble_layer.multimesh
@@ -4023,6 +4063,8 @@ func _scatter_wall_base_grounding(
 		var base_y_start := float(wall.get("start_y", wall.get("base_y", 0.0)))
 		var base_y_end := float(wall.get("end_y", wall.get("base_y", 0.0)))
 		var samples := maxi(4, int(length / wall_spacing))
+		var wall_cobbles := 0
+		var max_wall_cobbles := maxi(4, int(length / 3.2))
 		for i in range(samples):
 			var t := clampf(
 				(float(i) + rng.randf_range(0.15, 0.85)) / float(samples), 0.0, 1.0
@@ -4033,12 +4075,13 @@ func _scatter_wall_base_grounding(
 			var side := 1.0 if rng.randf() < 0.86 else -1.0
 			var outward := perp * side
 			var offset := thickness * 0.5 + rng.randf_range(0.10, 0.95)
-			var ground_y := lerpf(base_y_start, base_y_end, clampf(t, 0.0, 1.0))
-			var point := Vector3(
-				along.x + outward.x * offset,
-				ground_y,
-				along.y + outward.y * offset
+			var px := along.x + outward.x * offset
+			var pz := along.y + outward.y * offset
+			var ground_y := _sample_grid_y(
+				verts, grid_side, grid_min_x, grid_min_z, grid_step_x, grid_step_z,
+				px, pz, lerpf(base_y_start, base_y_end, clampf(t, 0.0, 1.0))
 			)
+			var point := Vector3(px, ground_y, pz)
 			if rng.randf() < 0.24 and flower_placed < flower_mm.instance_count:
 				var flower_scale := rng.randf_range(0.95, 1.30)
 				flower_mm.set_instance_transform(
@@ -4072,13 +4115,14 @@ func _scatter_wall_base_grounding(
 					)
 				)
 				grass_placed += 1
-			var rubble_chance := 0.40
+			var rubble_chance := 0.14
 			if coastal:
 				var local := Vector2(point.x, point.z) - castle_origin
 				var drift := _value_noise(local.x * 0.46, local.y * 0.46, 173)
-				rubble_chance = lerpf(0.38, 0.94, smoothstep(0.20, 0.72, drift))
-			if rng.randf() < rubble_chance and cobble_placed < cobble_mm.instance_count:
+				rubble_chance = lerpf(0.14, 0.36, smoothstep(0.20, 0.72, drift))
+			if rng.randf() < rubble_chance and wall_cobbles < max_wall_cobbles and cobble_placed < cobble_mm.instance_count:
 				cobble_placed = _place_base_cobble(cobble_mm, cobble_placed, point, rng)
+				wall_cobbles += 1
 
 	for tower in towers:
 		var centre: Vector2 = tower.get("center", Vector2.ZERO)
@@ -4086,17 +4130,20 @@ func _scatter_wall_base_grounding(
 		var base_y := float(tower.get("base_y", 0.0))
 		var circumference := TAU * (radius + 0.6)
 		var samples := maxi(12, int(circumference / 0.46))
+		var tower_cobbles := 0
 		for i in range(samples):
 			var angle := TAU * (
 				(float(i) + rng.randf_range(0.10, 0.90)) / float(samples)
 			)
 			var outward := Vector2(cos(angle), sin(angle))
 			var offset := radius + rng.randf_range(0.10, 0.95)
-			var point := Vector3(
-				centre.x + outward.x * offset,
-				base_y,
-				centre.y + outward.y * offset
+			var tpx := centre.x + outward.x * offset
+			var tpz := centre.y + outward.y * offset
+			var tgy := _sample_grid_y(
+				verts, grid_side, grid_min_x, grid_min_z, grid_step_x, grid_step_z,
+				tpx, tpz, base_y
 			)
+			var point := Vector3(tpx, tgy, tpz)
 			if rng.randf() < 0.26 and flower_placed < flower_mm.instance_count:
 				var flower_scale := rng.randf_range(0.95, 1.30)
 				flower_mm.set_instance_transform(
@@ -4130,8 +4177,9 @@ func _scatter_wall_base_grounding(
 					)
 				)
 				grass_placed += 1
-			if rng.randf() < 0.45 and cobble_placed < cobble_mm.instance_count:
+			if rng.randf() < 0.22 and tower_cobbles < 8 and cobble_placed < cobble_mm.instance_count:
 				cobble_placed = _place_base_cobble(cobble_mm, cobble_placed, point, rng)
+				tower_cobbles += 1
 
 	grass_mm.visible_instance_count = grass_placed
 	flower_mm.visible_instance_count = flower_placed
@@ -4146,17 +4194,17 @@ func _scatter_wall_base_grounding(
 func _place_base_cobble(
 	mm: MultiMesh, slot: int, ground: Vector3, rng: RandomNumberGenerator
 ) -> int:
-	# 0.25..0.65 m across: small enough to read as footing scree, large enough
-	# to break the silhouette against the lush fringe.
-	var size := rng.randf_range(0.12, 0.25)
+	# 0.24..0.46 m across: visible weathered stones & rubble peeking out of the
+	# grass along wall and tower bases.
+	var size := rng.randf_range(0.24, 0.46)
 	var basis := Basis(Vector3.UP, rng.randf_range(0.0, TAU))
 	basis = basis * Basis(Vector3.RIGHT, rng.randf_range(-0.30, 0.30))
 	basis = basis.scaled(Vector3(
-		size * rng.randf_range(0.85, 1.30),
-		size * rng.randf_range(0.55, 0.85),
-		size * rng.randf_range(0.85, 1.30)
+		size * rng.randf_range(0.85, 1.35),
+		size * rng.randf_range(0.50, 0.80),
+		size * rng.randf_range(0.85, 1.35)
 	))
-	var sink := size * rng.randf_range(0.42, 0.62)
+	var sink := size * rng.randf_range(0.22, 0.38)
 	mm.set_instance_transform(
 		slot, Transform3D(basis, ground - Vector3(0.0, sink, 0.0))
 	)
@@ -4195,7 +4243,8 @@ func _scatter_gatehouse_flagstones(
 	var mat := _make_material()
 	mat.roughness = 0.92
 	var capacity := gates.size() * 48
-	var layer := _create_layer("GatehouseFlagstones", _boulder_mesh, mat, capacity, false)
+	var flagstone_mesh := _build_boulder_mesh()
+	var layer := _create_layer("GatehouseFlagstones", flagstone_mesh, mat, capacity, false)
 	layer.visibility_range_end = 85.0
 	var mm := layer.multimesh
 	var placed := 0
@@ -5496,7 +5545,11 @@ func _ensure_meshes() -> void:
 	if _broadleaf_mesh == null:
 		_broadleaf_mesh = _build_broadleaf_mesh()
 	if _boulder_mesh == null:
-		_boulder_mesh = _build_boulder_mesh()
+		var loaded := _load_cc0_rock_mesh("res://assets/models/rocks_cc0/rock_09/rock_09_1k.gltf")
+		if loaded != null:
+			_boulder_mesh = loaded
+		else:
+			_boulder_mesh = _build_boulder_mesh()
 	if _tuft_mesh == null:
 		_tuft_mesh = _build_tuft_mesh()
 	if _grass_clump_mesh == null:
@@ -5732,6 +5785,71 @@ func _finalize_tree_mesh(mesh: ArrayMesh, is_pine: bool) -> ArrayMesh:
 	mesh.surface_set_material(0, _make_material())
 	mesh.surface_set_material(1, _make_leaf_card_material(is_pine))
 	return mesh
+
+
+## Load a Poly Haven CC0 photogrammetry rock GLTF at runtime, normalising it to
+## a ~1 m unit radius so it drops into all boulder, rubble and wall-base cobble
+## scatter layers with its baked 1K PBR diffuse/normal/ORM material intact.
+func _load_cc0_rock_mesh(gltf_res_path: String) -> ArrayMesh:
+	var abs_path := ProjectSettings.globalize_path(gltf_res_path)
+	if not FileAccess.file_exists(abs_path):
+		return null
+	var doc := GLTFDocument.new()
+	var state := GLTFState.new()
+	if doc.append_from_file(abs_path, state) != OK:
+		return null
+	var scene := doc.generate_scene(state)
+	if scene == null:
+		return null
+
+	var found_mesh: Mesh = null
+	var found_mat: Material = null
+	var stack: Array[Node] = [scene]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		if cur is MeshInstance3D:
+			var mi := cur as MeshInstance3D
+			if mi.mesh != null and mi.mesh.get_surface_count() > 0:
+				found_mesh = mi.mesh
+				found_mat = mi.get_active_material(0)
+				if found_mat == null:
+					found_mat = mi.mesh.surface_get_material(0)
+				break
+		for child in cur.get_children():
+			stack.append(child)
+
+	var out_mesh: ArrayMesh = null
+	if found_mesh != null:
+		var arrays := found_mesh.surface_get_arrays(0)
+		var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		if verts.size() > 0:
+			var aabb := found_mesh.get_aabb()
+			var centre := aabb.position + aabb.size * 0.5
+			var half_max := maxf(maxf(aabb.size.x, aabb.size.y), aabb.size.z) * 0.5
+			var inv_scale := 1.0 / maxf(half_max, 0.001)
+			var norm_verts := PackedVector3Array()
+			norm_verts.resize(verts.size())
+			for i in range(verts.size()):
+				var v := (verts[i] - centre) * inv_scale
+				# Seat rock base slightly below y=0 so it embeds naturally in soil.
+				v.y += 0.15
+				norm_verts[i] = v
+			arrays[Mesh.ARRAY_VERTEX] = norm_verts
+			out_mesh = ArrayMesh.new()
+			out_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+
+			if found_mat is StandardMaterial3D:
+				var mat := (found_mat as StandardMaterial3D).duplicate() as StandardMaterial3D
+				mat.albedo_color = Color(0.54, 0.60, 0.66, 1.0)
+				mat.vertex_color_use_as_albedo = false
+				mat.roughness = 1.0
+				mat.metallic = 0.0
+				mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+				_cc0_rock_material = mat
+				out_mesh.surface_set_material(0, mat)
+
+	scene.free()
+	return out_mesh
 
 
 func _build_boulder_mesh() -> ArrayMesh:
