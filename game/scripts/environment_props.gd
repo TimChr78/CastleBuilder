@@ -460,6 +460,7 @@ func rebuild(
 	var grounding_rng := RandomNumberGenerator.new()
 	grounding_rng.seed = _site_seed(site_id) + 137
 	_scatter_wall_base_grounding(elements, site_id, grounding_rng)
+	_scatter_gatehouse_flagstones(verts, elements, castle_centre, grounding_rng)
 	_scatter_tree_root_tufts(site_id, grounding_rng)
 
 	var terrain_centre := Vector2.ZERO
@@ -4163,6 +4164,86 @@ func _place_base_cobble(
 		rng.randf_range(0.72, 0.92)
 	))
 	return slot + 1
+
+
+## Scatter irregular flat sunken stepping flagstones along the worn approach
+## leading up to every gatehouse doorway (camera-independent, works on every site).
+func _scatter_gatehouse_flagstones(
+	verts: PackedVector3Array, elements: Array, castle_centre: Variant, rng: RandomNumberGenerator
+) -> void:
+	if _boulder_mesh == null or verts.size() < 9:
+		return
+	var side := int(round(sqrt(float(verts.size()))))
+	if side < 3 or side * side != verts.size():
+		return
+	var min_x := verts[0].x
+	var min_z := verts[0].z
+	var step_x := (verts[side - 1].x - min_x) / float(side - 1)
+	var step_z := (verts[(side - 1) * side].z - min_z) / float(side - 1)
+	if absf(step_x) < 1e-5 or absf(step_z) < 1e-5:
+		return
+	var gates: Array = []
+	for entry in elements:
+		if entry is Dictionary and str((entry as Dictionary).get("kind", "")) == "gatehouse":
+			gates.append(entry)
+	if gates.is_empty():
+		return
+	var mat := _make_material()
+	mat.roughness = 0.92
+	var capacity := gates.size() * 48
+	var layer := _create_layer("GatehouseFlagstones", _boulder_mesh, mat, capacity, false)
+	layer.visibility_range_end = 85.0
+	var mm := layer.multimesh
+	var placed := 0
+	var centre2 := castle_centre as Vector2 if castle_centre is Vector2 else Vector2.ZERO
+	for gate in gates:
+		var gcentre: Variant = _element_centre(gate)
+		if not (gcentre is Vector2):
+			continue
+		var origin: Vector2 = gcentre
+		# Approach vector follows the gatehouse's doorway normal, flipped to
+		# point outward away from the castle centre.
+		var orient := deg_to_rad(float(gate.get("orientation", 0.0)))
+		var outward := Vector2(cos(orient), sin(orient))
+		if outward.dot(origin - centre2) < 0.0:
+			outward = -outward
+		if outward.length_squared() < 1e-4:
+			outward = Vector2(-1.0, 0.0)
+		outward = outward.normalized()
+		var side_v := Vector2(-outward.y, outward.x)
+		var start_dist := float(gate.get("depth", 8.0)) * 0.35
+		for i in range(44):
+			if placed >= capacity:
+				break
+			var t := float(i) / 43.0
+			var dist := start_dist + t * 14.0 + rng.randf_range(-0.30, 0.30)
+			var wobble := sin(t * PI * 2.2) * 0.70
+			var lateral := wobble + rng.randf_range(-1.10, 1.10) * (0.50 + 0.65 * t)
+			var spot_xz := origin + outward * dist + side_v * lateral
+			var fx := (spot_xz.x - min_x) / step_x
+			var fz := (spot_xz.y - min_z) / step_z
+			if fx < 0.0 or fz < 0.0 or fx >= float(side - 1) or fz >= float(side - 1):
+				continue
+			var ix := int(floor(fx))
+			var iz := int(floor(fz))
+			var tx := fx - float(ix)
+			var tz := fz - float(iz)
+			var y00 := verts[iz * side + ix].y
+			var y10 := verts[iz * side + ix + 1].y
+			var y01 := verts[(iz + 1) * side + ix].y
+			var y11 := verts[(iz + 1) * side + ix + 1].y
+			var gy := lerpf(lerpf(y00, y10, tx), lerpf(y01, y11, tx), tz)
+			var sx := rng.randf_range(0.38, 0.80)
+			var sz := rng.randf_range(0.32, 0.72)
+			var sy := rng.randf_range(0.08, 0.14)
+			var basis := Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sx, sy, sz))
+			# Seat firmly into the turf so the flat weathered flagstone face peeks cleanly above.
+			var pos := Vector3(spot_xz.x, gy - sy * 0.08, spot_xz.y)
+			mm.set_instance_transform(placed, Transform3D(basis, pos))
+			var shade := rng.randf_range(0.48, 0.64)
+			mm.set_instance_color(placed, Color(shade * 1.03, shade * 1.00, shade * 0.94))
+			placed += 1
+	mm.visible_instance_count = placed
 
 
 ## Phase 12C tree grounding: 3-5 small grass/fern tufts hugging each placed

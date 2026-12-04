@@ -99,8 +99,19 @@ void vertex() {
 	float dist_fade = 1.0 - smoothstep(fade_near, fade_far, cam_dist);
 	dist_fade = clamp(dist_fade, 0.0, 1.0);
 
+	// Uneven grazed-meadow height clumping: ~55% short grazed turf (0.35-0.55x),
+	// ~30% mid turf, ~15% tall wild tussocks (1.25-1.50x), plus small bare-soil
+	// pockets collapsed cleanly to 0 so the meadow breaks into organic patches.
+	float clump_broad = fbm2(root_wp.xz * 0.14 + vec2(4.3, 9.1));
+	float clump_fine = fbm2(root_wp.xz * 0.58 + vec2(17.2, 3.8));
+	float clump_field = clump_broad * 0.62 + clump_fine * 0.38;
+	float grazed_scale = mix(0.36, 1.42, smoothstep(0.26, 0.76, clump_field));
+	// Small 5% bare-earth pockets (matching terrain.gdshader's bare soil mask).
+	float bare_pocket = 1.0 - smoothstep(0.18, 0.24, clump_field);
+	float final_h = h_scale * grazed_scale * (1.0 - bare_pocket) * dist_fade;
+
 	// Height comes from the mesh; the instance only scales the whole blade.
-	VERTEX.y *= h_scale * dist_fade;
+	VERTEX.y *= final_h;
 
 	// Quadratic natural arch along local +Z. The blade folds forward more the
 	// taller it is and shortens slightly as it bends, so it keeps its length.
@@ -176,7 +187,7 @@ void fragment() {
 		vec3(0.14, 0.21, 0.075),
 		smoothstep(0.0, 0.55, t)
 	);
-	albedo = mix(albedo, vec3(0.32, 0.35, 0.14), smoothstep(0.42, 1.0, t));
+	albedo = mix(albedo, vec3(0.27, 0.33, 0.14), smoothstep(0.42, 1.0, t));
 
 	// Restored lush 4-community wild coastal heath palette (Phase 44A/47):
 	// keeps broad drifts visible at distance while preserving deep emerald-moss
@@ -235,7 +246,7 @@ void fragment() {
 		float card_luma = dot(card_tex.rgb, vec3(0.2126, 0.7152, 0.0722));
 		albedo = mix(albedo * (0.55 + card_luma * 1.45), card_tex.rgb * mix(vec3(1.0), season_grass_tint, 0.55), 0.42);
 	}
-	float ao = mix(0.42, 1.0, pow(t, 0.65));
+	float ao = mix(0.24, 1.0, pow(t, 0.80));
 	albedo *= ao;
 
 	// Autumn: golden-straw and ochre-russet, deeper toward the root.
@@ -260,16 +271,15 @@ void fragment() {
 	SPECULAR = 0.22;
 	METALLIC = 0.0;
 
-	// Golden-hour sunlight glowing through the carpet. Frost kills the glow.
-	BACKLIGHT = ALBEDO * vec3(0.58, 0.54, 0.24) * t * (1.0 - snow_cover * 0.85);
+	// Golden-hour sunlight glowing through the upper blade tips only.
+	BACKLIGHT = ALBEDO * vec3(0.68, 0.62, 0.26) * smoothstep(0.45, 1.0, t) * (1.0 - snow_cover * 0.85);
 
-	// Sky-hemisphere fill on shaded undersides so blade backs lit only by the
-	// sky never crush to black. Compatibility already receives ambient light,
-	// so its emissive share is scaled down. Frost dims the green fill.
+	// Restrained sky-hemisphere fill in Forward+ so shaded grass actually sits
+	// in shade instead of glowing uniformly like self-lit CG.
 	float fill_scale = 1.0 - snow_cover * 0.70;
 #if CURRENT_RENDERER == RENDERER_COMPATIBILITY
 	EMISSION = ALBEDO * vec3(0.24, 0.30, 0.18) * 0.35 * fill_scale;
 #else
-	EMISSION = ALBEDO * vec3(0.24, 0.30, 0.18) * 0.65 * fill_scale;
+	EMISSION = ALBEDO * vec3(0.20, 0.24, 0.16) * 0.10 * fill_scale;
 #endif
 }

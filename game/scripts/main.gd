@@ -613,11 +613,11 @@ func _setup_environment() -> void:
 	# wash. Shadows then carry authentic multi-bounce GI depth and the granite
 	# reads sculptural rather than milky.
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	environment.ambient_light_sky_contribution = 0.72
-	# Phase 46A: cool Nordic sky-blue fill so shaded walls and snow read as
-	# cold atmosphere against the warm low key instead of muddy neutral grey.
-	environment.ambient_light_color = Color(0.56, 0.70, 0.92)
-	environment.ambient_light_energy = 0.32
+	environment.ambient_light_sky_contribution = 0.85
+	# Neutral silver-grey ambient keeps shaded granite realistic instead of
+	# tinting every shadow cold blue.
+	environment.ambient_light_color = Color(0.74, 0.77, 0.80)
+	environment.ambient_light_energy = 0.44
 	environment.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 
 	# AgX: creamy, painterly highlight roll-off that keeps pale limestone and
@@ -688,9 +688,9 @@ func _setup_environment() -> void:
 	environment.fog_mode = Environment.FOG_MODE_DEPTH
 	environment.fog_light_color = horizon
 	environment.fog_light_energy = 0.95
-	environment.fog_depth_begin = 320.0
-	environment.fog_depth_end = 920.0
-	environment.fog_depth_curve = 1.10
+	environment.fog_depth_begin = 165.0
+	environment.fog_depth_end = 820.0
+	environment.fog_depth_curve = 0.85
 	# Depth fog must colour the distant hills ONLY. Sky affect 0.0 stops it
 	# painting a hard horizontal band across the sky dome at the horizon line.
 	environment.fog_sky_affect = 0.0
@@ -1019,8 +1019,8 @@ func _apply_sun_time(hour: float) -> void:
 		# floor recovers that detail while the raking key keeps its contrast.
 		# Other sites stay on the restrained 0.26..0.34 fill.
 		if _active_site_id == "coastal_headland":
-			_environment.ambient_light_color = Color(0.58, 0.68, 0.84)
-			_environment.ambient_light_energy = lerpf(0.76, 0.86, midday)
+			_environment.ambient_light_color = Color(0.74, 0.77, 0.80)
+			_environment.ambient_light_energy = lerpf(0.78, 0.88, midday)
 		else:
 			# Phase 46A: enrich the cool sky-fill so shaded walls and snow read
 			# as Nordic blue against the warm key, instead of muddy grey.
@@ -1195,7 +1195,7 @@ func _apply_visual_season(season_name: String) -> void:
 	_visual_season = season
 	_apply_season_color_lut()
 
-	var grass_tint := Vector3(1.0, 1.0, 1.0)
+	var grass_tint := Vector3(1.08, 1.12, 0.85)
 	var snow_cover := 0.0
 	var winter_frost := 0.0
 	# Whole-frame autumn warmth: drives the low golden sun bleed in the terrain,

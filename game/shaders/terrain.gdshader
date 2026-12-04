@@ -998,33 +998,38 @@ void fragment() {
 		albedo *= mix(1.0, 0.58, wall_contact);
 	}
 
-	// Close-range fuzzy moss, clover, matted thatch and loamy earth pockets so
-	// ground visible between grass tufts reads as velvety living turf instead
-	// of smooth flat green. Fades out smoothly by 26 m so distant meadows stay
-	// completely streak-free.
-	float close_turf = (1.0 - smoothstep(10.0, 26.0, length(wp - CAMERA_POSITION_WORLD)))
+	// Close-range fuzzy moss, warm brown soil pockets, matted thatch and dark
+	// loam so ground visible between grass tufts reads as living earth & moss
+	// instead of flat green rock. Shares the exact clump field used by
+	// grass_blade.gdshader so bare soil aligns with thin/open grass patches.
+	float close_turf = (1.0 - smoothstep(12.0, 30.0, length(wp - CAMERA_POSITION_WORLD)))
 		* grass_mask * (1.0 - snow_mask);
 	float moss_fuzz_h = 0.5;
 	if (close_turf > 0.001) {
+		float clump_broad = fbm2(wp.xz * 0.14 + vec2(4.3, 9.1));
+		float clump_fine = fbm2(wp.xz * 0.58 + vec2(17.2, 3.8));
+		float clump_field = clump_broad * 0.62 + clump_fine * 0.38;
+		float bare_soil = 1.0 - smoothstep(0.20, 0.27, clump_field);
 		float moss_cushion = fbm2(wp.xz * 4.2 + vec2(3.1, 8.7));
 		float moss_grain = fbm2(wp.xz * 15.0 + vec2(11.4, 2.3));
 		float moss_fuzz = fbm2(wp.xz * 38.0 + vec2(5.9, 17.2));
-		float thatch = smoothstep(0.42, 0.78, fbm2(wp.xz * 12.5 + vec2(7.2, 1.9)));
-		float soil_crevice = 1.0 - smoothstep(0.22, 0.52, moss_cushion * 0.65 + moss_grain * 0.35);
+		float thatch = smoothstep(0.40, 0.76, fbm2(wp.xz * 12.5 + vec2(7.2, 1.9)));
+		float soil_crevice = 1.0 - smoothstep(0.24, 0.54, moss_cushion * 0.65 + moss_grain * 0.35);
 		moss_fuzz_h = moss_cushion * 0.45 + moss_grain * 0.35 + moss_fuzz * 0.20;
-		// Deepen mossy crevices and brighten plush moss cushion tops.
-		albedo *= mix(1.0, 0.62 + 0.64 * moss_fuzz_h, close_turf * 0.88);
-		// Rich emerald-olive moss cushions vs warm dry thatch litter vs dark loam.
-		vec3 velvet_moss = vec3(0.11, 0.19, 0.055) * (0.78 + 0.48 * moss_fuzz);
-		vec3 dry_thatch = vec3(0.26, 0.22, 0.10) * (0.80 + 0.40 * moss_grain);
-		vec3 dark_loam = vec3(0.08, 0.075, 0.045);
-		albedo = mix(albedo, velvet_moss, smoothstep(0.44, 0.74, moss_cushion) * close_turf * 0.55);
-		albedo = mix(albedo, dry_thatch, thatch * close_turf * 0.38);
-		albedo = mix(albedo, dark_loam, soil_crevice * close_turf * 0.48);
+		albedo *= mix(1.0, 0.68 + 0.56 * moss_fuzz_h, close_turf * 0.85);
+		// Warm damp brown earth pockets with crisp edges + rich mossy turf.
+		vec3 earth_litter = vec3(0.32, 0.24, 0.16) * (0.80 + 0.40 * moss_grain);
+		vec3 velvet_moss = vec3(0.14, 0.22, 0.065) * (0.80 + 0.44 * moss_fuzz);
+		vec3 dry_thatch = vec3(0.30, 0.24, 0.12) * (0.80 + 0.40 * moss_grain);
+		vec3 dark_loam = vec3(0.11, 0.09, 0.055);
+		albedo = mix(albedo, earth_litter, (0.20 + 0.76 * bare_soil) * close_turf);
+		albedo = mix(albedo, velvet_moss, smoothstep(0.46, 0.76, moss_cushion) * (1.0 - bare_soil) * close_turf * 0.52);
+		albedo = mix(albedo, dry_thatch, thatch * close_turf * 0.40);
+		albedo = mix(albedo, dark_loam, soil_crevice * close_turf * 0.44);
 		// Soft velvety grazing-angle fuzz sheen on moss cushions.
 		vec3 view_w = normalize(CAMERA_POSITION_WORLD - wp);
 		float fuzz_rim = pow(clamp(1.0 - abs(dot(n, view_w)), 0.0, 1.0), 2.4);
-		albedo += vec3(0.055, 0.075, 0.025) * fuzz_rim * smoothstep(0.35, 0.75, moss_cushion) * close_turf;
+		albedo += vec3(0.045, 0.062, 0.020) * fuzz_rim * smoothstep(0.35, 0.75, moss_cushion) * (1.0 - bare_soil) * close_turf;
 	}
 
 	ALBEDO = albedo;

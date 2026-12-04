@@ -58,7 +58,7 @@ uniform vec4 nordic_roof_red : source_color = vec4(0.36, 0.18, 0.15, 1.0);
 // --- Medieval roof slate (shared by both palettes) ---------------------
 uniform vec4 slate_light : source_color = vec4(0.18, 0.21, 0.25, 1.0);
 uniform vec4 slate_dark : source_color = vec4(0.11, 0.13, 0.16, 1.0);
-uniform vec4 sky_fill_color : source_color = vec4(0.38, 0.48, 0.62, 1.0);
+uniform vec4 sky_fill_color : source_color = vec4(0.64, 0.64, 0.62, 1.0);
 uniform vec4 bounce_color : source_color = vec4(0.96, 0.66, 0.36, 1.0);
 
 // Warm key direction used only for the baked-looking bounce term. This is a
@@ -1918,10 +1918,24 @@ void fragment() {
 			);
 		} else if (walk_pave < 0.5) {
 			albedo = mix(albedo, pbr_wall_albedo_for_palette(wp_pbr, wn) * mix(vec3(1.0), pbr_palette_tint(pal_light), 0.20), 0.84);
+			// Restore per-stone tonal variation (fading cleanly by 55 m) so walls
+			// read as individually quarried medieval blocks instead of one flat sheet.
+			float stone_var_fade = 1.0 - smoothstep(25.0, 58.0, cam_dist);
+			if (stone_var_fade > 0.001) {
+				float blk_h = hash21(vec2(v_color.g * 97.3 + v_color.a * 41.7, v_custom.r * 213.1));
+				float val_jitter = mix(0.78, 1.22, blk_h);
+				vec3 block_tone = vec3(val_jitter);
+				if (blk_h > 0.88) {
+					block_tone *= vec3(1.10, 1.00, 0.86);  // warm umber stone
+				} else if (blk_h < 0.10) {
+					block_tone *= vec3(0.68, 0.70, 0.72);  // dark charcoal stone
+				}
+				albedo *= mix(vec3(1.0), block_tone, stone_var_fade * 0.78);
+			}
 			// Deepen recessed mortar joints up close so individual bricks/stones
 			// separate crisply at grazing angles.
-			float close_ao = 1.0 - smoothstep(10.0, 18.0, cam_dist);
-			albedo *= mix(1.0, 0.68, joint_relief * close_ao * 0.75);
+			float close_ao = 1.0 - smoothstep(14.0, 28.0, cam_dist);
+			albedo *= mix(1.0, 0.48, joint_relief * close_ao * 0.85);
 		}
 	}
 	// Phase 39A: macro quarry / kiln-batch tonal split over every textured
