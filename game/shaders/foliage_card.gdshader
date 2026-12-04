@@ -122,13 +122,17 @@ void fragment() {
 	// palette shift below.
 	float leaf_luma = dot(tex.rgb, vec3(0.2126, 0.7152, 0.0722));
 
-	// Whole-tree chlorophyll tint and small brightness differences between cards.
+	// Whole-tree natural Nordic chlorophyll spread (cool deep oak/spruce vs
+	// warmer golden-olive sunlit crowns) and per-card dappled depth so forest
+	// canopies read as varied living trees instead of one uniform green.
 	float tree_hash = hash12(floor(v_root_xz * 0.25));
+	float tree_hash2 = hash12(floor(v_root_xz * 0.25) + vec2(17.3, 41.9));
 	float card_hash = hash12(vec2(v_card_jitter * 37.1, tree_hash * 91.7));
-	float hue = (tree_hash - 0.5) * 0.14;
-	float value = 1.0 + (tree_hash - 0.5) * 0.24 + (card_hash - 0.5) * 0.10;
-	vec3 hue_tint = vec3(1.0 + hue * 0.16, 1.0 + hue * 0.08, 1.0 - hue * 0.12);
-	albedo *= hue_tint * value;
+	vec3 cool_crown = vec3(0.74, 0.86, 0.72);
+	vec3 warm_crown = vec3(1.18, 1.08, 0.70);
+	vec3 species_tint = mix(cool_crown, warm_crown, smoothstep(0.15, 0.85, tree_hash));
+	float value = 0.84 + tree_hash2 * 0.34 + (card_hash - 0.5) * 0.22;
+	albedo *= mix(species_tint, vec3(1.0), autumn_warmth * 0.65) * value;
 
 	// Phase 44B: species-true Autumn. A per-tree hash picks one of three muted
 	// Nordic autumn families so the forest is not one neon-orange wash:
@@ -149,8 +153,13 @@ void fragment() {
 		albedo = mix(albedo, autumn_tinted, autumn_warmth * 0.88);
 	}
 
-	// Baked crown AO shades the leaves beneath the snow.
-	albedo *= mix(0.38, 1.0, clamp(v_ao, 0.0, 1.0));
+	// Deeper baked crown AO gives every tree a dark interior shadow core and
+	// sunlit golden-olive outer tips (matching raking Nordic sunlight).
+	float crown_rim = clamp(v_ao, 0.0, 1.0);
+	albedo *= mix(0.20, 1.12, pow(crown_rim, 1.15));
+	float sun_tip = smoothstep(0.55, 0.98, crown_rim) * smoothstep(-0.1, 0.75, wn.y)
+		* (1.0 - snow_cover) * (1.0 - autumn_warmth * 0.7);
+	albedo = mix(albedo, albedo * vec3(1.22, 1.14, 0.76), sun_tip * 0.42);
 
 	// Use the face pitch as well as the authored crown normal so snow settles
 	// onto inclined cards on the top of the crown, clear of the underside.
@@ -170,11 +179,14 @@ void fragment() {
 	SPECULAR = 0.20;
 	METALLIC = 0.0;
 
-	// Subtle sunlit translucency through outer leaves (SDFGI/SSIL supply bounce).
-	BACKLIGHT = ALBEDO * vec3(0.30, 0.34, 0.14)
-		* clamp(v_ao, 0.2, 1.0) * (1.0 - snow_cover * 0.85);
+	// Warm golden-olive translucency concentrated on the outer sunlit leaf rim,
+	// keeping the shaded crown interior deep and sculptural.
+	float outer_rim = smoothstep(0.35, 0.95, crown_rim);
+	BACKLIGHT = ALBEDO * vec3(0.48, 0.44, 0.15)
+		* outer_rim * (1.0 - snow_cover * 0.85);
 
-	wn = normalize(mix(wn, vec3(0.0, 1.0, 0.0), 0.22));
+	// Preserve side-lit crown relief under raking sunlight (minimal upward pull).
+	wn = normalize(mix(wn, vec3(0.0, 1.0, 0.0), 0.08));
 	NORMAL = normalize((VIEW_MATRIX * vec4(wn, 0.0)).xyz);
 	EMISSION = vec3(0.0);
 }
