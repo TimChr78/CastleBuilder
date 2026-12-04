@@ -76,6 +76,7 @@ func _initialize() -> void:
 func _parse_args() -> Dictionary:
 	var out_dir := "/tmp/keepwright_lookdev"
 	var label := ""
+	var gray_clay := false
 	var user_args := OS.get_cmdline_user_args()
 	var i := 0
 	while i < user_args.size():
@@ -86,9 +87,67 @@ func _parse_args() -> Dictionary:
 		elif arg == "--label" and i + 1 < user_args.size():
 			label = user_args[i + 1]
 			i += 2
+		elif arg == "--gray-clay":
+			gray_clay = true
+			i += 1
 		else:
 			i += 1
-	return {"out_dir": out_dir, "label": label}
+	return {"out_dir": out_dir, "label": label, "gray_clay": gray_clay}
+
+
+func _is_foliage_card_node(node: Node) -> bool:
+	var n := node.name.to_lower()
+	for token in [
+		"grass", "ivy", "shrub", "bush", "wildflower", "reed", "flower",
+		"foliage", "canopy", "leaf", "leaves", "pine", "broadleaf", "birch",
+		"oak", "tree", "smokepuff", "smoke", "clover", "moss",
+	]:
+		if n.contains(token):
+			return true
+	if node is GeometryInstance3D:
+		var gi := node as GeometryInstance3D
+		var mat: Material = gi.material_override
+		if mat == null and gi is MeshInstance3D:
+			var mi := gi as MeshInstance3D
+			if mi.mesh != null and mi.mesh.get_surface_count() > 0:
+				mat = mi.get_active_material(0)
+		elif mat == null and gi is MultiMeshInstance3D:
+			var mmi := gi as MultiMeshInstance3D
+			if mmi.multimesh != null and mmi.multimesh.mesh != null and mmi.multimesh.mesh.get_surface_count() > 0:
+				mat = mmi.multimesh.mesh.surface_get_material(0)
+		if mat is ShaderMaterial:
+			var sm := mat as ShaderMaterial
+			if sm.shader != null:
+				var sp := sm.shader.resource_path.to_lower()
+				if sp.contains("grass") or sp.contains("foliage"):
+					return true
+	return false
+
+
+func _apply_gray_clay_recursive(node: Node, clay_mat: StandardMaterial3D) -> void:
+	if _is_foliage_card_node(node):
+		if node is Node3D:
+			(node as Node3D).visible = false
+		return
+	if node is GeometryInstance3D:
+		var gi := node as GeometryInstance3D
+		gi.material_override = clay_mat
+	for child in node.get_children():
+		_apply_gray_clay_recursive(child, clay_mat)
+
+
+func _apply_gray_clay_override(main: Node) -> void:
+	var clay_mat := StandardMaterial3D.new()
+	clay_mat.albedo_color = Color(0.50, 0.50, 0.50, 1.0)
+	clay_mat.roughness = 0.82
+	clay_mat.metallic = 0.0
+	clay_mat.cull_mode = BaseMaterial3D.CULL_BACK
+	_apply_gray_clay_recursive(main, clay_mat)
+
+	var env: Environment = main.get("_environment")
+	if env != null:
+		env.adjustment_enabled = false
+		env.adjustment_color_correction = null
 
 
 func _hide_ui(main: Node) -> void:
@@ -110,6 +169,7 @@ func _run() -> void:
 	var opts := _parse_args()
 	var out_dir: String = opts["out_dir"]
 	var run_label: String = opts["label"]
+	var gray_clay: bool = opts["gray_clay"]
 
 	var err := DirAccess.make_dir_recursive_absolute(out_dir)
 	if err != OK:
@@ -131,6 +191,8 @@ func _run() -> void:
 		await RenderingServer.frame_post_draw
 
 	_hide_ui(main)
+	if gray_clay:
+		_apply_gray_clay_override(main)
 
 	var camera: Camera3D = main.get("_camera")
 	var sun: DirectionalLight3D = main.get("_sun")
@@ -164,6 +226,12 @@ func _run() -> void:
 			eye.y = ground_y + 1.65
 
 		main.call("_apply_visual_season", season)
+		if gray_clay:
+			# Season switches re-enable color LUTs; keep adjustments off in clay mode.
+			var env: Environment = main.get("_environment")
+			if env != null:
+				env.adjustment_enabled = false
+				env.adjustment_color_correction = null
 		camera.fov = fov
 		camera.global_position = eye
 		camera.look_at(target, Vector3.UP)

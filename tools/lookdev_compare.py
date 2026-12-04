@@ -60,6 +60,8 @@ def cmd_capture(args: argparse.Namespace) -> int:
         "--label",
         args.label,
     ]
+    if args.gray_clay:
+        godot_cmd.append("--gray-clay")
     print(f"[lookdev] Running: {' '.join(godot_cmd)}")
     proc = subprocess.run(godot_cmd, cwd=str(REPO_ROOT))
     if proc.returncode != 0:
@@ -362,6 +364,7 @@ def main() -> int:
     p_cap.add_argument("label", help="Run label, e.g. 00_baseline or 01_gray_clay")
     p_cap.add_argument("--resolution", default="1280x720", help="Viewport resolution WxH (default 1280x720)")
     p_cap.add_argument("--out-root", default=str(DEFAULT_SHOTS_ROOT), help="Root directory for shot runs")
+    p_cap.add_argument("--gray-clay", action="store_true", help="Override all solid materials with plain gray clay and hide foliage cards")
     p_cap.set_defaults(func=cmd_capture)
 
     p_rep = sub.add_parser("report", help="Generate side-by-side HTML comparison page")

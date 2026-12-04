@@ -359,9 +359,9 @@ func _apply_site_look(site_id: String) -> void:
 	var shadow_bias := 0.05
 	# Every site starts on the tight 185 m citadel rig with the steep splits and
 	# a tight 0.28 blur; the wide Headland view overrides the span below.
-	_site_shadow_max_distance = 185.0
-	_site_shadow_blur = 0.28
-	_site_shadow_normal_bias = 1.35
+	_site_shadow_max_distance = 220.0
+	_site_shadow_blur = 0.24
+	_site_shadow_normal_bias = 0.75
 	_site_shadow_split_1 = 0.08
 	_site_shadow_split_2 = 0.22
 	_site_shadow_split_3 = 0.50
@@ -489,10 +489,12 @@ func _apply_site_look(site_id: String) -> void:
 		# distant tree silhouettes stay crisp, while the citadel sites keep the
 		# tight 185 m rig. Values live on the _site_* members so
 		# _enforce_shadow_rig() can restore them every frame.
-		_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-		_sun.directional_shadow_split_1 = 0.22
-		_sun.directional_shadow_blend_splits = false
-		_sun.directional_shadow_max_distance = _site_shadow_max_distance
+		_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+		_sun.directional_shadow_split_1 = 0.08
+		_sun.directional_shadow_split_2 = 0.22
+		_sun.directional_shadow_split_3 = 0.50
+		_sun.directional_shadow_blend_splits = true
+		_sun.directional_shadow_max_distance = maxf(_site_shadow_max_distance, 220.0)
 		# Fade only the outermost fifth of the span (80% -> 100%) so the far
 		# cascade edge dissolves before it can smear into a hard shadow ring.
 		_sun.directional_shadow_fade_start = 0.80
@@ -613,115 +615,94 @@ func _setup_environment() -> void:
 	# wash. Shadows then carry authentic multi-bounce GI depth and the granite
 	# reads sculptural rather than milky.
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	environment.ambient_light_sky_contribution = 0.85
-	# Neutral silver-grey ambient keeps shaded granite realistic instead of
-	# tinting every shadow cold blue.
-	environment.ambient_light_color = Color(0.74, 0.77, 0.80)
-	environment.ambient_light_energy = 0.44
+	environment.ambient_light_sky_contribution = 0.92
+	environment.ambient_light_color = Color(0.76, 0.80, 0.86)
+	environment.ambient_light_energy = 0.24
 	environment.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 
-	# AgX: creamy, painterly highlight roll-off that keeps pale limestone and
-	# the sunlit copper finials soft instead of clipped, and holds the Nordic
-	# greens saturated where ACES used to drivel them toward olive.
-	# Phase 46A: a gentle exposure trim (1.04 -> 0.94) keeps the sunlit Welsh
-	# sandstone of the Headland close-up inside the shoulder instead of
-	# clipping to white.
+	# Step 1 (Gray Clay Lighting Test): AgX tone mapping with wide filmic shoulder.
 	environment.tonemap_mode = Environment.TONE_MAPPER_AGX
-	# Phase 47: expose for the golden key rather than the old milky 0.94. The
-	# real value is re-derived per site/season in _apply_sun_time.
-	environment.tonemap_exposure = 1.00
-	# A wide white point gives AgX the gentle shoulder Tiny Glade's look needs.
-	environment.tonemap_white = 4.5
+	environment.tonemap_exposure = 0.96
+	environment.tonemap_white = 6.0
 
-	# Subtle cinematic glow: sunlit cloudbanks, window lanterns and the river's
-	# specular glints bloom gently while HUD, stone and foliage stay crisp.
-	# Soft-light blend keeps the bloom inside the highlights, so textures are
-	# never washed out by a milky full-screen haze.
+	# Subtle cinematic glow on sunlit highlights.
 	environment.glow_enabled = true
 	environment.glow_normalized = true
-	# Phase 46A: subtler cinematic bloom (0.28/0.12 -> 0.22/0.08) so only true
-	# speculars and lanterns halate while stone and foliage stay crisp.
-	environment.glow_intensity = 0.22
-	environment.glow_strength = 0.68
-	environment.glow_bloom = 0.08
-	environment.glow_hdr_threshold = 1.15
+	environment.glow_intensity = 0.20
+	environment.glow_strength = 0.62
+	environment.glow_bloom = 0.06
+	environment.glow_hdr_threshold = 1.20
 	environment.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
 
-	# Lightweight half-res Low-tier SSAO restores crisp contact darkening in
-	# wall-tower corners, under eaves and along ground contact (~1.5 ms)
-	# without SDFGI's black voxel-probe bug or high-tier SSAO's 6-12 ms cost.
+	# Contact darkening in wall corners, under eaves, and along plinths.
 	environment.ssao_enabled = true
-	environment.ssao_radius = 1.4
-	environment.ssao_intensity = 1.35
-	environment.ssao_power = 1.4
-	environment.ssao_detail = 0.50
+	environment.ssao_radius = 1.6
+	environment.ssao_intensity = 1.55
+	environment.ssao_power = 1.45
+	environment.ssao_detail = 0.55
 	environment.ssao_horizon = 0.06
 	environment.ssao_sharpness = 0.96
-	environment.ssao_light_affect = 0.15
+	environment.ssao_light_affect = 0.12
 
-	# SDFGI already handles multi-bounce indirect lighting; keeping SSIL off
-	# avoids a redundant full-screen GI pass every frame.
-	environment.ssil_enabled = false
+	# Screen-space indirect lighting for local crevice and ground-to-wall bounce.
+	environment.ssil_enabled = true
+	environment.ssil_radius = 4.5
+	environment.ssil_intensity = 0.90
+	environment.ssil_sharpness = 0.95
+	environment.ssil_normal_rejection = 1.0
 
-	# Forward+ screen-space reflections: the Bohus river, the coastal sea and
-	# the Konsten cistern mirror the castle towers, copper domes and clouds.
-	# Phase 22B: the castle, crag rocks and tree crowns now reflect softly on
-	# the river. A short 0.15 m fade in and a generous 2.0 m fade out keep the
-	# reflection crisp on the water surface without smearing it across the
-	# shoreline stones, and 48 ray steps resolve the tall keep reflections.
-	# water.gdshader runs its own dedicated screen-space reflection pass on
-	# water fragments, so full-screen Environment SSR is redundant GPU cost.
 	environment.ssr_enabled = false
 
-	# SDFGI voxel probes near thick multi-block masonry fall inside the signed
-	# distance field and occlude indirect sky light to pure #000000 black on
-	# exterior gatehouses and curtain walls. Our HDR sky panorama IBL + baked
-	# per-vertex sky-visibility AO + 512x512 grounding mask give cleaner,
-	# artifact-free shadows and save ~2 ms/frame.
-	environment.sdfgi_enabled = false
+	# Real-time SDFGI multi-bounce lighting with occlusion OFF so thick masonry
+	# probes never crush exterior walls to #000000.
+	environment.sdfgi_enabled = true
+	environment.sdfgi_use_occlusion = false
+	environment.sdfgi_read_sky_light = true
+	environment.sdfgi_bounce_feedback = 0.60
+	environment.sdfgi_cascades = 4
+	environment.sdfgi_min_cell_size = 0.4
+	environment.sdfgi_y_scale = Environment.SDFGI_Y_SCALE_75_PERCENT
+	environment.sdfgi_energy = 0.90
+	environment.sdfgi_normal_bias = 1.6
+	environment.sdfgi_probe_bias = 1.6
 
 	environment.fog_enabled = true
-	# Loop 15B: push the depth fog far back so the wooded valley and the
-	# layered mountain ridge stay crisp and readable instead of hazing over
-	# at 220 m. 320..920 m keeps real aerial perspective on the far horizon
-	# only while the citadel and its bastion shadows stay razor sharp.
 	environment.fog_mode = Environment.FOG_MODE_DEPTH
 	environment.fog_light_color = horizon
 	environment.fog_light_energy = 0.95
-	environment.fog_depth_begin = 165.0
-	environment.fog_depth_end = 820.0
+	environment.fog_sun_scatter = 0.35
+	environment.fog_depth_begin = 150.0
+	environment.fog_depth_end = 760.0
 	environment.fog_depth_curve = 0.85
-	# Depth fog must colour the distant hills ONLY. Sky affect 0.0 stops it
-	# painting a hard horizontal band across the sky dome at the horizon line.
 	environment.fog_sky_affect = 0.0
 
 	environment.volumetric_fog_enabled = true
-	# Phase 24B: back off the Phase 22B sepia haze (0.00105 -> 0.00068) and
-	# tint the mist cool crisp Nordic blue instead of warm golden, so Summer's
-	# meadows stay green. The warm glow belongs to the directional sunlight,
-	# not to the atmosphere the whole frame breathes through.
-	environment.volumetric_fog_density = 0.00068
-	environment.volumetric_fog_albedo = Color(0.84, 0.90, 0.96)
-	environment.volumetric_fog_anisotropy = 0.30
-	environment.volumetric_fog_length = 220.0
+	environment.volumetric_fog_density = 0.0020
+	environment.volumetric_fog_albedo = Color(0.95, 0.90, 0.82)
+	environment.volumetric_fog_anisotropy = 0.68
+	environment.volumetric_fog_length = 260.0
 	environment.volumetric_fog_detail_spread = 2.0
-	environment.volumetric_fog_ambient_inject = 0.10
-	environment.volumetric_fog_sky_affect = 0.12
+	environment.volumetric_fog_ambient_inject = 0.16
+	environment.volumetric_fog_sky_affect = 0.18
 
-	# Phase 46A: photographic filmic grade. A gentle contrast lift and a small
-	# saturation restraint stop the warm key + cool fill from reading over-
-	# saturated, holding the frame in a cinematic film-stock register.
-	# Phase 47: crisper filmic contrast (1.03 -> 1.09) so golden-hour shadows
-	# are rich and grounded instead of lifted and milky, while saturation is
-	# held at 0.95 so the warm key + cool fill never over-saturate.
-	environment.adjustment_contrast = 1.09
-	environment.adjustment_saturation = 0.95
+	environment.adjustment_contrast = 1.04
+	environment.adjustment_saturation = 0.96
 	_apply_season_color_lut()
 
 	var world_environment := WorldEnvironment.new()
 	world_environment.name = "WorldEnvironment"
 	world_environment.environment = environment
 	add_child(world_environment)
+
+	var probe := ReflectionProbe.new()
+	probe.name = "CastleReflectionProbe"
+	probe.size = Vector3(170.0, 90.0, 170.0)
+	probe.position = Vector3(0.0, 32.0, 0.0)
+	probe.update_mode = ReflectionProbe.UPDATE_ONCE
+	probe.ambient_mode = ReflectionProbe.AMBIENT_ENVIRONMENT
+	probe.intensity = 0.80
+	probe.max_distance = 220.0
+	add_child(probe)
 
 
 func _load_color_lut(res_path: String) -> ImageTexture3D:
@@ -774,21 +755,18 @@ func _setup_sun() -> void:
 	_sun.rotation_degrees = Vector3(-11.0, 42.0, 0.0)
 	_sun.light_color = Color(1.0, 0.74, 0.46)
 	_sun.light_energy = 2.05
-	_sun.light_angular_distance = 0.6
+	_sun.light_angular_distance = 0.85
 	_sun.shadow_enabled = true
-	_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-	_sun.directional_shadow_split_1 = 0.22
-	_sun.directional_shadow_blend_splits = false
-	# Loop 17B per-site cascade: 120 m for the citadel sites (Headland widens to
-	# 135 m in _apply_site_look). Phase 15A keeps the 8192 map's 0.05 depth
-	# bias / 1.35 normal offset but tightens the blur from 0.35 to 0.28, which
-	# clears wall and merlon acne while holding tree shadows crisp instead of
-	# smearing them across the Headland's sloped terrain.
-	_sun.directional_shadow_max_distance = 120.0
+	_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	_sun.directional_shadow_split_1 = 0.08
+	_sun.directional_shadow_split_2 = 0.22
+	_sun.directional_shadow_split_3 = 0.50
+	_sun.directional_shadow_blend_splits = true
+	_sun.directional_shadow_max_distance = 220.0
 	_sun.directional_shadow_fade_start = 0.80
-	_sun.shadow_bias = 0.05
-	_sun.shadow_normal_bias = 1.35
-	_sun.shadow_blur = 0.28
+	_sun.shadow_bias = 0.025
+	_sun.shadow_normal_bias = 0.75
+	_sun.shadow_blur = 0.24
 	# A 25 m pancake keeps tall keeps inside the shadow ortho volume without
 	# widening the cascade and losing depth precision.
 	_sun.directional_shadow_pancake_size = 25.0
@@ -831,19 +809,24 @@ func _apply_sun_time(hour: float) -> void:
 	elif _active_site_id == "bohus_bagaholmen":
 		match _visual_season:
 			"autumn":
-				elevation = clampf(elevation * 0.45, 14.0, 16.0)
+				elevation = 14.0
 			"winter":
-				elevation = clampf(elevation * 0.34, 10.5, 12.0)
+				elevation = 11.0
+			"spring":
+				elevation = 17.5
 			_:
-				elevation = clampf(elevation * 0.50, 15.0, 17.0)
-	# Phase 47: Winter rides a dramatic low Nordic sun. Bohus takes the lowest
-	# 10.5..12 deg arc; the other sites keep the crisp 13..15 deg rake.
+				elevation = 18.0
 	if _visual_season == "winter":
 		if _active_site_id == "bohus_bagaholmen":
 			elevation = clampf(elevation, 10.5, 12.0)
 		else:
 			elevation = clampf(elevation, 13.0, 15.0)
 	var azimuth := lerpf(10.0, 120.0, t)
+	if _active_site_id == "bohus_bagaholmen":
+		# West-northwest raking late-afternoon sun matching the 4 reference
+		# shots: rakes across the west gatehouse, mid towers, and front-left
+		# overview bastion while casting long shadows eastward across the site.
+		azimuth = -88.0
 	_sun.rotation_degrees = Vector3(-elevation, azimuth, 0.0)
 
 	# 1.0 at midday, falling to 0.0 at the ends of the day.
@@ -870,7 +853,7 @@ func _apply_sun_time(hour: float) -> void:
 		_active_site_id == "bohus_bagaholmen"
 		or _active_site_id == "coastal_headland"
 	):
-		_sun.light_energy = lerpf(1.65, 1.75, midday)
+		_sun.light_energy = 2.55 if _active_site_id == "bohus_bagaholmen" else lerpf(1.65, 1.75, midday)
 	else:
 		_sun.light_energy = lerpf(2.45, 2.75, midday)
 
@@ -965,8 +948,8 @@ func _apply_sun_time(hour: float) -> void:
 		# layered ridge stay crisp while the citadel is never fogged at all.
 		var fog_color := horizon
 		var fog_density := 0.01
-		var fog_depth_begin := 320.0
-		var fog_depth_end := 920.0
+		var fog_depth_begin := 150.0
+		var fog_depth_end := 760.0
 		# Phase 27B: the Headland's 5 km sea sat behind a 320..920 m depth
 		# wall, so everything past 920 m was 100 % opaque fog and the ocean
 		# ended in a flat grey veil. Push the haze out to 950..4800 m and tint
@@ -989,7 +972,7 @@ func _apply_sun_time(hour: float) -> void:
 		_environment.fog_light_energy = 1.0 if hdr_sky else 0.95
 		# Phase 35B: a little sun scatter makes the horizon haze glow warmly
 		# toward the sun instead of reading as a flat grey-blue wall.
-		_environment.fog_sun_scatter = 0.0 if hdr_sky else 0.28
+		_environment.fog_sun_scatter = 0.35
 		_environment.fog_depth_begin = fog_depth_begin
 		# Phase 15A: winter's snow-bleached horizon needs roughly 35% less
 		# aerial haze, otherwise the snow-blanketed Nordic hills melt into the
@@ -1303,8 +1286,8 @@ func _enforce_shadow_rig() -> void:
 		_sun.directional_shadow_split_3 = _site_shadow_split_3
 	if not is_equal_approx(_sun.directional_shadow_fade_start, 0.80):
 		_sun.directional_shadow_fade_start = 0.80
-	if not is_equal_approx(_sun.shadow_bias, 0.05):
-		_sun.shadow_bias = 0.05
+	if not is_equal_approx(_sun.shadow_bias, 0.025):
+		_sun.shadow_bias = 0.025
 	if not is_equal_approx(_sun.shadow_normal_bias, _site_shadow_normal_bias):
 		_sun.shadow_normal_bias = _site_shadow_normal_bias
 	if not is_equal_approx(_sun.shadow_blur, _site_shadow_blur):
