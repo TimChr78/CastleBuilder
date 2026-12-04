@@ -3646,8 +3646,9 @@ func _add_roof_dormers(towers: Array, style_id: String) -> void:
 		var corbel_ring := _build_corbel_ring_mesh(
 			radius + 0.10, corbel_count, float(ti) * 0.17
 		)
+		var corbel_mat: Material = _coping_material if _coping_material != null else _stone_material
 		_add_mesh_instance(
-			corbel_root, corbel_ring, _stone_material, Vector3.ZERO, "Corbels", true
+			corbel_root, corbel_ring, corbel_mat, Vector3.ZERO, "Corbels", true
 		)
 
 		# Miniature dormer windows on the large drums only. *Fars Hatt* and the
