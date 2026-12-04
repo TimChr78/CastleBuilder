@@ -3309,7 +3309,7 @@ func _scatter_wall_ivy_and_shrubs(
 		_ivy_patch_mesh,
 		null,
 		ivy_target * 3 + towers.size() * 9 + 10,
-		false, false
+		true, false
 	)
 	var ivy_mm := ivy_layer.multimesh
 	var ivy_capacity := ivy_mm.instance_count
@@ -3476,7 +3476,10 @@ func _scatter_wall_ivy_and_shrubs(
 				var lateral := (
 					frac * rng.randf_range(0.45, 0.95) + rng.randf_range(-0.08, 0.08)
 				)
-				var basis := Basis(Vector3.UP, yaw + rng.randf_range(-0.025, 0.025))
+				var shot_angle := angle + lateral / maxf(radius, 1.5)
+				var shot_outward := Vector2(cos(shot_angle), sin(shot_angle))
+				var shot_yaw := atan2(shot_outward.x, shot_outward.y)
+				var basis := Basis(Vector3.UP, shot_yaw + rng.randf_range(-0.025, 0.025))
 				basis = basis * Basis(Vector3.BACK, rng.randf_range(-0.10, 0.10))
 				var across_scale := cluster_x_scale * rng.randf_range(0.94, 1.06)
 				basis = basis.scaled_local(Vector3(
@@ -3484,10 +3487,10 @@ func _scatter_wall_ivy_and_shrubs(
 					cluster_y_scale * rng.randf_range(0.92, 1.08),
 					1.0
 				))
-				var piece := base_position + Vector3(
-					tangent.x * lateral,
-					height_offset + rng.randf_range(-0.06, 0.10),
-					tangent.y * lateral
+				var piece := Vector3(
+					tower_centre.x + shot_outward.x * (radius - 0.05),
+					base_y + height_offset + rng.randf_range(-0.06, 0.10),
+					tower_centre.y + shot_outward.y * (radius - 0.05)
 				)
 				ivy_mm.set_instance_transform(ivy_placed, Transform3D(basis, piece))
 				ivy_placed += 1
@@ -6347,28 +6350,34 @@ func _build_ivy_patch_mesh() -> ArrayMesh:
 	rng.seed = 0x1A1B
 	var bark := Color(0.18, 0.13, 0.09)
 	for shoot in range(3):
-		var root_x := float(shoot - 1) * 0.68
+		var root_x := float(shoot - 1) * 0.62
 		var top := rng.randf_range(4.4, 6.0)
-		var previous := Vector3(root_x, 0.02, 0.0)
-		for step in range(7):
-			var t := 0.10 + 0.90 * pow(float(step) / 6.0, 1.23)
+		# Root the woody vine flush against the stepped plinth, then lean
+		# slightly inward (-y * 0.030) to hug battered walls and curved drums.
+		var previous := Vector3(root_x, -0.08, 0.24)
+		for step in range(8):
+			var t := 0.06 + 0.94 * pow(float(step) / 7.0, 1.18)
+			var y_pos := top * t
+			var x_pos := root_x * (1.0 + 0.52 * t) + rng.randf_range(-0.20, 0.20)
+			var plinth_drape := (1.0 - smoothstep(0.50, 0.90, y_pos)) * 0.22
+			var batter_lean := -y_pos * 0.065 - x_pos * x_pos * 0.035
+			var z_hug := plinth_drape + batter_lean
 			var node := Vector3(
-				root_x * (1.0 + 0.62 * t) + rng.randf_range(-0.24, 0.24),
-				top * t,
-				rng.randf_range(0.04, 0.08)
+				x_pos,
+				y_pos,
+				rng.randf_range(0.012, 0.026) + z_hug
 			)
-			_add_ivy_stem(stems, previous, node, lerpf(0.045, 0.012, t), bark)
+			_add_ivy_stem(stems, previous, node, lerpf(0.038, 0.010, t), bark)
 			previous = node
 			var side := -1.0 if (step + shoot) % 2 == 0 else 1.0
-			var spread := lerpf(1.12, 0.46, t)
-			var centre := node + Vector3(side * 0.25 * spread, -0.10, rng.randf_range(0.03, 0.07))
-			_add_ivy_stem(stems, node, centre, 0.014, bark)
-			_add_ivy_card(leaves, centre, rng.randf_range(0.74, 1.17) * spread, side, rng)
-			if t < 0.67:
-				# Cross the outer sprigs with lower leaves tucked close to the wall.
-				var inner := node + Vector3(-side * 0.23 * spread, -0.46, 0.025)
-				_add_ivy_stem(stems, node, inner, 0.014, bark)
-				_add_ivy_card(leaves, inner, rng.randf_range(0.75, 1.08) * spread, -side, rng)
+			var spread := lerpf(0.92, 0.42, t)
+			var centre := node + Vector3(side * 0.22 * spread, -0.08, rng.randf_range(0.01, 0.03))
+			_add_ivy_stem(stems, node, centre, 0.012, bark)
+			_add_ivy_card(leaves, centre, rng.randf_range(0.56, 0.86) * spread, side, rng, z_hug)
+			if t < 0.72:
+				var inner := node + Vector3(-side * 0.20 * spread, -0.34, 0.012)
+				_add_ivy_stem(stems, node, inner, 0.012, bark)
+				_add_ivy_card(leaves, inner, rng.randf_range(0.56, 0.82) * spread, -side, rng, z_hug)
 	var mesh := leaves.commit()
 	var material := _make_card_material(
 		BROADLEAF_CARD_TEXTURE, 0.38, 0.0 if _reduced_motion else IVY_CARD_WIND
@@ -6383,7 +6392,12 @@ func _build_ivy_patch_mesh() -> ArrayMesh:
 
 
 func _add_ivy_card(
-	st: SurfaceTool, centre: Vector3, size: float, side: float, rng: RandomNumberGenerator
+	st: SurfaceTool,
+	centre: Vector3,
+	size: float,
+	side: float,
+	rng: RandomNumberGenerator,
+	plinth_drape: float = 0.0
 ) -> void:
 	var yaw := side * rng.randf_range(0.12, 0.42)
 	var pitch := rng.randf_range(-0.28, 0.22)
@@ -6393,6 +6407,8 @@ func _add_ivy_card(
 	var up := basis.y * size * rng.randf_range(0.48, 0.63)
 	var fold := basis.z * size * 0.16
 	var jitter := rng.randf()
+	var z_min := 0.016 + plinth_drape
+	var z_max := 0.075 + plinth_drape
 	# Split the full texture down the midrib. Bend the edge normals away
 	# from the fold and toward open air so the two wings catch different light.
 	for wing in range(2):
@@ -6405,10 +6421,10 @@ func _add_ivy_card(
 		var mid_normal := (basis.z + Vector3.BACK * 0.26 + Vector3.UP * 0.14).normalized()
 		var edge_normal := (mid_normal + basis.x * sign_x * 0.55).normalized()
 		# Keep the relief shallow even where the two wings tilt and fold.
-		mid_bottom.z = clampf(mid_bottom.z, 0.04, 0.18)
-		mid_top.z = clampf(mid_top.z, 0.04, 0.18)
-		edge_bottom.z = clampf(edge_bottom.z, 0.04, 0.18)
-		edge_top.z = clampf(edge_top.z, 0.04, 0.18)
+		mid_bottom.z = clampf(mid_bottom.z, z_min, z_max)
+		mid_top.z = clampf(mid_top.z, z_min, z_max)
+		edge_bottom.z = clampf(edge_bottom.z, z_min, z_max)
+		edge_top.z = clampf(edge_top.z, z_min, z_max)
 		var u := float(wing)
 		var c0 := _ivy_card_channels(mid_bottom, 0.08, jitter)
 		var c1 := _ivy_card_channels(edge_bottom, 0.20, jitter)
