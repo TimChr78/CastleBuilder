@@ -969,10 +969,10 @@ func _scatter_boulders(
 		var ground := verts[index]
 		var normal := normals[index]
 		var steep_cliff_base := normal.y > 0.42 and normal.y < 0.78
-		# Strictly dry ground only: a boulder sunk to the old water_level - 0.3
-		# left white rock chips floating on the river surface. 0.75 m of clearance
-		# means no rock can ever poke through the water plane.
-		if ground.y < water_level + 0.75:
+		# On Bohus, allow dark boulders right down to the shallow waterline
+		# (+0.15 m) so wet granite rocks anchor the island edge into the river.
+		var min_boulder_y := water_level + (0.15 if bohus else 0.75)
+		if ground.y < min_boulder_y:
 			continue
 		var rocky_shore := ground.y < water_level + 3.5
 		if not steep_cliff_base and not rocky_shore:
@@ -2336,7 +2336,12 @@ func _apply_season_tints() -> void:
 	# Phase 12C: the wall-foot fringe and tree-root tufts share the same live
 	# season palette, so winter rimes them and autumn turns them warm amber.
 	_apply_material_season(_tuft_season_material, shrub, shrub_snow * 0.70, warmth)
-	_apply_material_season(_base_cobble_material, cliff, cliff_snow * 0.85, warmth)
+	var cobble_tint := cliff
+	if _base_cobble_material == _cc0_rock_material and _cc0_rock_material != null:
+		# Keep Poly Haven rock_09 graded to dark charcoal Nordic granite across
+		# seasons (without letting summer's white season tint reset it to brown).
+		cobble_tint = Vector3(cliff.x * 0.24, cliff.y * 0.28, cliff.z * 0.33)
+	_apply_material_season(_base_cobble_material, cobble_tint, cliff_snow * 0.85, warmth)
 
 
 func _apply_tree_season(
@@ -3683,7 +3688,7 @@ func _scatter_bohus_heath(
 ) -> void:
 	if verts.is_empty() or normals.size() != verts.size():
 		return
-	var shrub_target := 390
+	var shrub_target := 640
 	var tuft_target := shrub_target * 2
 	var shrub_mm := _create_layer(
 		"BohusHeath", _shrub_mesh, null, shrub_target, false
@@ -3704,13 +3709,14 @@ func _scatter_bohus_heath(
 		var v := verts[i]
 		if absf(v.x) > 59.0 or absf(v.z) > 67.0:
 			continue
-		if v.y < water_level + 1.3 or v.y > water_level + 23.0:
+		if v.y < water_level + 0.55 or v.y > water_level + 23.0:
 			continue
-		if normals[i].y < 0.35:
+		if normals[i].y < 0.28:
 			continue
 		candidates.append(i)
 
-	# Draw without replacement, favouring broad heather drifts between crags.
+	# Draw without replacement, favouring broad heather drifts between crags
+	# and along the damp lower shoreline band.
 	var seed_value := _site_seed("bohus_bagaholmen")
 	while not candidates.is_empty() and shrub_placed < shrub_target:
 		var pick := rng.randi_range(0, candidates.size() - 1)
@@ -3720,23 +3726,25 @@ func _scatter_bohus_heath(
 		var ground := verts[index]
 		var planar := Vector2(ground.x, ground.z)
 		var drift := _value_noise(planar.x * 0.20, planar.y * 0.20, seed_value)
-		var crag := normals[index].y < 0.69
-		if drift < rng.randf_range(0.48, 0.74) - (0.15 if crag else 0.0):
+		var crag := normals[index].y < 0.72
+		var low_shore := ground.y < water_level + 5.0
+		var threshold := rng.randf_range(0.46, 0.72) - (0.18 if crag else 0.0) - (0.14 if low_shore else 0.0)
+		if drift < threshold:
 			continue
 		if _distance_squared_to_segment(planar, path_a, path_b) < 3.0 * 3.0:
 			continue
 		if _is_excluded_margin(planar, zones, 1.1):
 			continue
 
-		var width := rng.randf_range(0.75, 1.85)
+		var width := rng.randf_range(0.95, 2.05)
 		var basis := Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(
-			Vector3(width * 1.12, rng.randf_range(0.75, 1.85) * 0.45, width)
+			Vector3(width * 1.12, rng.randf_range(0.85, 1.75) * 0.62, width)
 		)
 		shrub_mm.set_instance_transform(
-			shrub_placed, Transform3D(basis, ground - Vector3(0.0, 0.05, 0.0))
+			shrub_placed, Transform3D(basis, ground - Vector3(0.0, 0.08, 0.0))
 		)
-		var tint := Color(1.19, 1.01, 0.70) if crag else Color(1.08, 0.88, 1.03)
-		shrub_mm.set_instance_color(shrub_placed, tint * rng.randf_range(0.84, 1.10))
+		var tint := Color(0.54, 0.64, 0.34) if (crag or low_shore) else Color(0.62, 0.68, 0.44)
+		shrub_mm.set_instance_color(shrub_placed, tint * rng.randf_range(0.78, 1.06))
 		shrub_placed += 1
 		var normal := normals[index]
 		if crag:
@@ -5843,7 +5851,9 @@ func _load_cc0_rock_mesh(gltf_res_path: String) -> ArrayMesh:
 
 			if found_mat is StandardMaterial3D:
 				var mat := (found_mat as StandardMaterial3D).duplicate() as StandardMaterial3D
-				mat.albedo_color = Color(0.54, 0.60, 0.66, 1.0)
+				# Dark charcoal-slate Nordic granite tint so shoreline boulders
+				# match the dark crag bedrock instead of reading as warm brown.
+				mat.albedo_color = Color(0.24, 0.28, 0.33, 1.0)
 				mat.vertex_color_use_as_albedo = false
 				mat.roughness = 1.0
 				mat.metallic = 0.0
