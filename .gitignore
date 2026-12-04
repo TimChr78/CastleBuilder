@@ -32,3 +32,6 @@ Thumbs.db
 # Python bytecode
 __pycache__/
 *.py[cod]
+
+# Look-dev captured PNG runs & generated comparison HTML
+docs/lookdev/shots/
