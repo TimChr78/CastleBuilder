@@ -28,11 +28,11 @@ uniform float snow_cover : hint_range(0.0, 1.0) = 0.0;
 uniform int rib_count = 20;
 
 // --- Patinated copper palette ------------------------------------------
-// source_color uniforms are sRGB-decoded by Godot, matching the masonry
-// palette conventions used across the project.
-uniform vec4 copper_base : source_color = vec4(0.23, 0.42, 0.35, 1.0);
-uniform vec4 copper_bright : source_color = vec4(0.34, 0.56, 0.47, 1.0);
-uniform vec4 copper_oxidized : source_color = vec4(0.14, 0.24, 0.21, 1.0);
+// Weathered antique Nordic verdigris: dusty blue-sage oxidation over dark
+// bronze-charcoal tarnish (less mint-green, more aged historic sheet metal).
+uniform vec4 copper_base : source_color = vec4(0.20, 0.34, 0.31, 1.0);
+uniform vec4 copper_bright : source_color = vec4(0.35, 0.49, 0.44, 1.0);
+uniform vec4 copper_oxidized : source_color = vec4(0.09, 0.15, 0.13, 1.0);
 
 // --- Dark Nordic slate / tarred shingle palette ------------------------
 uniform vec4 slate_base : source_color = vec4(0.14, 0.16, 0.19, 1.0);
@@ -217,70 +217,75 @@ void fragment() {
 		// ---- Patinated standing-seam copper ---------------------------
 		float ribs = max(float(rib_count), 1.0);
 		float seam_u = angle / TAU * ribs;
+		float rib_idx = floor(seam_u);
 		float f = fract(seam_u);
 		float seam_px = fwidth(seam_u);
 
-		// Thin raised seam (bright) with a dark groove on its shadow side.
-		// Every edge widens by the pixel footprint, so the rib pattern fades
-		// smoothly into flat metal instead of aliasing into a moire star.
-		float seam_hi = 1.0 - smoothstep(0.0, 0.045 + seam_px, f);
-		float groove = smoothstep(0.045, 0.06, f) * (1.0 - smoothstep(0.10, 0.14 + seam_px, f));
+		// Horizontal lock-seams (~1.4 m sheet courses) matching historic
+		// hand-laid copper panels, with per-panel oxidation variation.
+		float row_v = height * 0.72;
+		float row_idx = floor(row_v);
+		float row_f = fract(row_v);
+		float row_px = fwidth(row_v);
+		float row_seam = (1.0 - smoothstep(0.0, 0.045 + row_px * 1.4, row_f))
+			* (1.0 - smoothstep(0.25, 0.65, row_px));
+		float panel_hash = hash21(vec2(rib_idx, row_idx));
+
+		// Crisp raised vertical standing seam with a dark shadow groove.
+		float seam_hi = 1.0 - smoothstep(0.0, 0.042 + seam_px, f);
+		float groove = smoothstep(0.042, 0.058, f) * (1.0 - smoothstep(0.11, 0.16 + seam_px, f));
 		float seam_vis = 1.0 - smoothstep(0.25, 0.65, seam_px);
 		seam_hi *= seam_vis;
 		groove *= seam_vis;
 
-		// Multi-scale verdigris patina: broad oxidation fields plus fine bloom.
-		float patina_low = fbm3(wp * 0.42 + vec3(3.3, 7.1, 1.7));
-		float patina_mid = fbm3(wp * 1.35 + vec3(11.7, 2.9, 6.5));
-		float patina = clamp(patina_low * 0.65 + patina_mid * 0.35, 0.0, 1.0);
+		// Multi-scale verdigris patina: broad oxidation fields plus fine chalky bloom.
+		float patina_low = fbm3(wp * 0.46 + vec3(3.3, 7.1, 1.7));
+		float patina_mid = fbm3(wp * 1.55 + vec3(11.7, 2.9, 6.5));
+		float patina = clamp(patina_low * 0.60 + patina_mid * 0.40, 0.0, 1.0);
 
-		vec3 copper = mix(copper_base.rgb, copper_bright.rgb, smoothstep(0.30, 0.78, patina));
-		copper = mix(copper, copper_oxidized.rgb, smoothstep(0.52, 0.92, patina) * 0.55);
+		vec3 copper = mix(copper_base.rgb, copper_bright.rgb, smoothstep(0.24, 0.76, patina));
+		// Individual copper sheet tone shift (±14%) so panels read hand-fitted.
+		copper *= mix(0.86, 1.14, panel_hash);
+		copper = mix(copper, copper_oxidized.rgb, smoothstep(0.50, 0.90, patina) * 0.62);
 
-		// Vertical verdigris drip streaks running down the pitch.
-		float drip = fbm3(vec3(wp.x * 2.2, wp.y * 0.35, wp.z * 2.2));
-		float drip_mask = smoothstep(0.48, 0.82, drip);
-		copper = mix(copper, copper_oxidized.rgb * 1.10, drip_mask * 0.38);
+		// Vertical rainwater & bronze-tarnish streaks running down the pitch.
+		float drip = fbm3(vec3(wp.x * 2.6, wp.y * 0.30, wp.z * 2.6));
+		float drip_mask = smoothstep(0.42, 0.80, drip);
+		copper = mix(copper, copper_oxidized.rgb * 0.95, drip_mask * 0.46);
 
-		// --- Phase 40A: aged verdigris streaking & dark oxidized grime ---
-		// A lower-frequency patina field stretched vertically down the dome
-		// slope lays authentic rainwater streaks: pale verdigris runs where the
-		// wash carries copper salts, dark oxidized grime where soot and dirt
-		// collect. Seams gather their own grime, so the standing-seam metal
-		// reads decades old rather than freshly installed.
-		float verd_field = fbm3(vec3(wp.x * 0.55, wp.y * 0.18, wp.z * 0.55) + vec3(4.2, 9.3, 1.6));
-		float verd_run = smoothstep(0.46, 0.74, verd_field);
-		copper = mix(copper, copper_bright.rgb * 1.06, verd_run * 0.28);
-		float oxid_field = fbm3(vec3(wp.x * 0.55, wp.y * 0.16, wp.z * 0.55) + vec3(8.8, 2.1, 5.4));
-		float oxid_run = smoothstep(0.50, 0.80, oxid_field) * (1.0 - verd_run * 0.45);
-		copper = mix(copper, copper_oxidized.rgb * 0.78, oxid_run * 0.34);
+		float verd_field = fbm3(vec3(wp.x * 0.60, wp.y * 0.16, wp.z * 0.60) + vec3(4.2, 9.3, 1.6));
+		float verd_run = smoothstep(0.44, 0.74, verd_field);
+		copper = mix(copper, copper_bright.rgb * 1.08, verd_run * 0.34);
+		float oxid_field = fbm3(vec3(wp.x * 0.60, wp.y * 0.14, wp.z * 0.60) + vec3(8.8, 2.1, 5.4));
+		float oxid_run = smoothstep(0.46, 0.78, oxid_field) * (1.0 - verd_run * 0.40);
+		copper = mix(copper, copper_oxidized.rgb * 0.70, oxid_run * 0.44);
 
-		// Darker weathered bronze-green near the eaves, where water collects.
-		// The cap mesh also authors an eave gradient in COLOR, so this stays
-		// gentle instead of doubling up into a black rim.
-		float eave = 1.0 - smoothstep(0.0, 0.7, height);
-		copper = mix(copper, copper_oxidized.rgb * 0.82, eave * 0.22);
+		// Darker weathered bronze-soot pooling near the eaves and under cross-seams.
+		float eave = 1.0 - smoothstep(0.0, 0.95, height);
+		copper = mix(copper, copper_oxidized.rgb * 0.74, eave * 0.34);
+		copper *= 1.0 - row_seam * 0.34;
 
-		// Seam relief: bright raised rib, shadowed groove beside it.
-		copper *= 1.0 + seam_hi * 0.40 - groove * 0.35;
-		// Phase 40A: seam darkening where soot and rain dirt settle against the
-		// raised rib, so every seam carries a weathered dark line.
-		float seam_grime = (seam_hi * 0.55 + groove * 0.90)
-			* smoothstep(0.40, 0.78, verd_field);
-		copper = mix(copper, copper * 0.80, seam_grime * 0.55);
-		// Tilt the normal around the roof axis so the ribs read as real metal.
+		// Seam relief: bright raised rib, deep shadowed groove beside it.
+		copper *= 1.0 + seam_hi * 0.32 - groove * 0.46;
+		float seam_grime = (seam_hi * 0.45 + groove * 0.95)
+			* smoothstep(0.32, 0.76, verd_field);
+		copper = mix(copper, copper * 0.72, seam_grime * 0.65);
+
+		// Tilt the normal around the roof axis for standing seams and downward for
+		// horizontal cross-seam lips so the sheets catch raking sunlight.
 		vec3 radial = normalize(vec3(cos(angle), 0.0, sin(angle)));
 		vec3 tangent = cross(wn, radial);
 		if (length(tangent) > 1e-4) {
-			wn = normalize(wn + normalize(tangent) * (seam_hi * 0.55 - groove * 0.35));
+			wn = normalize(wn + normalize(tangent) * (seam_hi * 0.65 - groove * 0.42));
 		}
+		wn = normalize(wn - vec3(0.0, 1.0, 0.0) * row_seam * 0.28);
 
 		albedo = copper;
-		// Smooth polished crowns, chalky oxidised valleys.
-		roughness = mix(0.40, 0.68, patina);
-		roughness = mix(roughness, 0.52, seam_hi);
-		metallic = 0.28;
-		specular = 0.55;
+		// Chalky matte verdigris patina with subtle satin sheen on worn crowns.
+		roughness = mix(0.56, 0.84, patina);
+		roughness = mix(roughness, 0.48, seam_hi);
+		metallic = mix(0.24, 0.10, patina);
+		specular = 0.42;
 	}
 
 	// --- Winter snow caps ---------------------------------------------
