@@ -3524,12 +3524,77 @@ func _build_window_recess_mesh() -> ArrayMesh:
 	return st.commit()
 
 
-## Dormer sill + stone reveal merged into a single shared mesh.
-func _build_dormer_frame_mesh() -> ArrayMesh:
+## Deeply seated medieval lucarne/dormer body: extends 1.15 m back into the
+## sloping tower roof cone so the cheeks and apron intersect the roof cleanly
+## with zero floating gap, and frames a recessed front window niche + gable
+## spandrel triangle.
+func _build_dormer_body_mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	_append_box(st, Vector3(0.0, -0.48, 0.18), Vector3(0.95, 0.12, 0.30))
-	_append_box(st, Vector3(0.0, 0.0, 0.04), Vector3(0.86, 0.94, 0.14))
+	# Deep rear housing buried into the tower roof cone (z = -1.15 .. +0.10).
+	_append_box(st, Vector3(0.0, -0.05, -0.525), Vector3(0.84, 1.02, 1.25))
+	# Recessed front window frame: left/right jambs, head lintel, apron & sill.
+	_append_box(st, Vector3(-0.345, 0.04, 0.16), Vector3(0.15, 0.84, 0.14))
+	_append_box(st, Vector3(0.345, 0.04, 0.16), Vector3(0.15, 0.84, 0.14))
+	_append_box(st, Vector3(0.0, 0.42, 0.16), Vector3(0.84, 0.10, 0.14))
+	_append_box(st, Vector3(0.0, -0.44, 0.14), Vector3(0.84, 0.24, 0.12))
+	# Projecting drip sill at the foot of the window opening.
+	_append_box(st, Vector3(0.0, -0.34, 0.21), Vector3(0.94, 0.08, 0.22))
+	# Triangular gable infill under the pitched roof (z = -1.15 .. +0.20).
+	var z_back := -1.15
+	var z_front := 0.20
+	var y_eave := 0.45
+	var y_peak := 0.94
+	var half_w := 0.42
+	var center := Vector3(0.0, 0.62, -0.45)
+	var fl := Vector3(-half_w, y_eave, z_front)
+	var fr := Vector3(half_w, y_eave, z_front)
+	var fp := Vector3(0.0, y_peak, z_front)
+	var bl := Vector3(-half_w, y_eave, z_back)
+	var br := Vector3(half_w, y_eave, z_back)
+	var bp := Vector3(0.0, y_peak, z_back)
+	_add_solid_tri(st, fl, fr, fp, center)
+	_add_solid_tri(st, bl, bp, br, center)
+	_add_solid_quad(st, bl, fl, fp, bp, center)
+	_add_solid_quad(st, fr, br, bp, fp, center)
+	st.generate_tangents()
+	return st.commit()
+
+
+## Pitched gable roof for a tower dormer, extending 1.30 m back into the main
+## roof cone so the valley intersection is watertight, with crisp front & side
+## eave overhangs.
+func _build_dormer_gable_roof_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var z_back := -1.30
+	var z_front := 0.36
+	var z_mid := (z_back + z_front) * 0.5
+	var z_len := z_front - z_back
+	var half_span := 0.56
+	var rise := 0.54
+	var slope_len := sqrt(half_span * half_span + rise * rise)
+	var slope_ang := atan2(rise, half_span)
+	var y_eave := 0.42
+	var thickness := 0.085
+	# Left roof slope (tilted up toward +X ridge).
+	_append_box(
+		st,
+		Vector3(-half_span * 0.5, y_eave + rise * 0.5 + 0.02, z_mid),
+		Vector3(slope_len + 0.06, thickness, z_len),
+		slope_ang,
+		0.0
+	)
+	# Right roof slope (tilted up toward -X ridge).
+	_append_box(
+		st,
+		Vector3(half_span * 0.5, y_eave + rise * 0.5 + 0.02, z_mid),
+		Vector3(slope_len + 0.06, thickness, z_len),
+		-slope_ang,
+		0.0
+	)
+	# Narrow ridge cap beam sealing the apex seam.
+	_append_box(st, Vector3(0.0, y_eave + rise + 0.04, z_mid), Vector3(0.11, 0.09, z_len + 0.02))
 	st.generate_tangents()
 	return st.commit()
 
@@ -3612,13 +3677,16 @@ func _add_roof_dormers(towers: Array, style_id: String) -> void:
 	if style_id != "nordic_granite":
 		return
 	var tallest := _tallest_tower_index(towers)
-	var hood_mesh := _build_hipped_roof(1.02, 0.86, 0.44)
-	var reveal_mesh := _build_dormer_frame_mesh()
+	var hood_mesh := _build_dormer_gable_roof_mesh()
+	var body_mesh := _build_dormer_body_mesh()
 	var pane := BoxMesh.new()
-	pane.size = Vector3(0.64, 0.72, 0.06)
-	var cross_mesh := _build_mullion_cross_mesh(0.64, 0.72, 0.05)
-	var cheek := BoxMesh.new()
-	cheek.size = Vector3(0.07, 0.56, 0.62)
+	pane.size = Vector3(0.54, 0.68, 0.04)
+	var cross_mesh := _build_mullion_cross_mesh(0.54, 0.68, 0.045)
+	var finial := CylinderMesh.new()
+	finial.top_radius = 0.012
+	finial.bottom_radius = 0.028
+	finial.height = 0.28
+	finial.radial_segments = 6
 	var index := 0
 
 	for ti in range(towers.size()):
@@ -3651,11 +3719,11 @@ func _add_roof_dormers(towers: Array, style_id: String) -> void:
 			corbel_root, corbel_ring, corbel_mat, Vector3.ZERO, "Corbels", true
 		)
 
-		# Miniature dormer windows on the large drums only. *Fars Hatt* and the
-		# main corner towers get two or three; the small drums stay clean.
+		# Medieval lucarne dormers deeply seated into the lower slope of large
+		# Bohus drums (*Fars Hatt* and main corner towers).
 		if radius < 3.6:
 			continue
-		var t := 0.28
+		var t := 0.24
 		var surface_r := cap_radius * _cap_radius_factor(t, dome)
 		var dormer_y := seat_y + cap_height * t
 		var count := 2 + ti % 2
@@ -3666,33 +3734,28 @@ func _add_roof_dormers(towers: Array, style_id: String) -> void:
 			var root := Node3D.new()
 			root.name = "RoofDormer_%d" % index
 			root.position = Vector3(
-				centre.x + dir.x * (surface_r - 0.10),
+				centre.x + dir.x * (surface_r - 0.08),
 				dormer_y,
-				centre.y + dir.y * (surface_r - 0.10)
+				centre.y + dir.y * (surface_r - 0.08)
 			)
 			root.rotation.y = atan2(dir.x, dir.y)
 			add_child(root)
 			_detail_nodes.append(root)
 			_add_mesh_instance(
-				root, reveal_mesh, _stone_material, Vector3.ZERO, "Reveal", true
+				root, body_mesh, _timber_material, Vector3.ZERO, "Body", true
 			)
 			_add_mesh_instance(
-				root, pane, _window_lit_material, Vector3(0.0, 0.0, 0.11), "Pane", false
+				root, pane, _window_dark_material, Vector3(0.0, 0.04, 0.13), "Pane", false
 			)
 			_add_mesh_instance(
-				root, cross_mesh, _timber_dark_material, Vector3(0.0, 0.04, 0.155), "Mullions", false
+				root, cross_mesh, _timber_dark_material, Vector3(0.0, 0.04, 0.165), "Mullions", false
 			)
-			for side in [-1.0, 1.0]:
-				_add_mesh_instance(
-					root,
-					cheek,
-					_timber_material,
-					Vector3(side * 0.44, 0.34, 0.32),
-					"Cheek",
-					true
-				)
 			_add_mesh_instance(
-				root, hood_mesh, cap_material, Vector3(0.0, 0.56, 0.30), "Hood", true
+				root, hood_mesh, cap_material, Vector3.ZERO, "Roof", true
+			)
+			var finial_mat: Material = _ridge_lead_material if _ridge_lead_material != null else _iron_material
+			_add_mesh_instance(
+				root, finial, finial_mat, Vector3(0.0, 1.12, 0.30), "Finial", false
 			)
 			index += 1
 
