@@ -292,6 +292,7 @@ fn mitre_partner_ids(
 pub struct WallMitre {
     pub forward: bool,
     pub corners: [i64; 4],
+    pub expose_mitre: bool,
 }
 
 /// Resolve the mitre profile for one end of `wall` against the neighbour that
@@ -312,6 +313,11 @@ pub fn wall_mitre_at(
 ) -> Option<WallMitre> {
     let (dir, right, _) = wall_frame(wall)?;
     let other = mitre_partner(document, wall, forward, terrain)?;
+    let (other_foundation_y, _, other_top_y) = wall_elevations(other, terrain);
+    if y0 >= other_top_y || y1 <= other_foundation_y {
+        return None;
+    }
+    let expose_mitre = y1 > other_top_y || y0 < other_foundation_y;
     let (odir, oright, _) = wall_frame(other)?;
     let shared = if forward { wall.end_mm } else { wall.start_mm };
     let other_shares_start = endpoints_near(shared, other.start_mm);
@@ -355,7 +361,11 @@ pub fn wall_mitre_at(
         let cap = (max_half * MITRE_CLAMP_HALF_WIDTHS).max(1_000.0);
         corners[index] = round(a.clamp(endpoint_run - cap, endpoint_run + cap)) as i64;
     }
-    Some(WallMitre { forward, corners })
+    Some(WallMitre {
+        forward,
+        corners,
+        expose_mitre,
+    })
 }
 
 /// How far a wall must be extended past each end so an angled corner with a

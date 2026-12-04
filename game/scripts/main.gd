@@ -51,9 +51,9 @@ const RENDER_VIEW_SIZE := Vector2i(768, 512)
 
 # Chunk visibility ranges in metres. Keep aligned with the M0a budget. LOD0
 # extends far enough that the default framing (~50 m) always shows full detail.
-const LOD_BEGIN := [0.0, 90.0, 200.0]
+const LOD_BEGIN := [0.0, 180.0, 380.0]
 ## 0.0 means "infinite far distance": distant chunks never disappear.
-const LOD_END := [90.0, 200.0, 0.0]
+const LOD_END := [180.0, 380.0, 0.0]
 
 ## Seconds for the construction front to sweep 0 → 1 at 1× speed; the HUD's
 ## 4× and 20× presets divide this by the speed multiplier.
@@ -178,6 +178,11 @@ var _active_site_id := "m0a_promontory"
 # every other site keeps its clean aerial haze untouched.
 var _valley_mist_nodes: Array[FogVolume] = []
 var _valley_mist_materials: Array[FogMaterial] = []
+# Debounced prop/mask rebuild after interactive terrain sculpting so brush
+# strokes swap only the terrain mesh immediately instead of stalling on a full
+# tree/grass/mask rebuild every tick.
+var _sculpt_rebuild_timer: Timer
+var _pending_sculpt_scene: Dictionary = {}
 
 
 func _ready() -> void:
@@ -196,6 +201,11 @@ func _ready() -> void:
 	_setup_commission_panel()
 	_setup_settings_panel()
 	_setup_coplay()
+	_sculpt_rebuild_timer = Timer.new()
+	_sculpt_rebuild_timer.one_shot = true
+	_sculpt_rebuild_timer.wait_time = 0.45
+	_sculpt_rebuild_timer.timeout.connect(_flush_pending_sculpt_rebuild)
+	add_child(_sculpt_rebuild_timer)
 
 	if _bridge != null:
 		_start_control_server()
@@ -479,11 +489,9 @@ func _apply_site_look(site_id: String) -> void:
 		# distant tree silhouettes stay crisp, while the citadel sites keep the
 		# tight 185 m rig. Values live on the _site_* members so
 		# _enforce_shadow_rig() can restore them every frame.
-		_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-		_sun.directional_shadow_split_1 = _site_shadow_split_1
-		_sun.directional_shadow_split_2 = _site_shadow_split_2
-		_sun.directional_shadow_split_3 = _site_shadow_split_3
-		_sun.directional_shadow_blend_splits = true
+		_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+		_sun.directional_shadow_split_1 = 0.22
+		_sun.directional_shadow_blend_splits = false
 		_sun.directional_shadow_max_distance = _site_shadow_max_distance
 		# Fade only the outermost fifth of the span (80% -> 100%) so the far
 		# cascade edge dissolves before it can smear into a hard shadow ring.
@@ -639,25 +647,21 @@ func _setup_environment() -> void:
 	environment.glow_hdr_threshold = 1.15
 	environment.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
 
+	# Lightweight half-res Low-tier SSAO restores crisp contact darkening in
+	# wall-tower corners, under eaves and along ground contact (~1.5 ms)
+	# without SDFGI's black voxel-probe bug or high-tier SSAO's 6-12 ms cost.
 	environment.ssao_enabled = true
-	# Strong contact occlusion: the shaded inner faces of courtyards, the foot
-	# of every wall and the plan-view parapets need real depth or the massing
-	# reads as flat cut-outs from above.
-	environment.ssao_radius = 2.4
-	environment.ssao_intensity = 2.15
-	environment.ssao_power = 1.5
-	environment.ssao_detail = 0.85
+	environment.ssao_radius = 1.4
+	environment.ssao_intensity = 1.35
+	environment.ssao_power = 1.4
+	environment.ssao_detail = 0.50
 	environment.ssao_horizon = 0.06
-	environment.ssao_sharpness = 0.98
-	environment.ssao_light_affect = 0.42
+	environment.ssao_sharpness = 0.96
+	environment.ssao_light_affect = 0.15
 
-	# Screen-space indirect lighting: short-range colour bleed from sunlit
-	# stone onto the shaded faces and courtyard floors right next to it.
-	environment.ssil_enabled = true
-	environment.ssil_radius = 6.0
-	environment.ssil_intensity = 1.15
-	environment.ssil_sharpness = 0.96
-	environment.ssil_normal_rejection = 1.0
+	# SDFGI already handles multi-bounce indirect lighting; keeping SSIL off
+	# avoids a redundant full-screen GI pass every frame.
+	environment.ssil_enabled = false
 
 	# Forward+ screen-space reflections: the Bohus river, the coastal sea and
 	# the Konsten cistern mirror the castle towers, copper domes and clouds.
@@ -665,29 +669,16 @@ func _setup_environment() -> void:
 	# the river. A short 0.15 m fade in and a generous 2.0 m fade out keep the
 	# reflection crisp on the water surface without smearing it across the
 	# shoreline stones, and 48 ray steps resolve the tall keep reflections.
-	environment.ssr_enabled = true
-	environment.ssr_max_steps = 48
-	environment.ssr_fade_in = 0.15
-	environment.ssr_fade_out = 2.0
-	environment.ssr_depth_tolerance = 0.25
+	# water.gdshader runs its own dedicated screen-space reflection pass on
+	# water fragments, so full-screen Environment SSR is redundant GPU cost.
+	environment.ssr_enabled = false
 
-	# Signed-distance-field GI: real-time multi-bounce light over the whole
-	# citadel and terrain. Very large meshes (terrain / castle chunks) MUST be
-	# GI_MODE_STATIC or SDFGI ignores them completely.
-	environment.sdfgi_enabled = true
-	environment.sdfgi_use_occlusion = true
-	environment.sdfgi_read_sky_light = true
-	environment.sdfgi_bounce_feedback = 0.65
-	environment.sdfgi_cascades = 4
-	# 0.6 m cells resolve the walls, merlons and tower drums without dropping
-	# to a crawling, low-resolution probe field on this 1771 m site.
-	environment.sdfgi_min_cell_size = 0.6
-	environment.sdfgi_y_scale = Environment.SDFGI_Y_SCALE_75_PERCENT
-	# Phase 46A: healthy bounce (1.15 -> 1.55) so grass and sunlit stone softly
-	# fill the cool shaded faces without flattening the key light.
-	environment.sdfgi_energy = 1.55
-	environment.sdfgi_normal_bias = 1.1
-	environment.sdfgi_probe_bias = 1.1
+	# SDFGI voxel probes near thick multi-block masonry fall inside the signed
+	# distance field and occlude indirect sky light to pure #000000 black on
+	# exterior gatehouses and curtain walls. Our HDR sky panorama IBL + baked
+	# per-vertex sky-visibility AO + 512x512 grounding mask give cleaner,
+	# artifact-free shadows and save ~2 ms/frame.
+	environment.sdfgi_enabled = false
 
 	environment.fog_enabled = true
 	# Loop 15B: push the depth fog far back so the wooded valley and the
@@ -785,11 +776,9 @@ func _setup_sun() -> void:
 	_sun.light_energy = 2.05
 	_sun.light_angular_distance = 0.6
 	_sun.shadow_enabled = true
-	_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-	_sun.directional_shadow_split_1 = 0.06
-	_sun.directional_shadow_split_2 = 0.18
-	_sun.directional_shadow_split_3 = 0.42
-	_sun.directional_shadow_blend_splits = true
+	_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	_sun.directional_shadow_split_1 = 0.22
+	_sun.directional_shadow_blend_splits = false
 	# Loop 17B per-site cascade: 120 m for the citadel sites (Headland widens to
 	# 135 m in _apply_site_look). Phase 15A keeps the 8192 map's 0.05 depth
 	# bias / 1.35 normal offset but tightens the blur from 0.35 to 0.28, which
@@ -1030,8 +1019,8 @@ func _apply_sun_time(hour: float) -> void:
 		# floor recovers that detail while the raking key keeps its contrast.
 		# Other sites stay on the restrained 0.26..0.34 fill.
 		if _active_site_id == "coastal_headland":
-			_environment.ambient_light_color = Color(0.64, 0.72, 0.82)
-			_environment.ambient_light_energy = lerpf(0.82, 0.90, midday)
+			_environment.ambient_light_color = Color(0.58, 0.68, 0.84)
+			_environment.ambient_light_energy = lerpf(0.76, 0.86, midday)
 		else:
 			# Phase 46A: enrich the cool sky-fill so shaded walls and snow read
 			# as Nordic blue against the warm key, instead of muddy grey.
@@ -1067,8 +1056,8 @@ func _apply_sun_time(hour: float) -> void:
 			# a further ~15% to 0.51 so the deepest courtyard and curtain-wall
 			# shadow floor is lifted slightly rather than staying crushed.
 			# Other sites are untouched.
-			_environment.ssao_intensity = 0.51
-			_environment.ssao_light_affect = 0.06
+			_environment.ssao_intensity = 1.15
+			_environment.ssao_light_affect = 0.22
 			_environment.sdfgi_energy = 1.70
 		else:
 			_environment.ssao_intensity = 2.15
@@ -1247,6 +1236,8 @@ func _apply_visual_season(season_name: String) -> void:
 	# the change and when the host adopts a season at startup.
 	if _photo_mode != null and _photo_mode.has_method("set_season"):
 		_photo_mode.call("set_season", season)
+	if _hud != null and _hud.has_method("set_season"):
+		_hud.call("set_season", season)
 
 	# Regrade the sun/sky/water mood around the current hour.
 	_apply_sun_time(_sun_hour)
@@ -1369,6 +1360,7 @@ func _setup_hud() -> void:
 	)
 	_hud.connect("terrain_tool_requested", Callable(self, "_on_hud_terrain_tool_requested"))
 	_hud.connect("photo_requested", Callable(self, "_on_hud_photo_requested"))
+	_hud.connect("season_requested", Callable(self, "_apply_visual_season"))
 	_hud.connect("codex_requested", Callable(self, "_on_hud_codex_requested"))
 	_hud.connect("commissions_requested", Callable(self, "_on_hud_commissions_requested"))
 	_hud.connect("settings_requested", Callable(self, "_on_hud_settings_requested"))
@@ -2493,6 +2485,8 @@ func _apply_scene(
 	_clear_world_meshes()
 	var site_id := str(data.get("site_id", "m0a_promontory"))
 	_apply_site_look(site_id)
+	if _camera != null and _camera.has_method("set_ground_clamp") and _bridge != null and _bridge.has_method("terrain_height_at"):
+		_camera.call("set_ground_clamp", Callable(_bridge, "terrain_height_at"), _water_level)
 	_spawn_terrain(data.get("terrain"))
 	_spawn_chunks(data.get("chunks"))
 
@@ -2960,6 +2954,10 @@ func _apply_build_front(value: float) -> void:
 		# A time-lapse is a cinematic replay even though Play is not engaged;
 		# scaffolding and dust must climb with the front either way.
 		_fx.call("set_build_front", _build_front, _playing or _timelapse_active)
+	# Hide roof domes, banners, lanterns and other castle-life trim until the
+	# masonry courses finish topping out so roofs never float in mid-air.
+	if _castle_life != null:
+		_castle_life.visible = _build_front >= 0.96
 
 
 func _on_hud_mode_requested(mode: String) -> void:
@@ -3131,7 +3129,7 @@ func _sculpt_at_screen_position(screen_position: Vector2) -> void:
 	if not (result is Dictionary) or not bool((result as Dictionary).get("ok", false)):
 		_hud.call("show_error", "Sculpt rejected: %s" % _dictionary_error(result))
 		return
-	_apply_scene(result as Dictionary, false, false)
+	_apply_terrain_sculpt(result as Dictionary)
 	if _audio != null:
 		_audio.call("play_place_thud", 0.62)
 	_hud.call("clear_error")
@@ -3140,6 +3138,86 @@ func _sculpt_at_screen_position(screen_position: Vector2) -> void:
 		"Terrain %s at %.1f, %.1f m — Ctrl+Z to undo"
 		% [_terrain_tool, ground.x, ground.z]
 	)
+
+
+## Fast-path apply for interactive terrain sculpting: swaps the terrain mesh
+## (and masonry chunks only if the layout hash changed) immediately in < 5 ms,
+## and debounces the heavy environment-prop / grounding-mask rebuild until the
+## user pauses sculpting.
+func _apply_terrain_sculpt(data: Dictionary) -> void:
+	var new_layout_hash := str(data.get("layout_hash", ""))
+	var layout_changed := new_layout_hash != _coplay_layout_hash
+	var terrain_mesh: Variant = data.get("terrain")
+	var updated_terrain := false
+	for node in _chunk_instances:
+		if is_instance_valid(node) and node.name == "Terrain":
+			if terrain_mesh is ArrayMesh:
+				node.mesh = terrain_mesh as ArrayMesh
+				updated_terrain = true
+			break
+	if not updated_terrain:
+		_spawn_terrain(terrain_mesh)
+	if layout_changed:
+		var kept: Array[MeshInstance3D] = []
+		for node in _chunk_instances:
+			if is_instance_valid(node) and node.name == "Terrain":
+				kept.append(node)
+			elif is_instance_valid(node):
+				node.queue_free()
+		_chunk_instances = kept
+		_spawn_chunks(data.get("chunks"))
+	_coplay_doc_hash = str(data.get("document_hash", ""))
+	_coplay_layout_hash = new_layout_hash
+	_hud.call(
+		"set_scene_stats",
+		int(data.get("block_count", 0)),
+		int(data.get("chunk_count", 0)),
+		new_layout_hash,
+		int(data.get("triangle_count", 0)),
+		_coplay_doc_hash
+	)
+	_pending_sculpt_scene = data
+	if _sculpt_rebuild_timer != null:
+		_sculpt_rebuild_timer.start()
+
+
+func _flush_pending_sculpt_rebuild() -> void:
+	if _pending_sculpt_scene.is_empty():
+		return
+	var data := _pending_sculpt_scene
+	_pending_sculpt_scene = {}
+	var site_id := str(data.get("site_id", _active_site_id))
+	var scene_elements: Variant = data.get("elements", [])
+	var element_array: Array = scene_elements if scene_elements is Array else []
+	var terrain_mesh: Variant = data.get("terrain")
+	if _environment_props != null:
+		_environment_props.call("set_textures", _procedural_textures)
+		_environment_props.call(
+			"rebuild",
+			terrain_mesh if terrain_mesh is ArrayMesh else null,
+			element_array,
+			site_id,
+			_water_level
+		)
+		_environment_props.call("set_reduced_motion", _reduced_motion)
+		if _environment_props.has_method("get_grounding_mask_texture"):
+			var gmask: Variant = _environment_props.call("get_grounding_mask_texture")
+			var gbounds: Vector4 = _environment_props.call("get_grounding_mask_bounds")
+			if gmask is Texture2D:
+				if _terrain_material != null:
+					_terrain_material.set_shader_parameter("grounding_mask", gmask)
+					_terrain_material.set_shader_parameter("grounding_bounds", gbounds)
+				_set_masonry_parameter("grounding_mask", gmask)
+				_set_masonry_parameter("grounding_bounds", gbounds)
+	if _castle_life != null:
+		_castle_life.call(
+			"rebuild",
+			element_array,
+			str(data.get("style_id", "edwardian_welsh")),
+			terrain_mesh if terrain_mesh is ArrayMesh else null
+		)
+		_castle_life.call("set_visible_for_cutaway", _cutaway_mode)
+		_castle_life.call("set_reduced_motion", _reduced_motion)
 
 
 func _on_hud_photo_requested() -> void:

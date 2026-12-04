@@ -998,6 +998,35 @@ void fragment() {
 		albedo *= mix(1.0, 0.58, wall_contact);
 	}
 
+	// Close-range fuzzy moss, clover, matted thatch and loamy earth pockets so
+	// ground visible between grass tufts reads as velvety living turf instead
+	// of smooth flat green. Fades out smoothly by 26 m so distant meadows stay
+	// completely streak-free.
+	float close_turf = (1.0 - smoothstep(10.0, 26.0, length(wp - CAMERA_POSITION_WORLD)))
+		* grass_mask * (1.0 - snow_mask);
+	float moss_fuzz_h = 0.5;
+	if (close_turf > 0.001) {
+		float moss_cushion = fbm2(wp.xz * 4.2 + vec2(3.1, 8.7));
+		float moss_grain = fbm2(wp.xz * 15.0 + vec2(11.4, 2.3));
+		float moss_fuzz = fbm2(wp.xz * 38.0 + vec2(5.9, 17.2));
+		float thatch = smoothstep(0.42, 0.78, fbm2(wp.xz * 12.5 + vec2(7.2, 1.9)));
+		float soil_crevice = 1.0 - smoothstep(0.22, 0.52, moss_cushion * 0.65 + moss_grain * 0.35);
+		moss_fuzz_h = moss_cushion * 0.45 + moss_grain * 0.35 + moss_fuzz * 0.20;
+		// Deepen mossy crevices and brighten plush moss cushion tops.
+		albedo *= mix(1.0, 0.62 + 0.64 * moss_fuzz_h, close_turf * 0.88);
+		// Rich emerald-olive moss cushions vs warm dry thatch litter vs dark loam.
+		vec3 velvet_moss = vec3(0.11, 0.19, 0.055) * (0.78 + 0.48 * moss_fuzz);
+		vec3 dry_thatch = vec3(0.26, 0.22, 0.10) * (0.80 + 0.40 * moss_grain);
+		vec3 dark_loam = vec3(0.08, 0.075, 0.045);
+		albedo = mix(albedo, velvet_moss, smoothstep(0.44, 0.74, moss_cushion) * close_turf * 0.55);
+		albedo = mix(albedo, dry_thatch, thatch * close_turf * 0.38);
+		albedo = mix(albedo, dark_loam, soil_crevice * close_turf * 0.48);
+		// Soft velvety grazing-angle fuzz sheen on moss cushions.
+		vec3 view_w = normalize(CAMERA_POSITION_WORLD - wp);
+		float fuzz_rim = pow(clamp(1.0 - abs(dot(n, view_w)), 0.0, 1.0), 2.4);
+		albedo += vec3(0.055, 0.075, 0.025) * fuzz_rim * smoothstep(0.35, 0.75, moss_cushion) * close_turf;
+	}
+
 	ALBEDO = albedo;
 
 	float base_roughness = mix(mix(0.95, 0.82, scree_mask), 0.72, bedrock_mask);
@@ -1052,6 +1081,19 @@ void fragment() {
 		vec3 cn = triplanar_cliff_normal(wp, n);
 		vec3 cliff_pert = cn - n * dot(cn, n);
 		bumped = normalize(bumped + cliff_pert * 0.85 * cliff_norm_w);
+	}
+	// Close-range isotropic moss/thatch micro-normal (< 22 m only) so bare
+	// patches between grass tufts catch directional light like velvety moss
+	// cushions instead of smooth flat polygons.
+	float turf_bump_w = close_turf * (1.0 - cliff_norm_w) * (1.0 - smoothstep(10.0, 22.0, length(wp - CAMERA_POSITION_WORLD)));
+	if (turf_bump_w > 0.001) {
+		float eps = 0.045;
+		float m0 = fbm2(wp.xz * 15.0 + vec2(11.4, 2.3)) * 0.6 + fbm2(wp.xz * 38.0 + vec2(5.9, 17.2)) * 0.4;
+		float mx = fbm2((wp.xz + vec2(eps, 0.0)) * 15.0 + vec2(11.4, 2.3)) * 0.6 + fbm2((wp.xz + vec2(eps, 0.0)) * 38.0 + vec2(5.9, 17.2)) * 0.4;
+		float mz = fbm2((wp.xz + vec2(0.0, eps)) * 15.0 + vec2(11.4, 2.3)) * 0.6 + fbm2((wp.xz + vec2(0.0, eps)) * 38.0 + vec2(5.9, 17.2)) * 0.4;
+		vec3 mgrad = vec3(m0 - mx, 0.0, m0 - mz) * (3.2 * turf_bump_w);
+		mgrad -= n * dot(mgrad, n);
+		bumped = normalize(bumped + mgrad);
 	}
 
 	NORMAL = normalize((VIEW_MATRIX * vec4(bumped, 0.0)).xyz);

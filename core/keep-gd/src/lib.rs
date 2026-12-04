@@ -346,6 +346,17 @@ impl KeepBridge {
         self.session_scene()
     }
 
+    /// Sample the effective terrain height in metres at world `(x_m, z_m)`.
+    #[func]
+    fn terrain_height_at(&self, x_m: f32, z_m: f32) -> f32 {
+        let terrain = self.session.effective_terrain();
+        let h_mm = terrain.height_mm(
+            (x_m as f64 * 1000.0).round() as i64,
+            (z_m as f64 * 1000.0).round() as i64,
+        );
+        mm_to_m(h_mm)
+    }
+
     /// Pick the promontory ground under a world-space ray. `point` is in metres.
     #[func]
     fn pick_terrain(&self, ray_origin: Vector3, ray_dir: Vector3) -> VarDictionary {

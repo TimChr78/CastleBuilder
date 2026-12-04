@@ -355,15 +355,21 @@ void fragment() {
 		vec2 bank = p + warp * 16.0;
 		float shelter = fbm2(bank * 0.085 + vec2(8.3, 6.1));
 		float ragged = fbm2(bank * 0.63 + vec2(2.1, 5.9));
-		float width_mod = mix(0.4, 1.8, smoothstep(0.30, 0.63, mix(shelter, ragged, 0.30)));
-		float shelf_width = 3.5 * width_mod;
-		float edge = clamp(fwidth(shore_distance) * 0.65, 0.10, 0.65);
+		float width_mod = mix(0.55, 2.0, smoothstep(0.28, 0.65, mix(shelter, ragged, 0.30)));
+		float shelf_width = 4.5 * width_mod;
+		float edge = clamp(fwidth(shore_distance) * 0.65, 0.12, 0.70);
 		float shelf = 1.0 - smoothstep(shelf_width - edge, shelf_width, shore_distance);
-		float shallow = 1.0 - smoothstep(shelf_width * bank_slope, 4.5, -bottom_offset.y);
-		ice_mask = shelf * shallow * winter_factor * step(0.001, water_depth)
+		float shallow = 1.0 - smoothstep(shelf_width * bank_slope, 5.2, -bottom_offset.y);
+		float shore_ice = shelf * shallow * step(0.001, water_depth)
 			* step(bottom_depth, 2000.0);
+		// Drifting broken ice floes across the winter river channel so ice is
+		// clearly visible even away from the immediate shoreline.
+		float floe_warp = fbm2(p * 0.045 + vec2(3.4, 7.1));
+		float floe_cell = fbm2((p + vec2(floe_warp * 8.0, -floe_warp * 6.0)) * 0.22 + vec2(11.3, 2.9));
+		float floe_ice = smoothstep(0.60, 0.70, floe_cell) * smoothstep(0.15, 0.75, water_depth);
+		ice_mask = clamp(max(shore_ice, floe_ice * 0.90), 0.0, 1.0) * winter_factor;
 		brash_share = smoothstep(shelf_width * 0.65, shelf_width, shore_distance);
-		ice_col = vec3(0.76, 0.88, 1.00) * mix(0.92, 1.04, ragged);
+		ice_col = mix(vec3(0.76, 0.88, 1.00), vec3(0.86, 0.93, 1.00), floe_ice) * mix(0.92, 1.04, ragged);
 	} else if (winter_factor > 0.01) {
 		// Phase 38B: irregular, broken, feathered ice shelf. Low-frequency
 		// world-space noise swings its width between 0 m (exposed rocky points)

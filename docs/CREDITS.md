@@ -41,6 +41,7 @@ Keepwright ships only procedural, self-made, MIT, CC0-1.0, CC-BY-4.0, or AI-gene
 | foliage_birch_card.png | `game/assets/textures/foliage_birch_card.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
 | foliage_broadleaf_card.png | `game/assets/textures/foliage_broadleaf_card.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
 | foliage_pine_card.png | `game/assets/textures/foliage_pine_card.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
+| grass_tuft_card.png | `game/assets/textures/grass_tuft_card.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
 | lut_autumn_amber.png | `game/assets/textures/lut_autumn_amber.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
 | lut_summer_golden.png | `game/assets/textures/lut_summer_golden.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
 | lut_winter_nordic.png | `game/assets/textures/lut_winter_nordic.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
@@ -78,6 +79,6 @@ Keepwright ships only procedural, self-made, MIT, CC0-1.0, CC-BY-4.0, or AI-gene
 | Licence | Shipped entries |
 | --- | ---: |
 | CC0-1.0 | 3 |
-| self-made | 39 |
+| self-made | 40 |
 
 Manifest schema version 1.

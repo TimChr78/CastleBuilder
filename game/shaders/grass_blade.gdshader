@@ -33,6 +33,11 @@ uniform float snow_cover : hint_range(0.0, 1.0) = 0.0;
 // Whole-frame Autumn warmth (Phase 8A). Summer-neutral default 0.0.
 uniform float autumn_warmth : hint_range(0.0, 1.0) = 0.0;
 uniform bool coastal_heath = false;
+// Botanical crossed-card grass tuft mode: when enabled, a 6-triangle crossed
+// tuft card samples a 512x512 painted grass/seed-head alpha-scissored texture
+// instead of wide geometric triangles.
+uniform bool use_tuft_card = false;
+uniform sampler2D tuft_tex : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
 
 varying float v_t;
 varying vec3 v_world_pos;
@@ -123,15 +128,16 @@ void vertex() {
 	VERTEX.x += dot(wind_world, axis_x) * gust;
 	VERTEX.z += dot(wind_world, axis_z) * gust;
 
-	// Hexaquo view-angle edge fattening: a blade seen nearly edge-on is widened
-	// up to 1.45x through its middle so it never collapses into a sub-pixel
-	// needle that shimmers or flickers out.
-	vec3 blade_normal_world = normalize(mat3(MODEL_MATRIX) * vec3(0.0, 0.0, 1.0));
-	vec3 to_cam = normalize(CAMERA_POSITION_WORLD - root_wp);
-	float facing = abs(dot(to_cam, blade_normal_world));
-	float edge_on = 1.0 - smoothstep(0.10, 0.55, facing);
-	float widen_band = smoothstep(0.12, 0.32, t) * (1.0 - smoothstep(0.68, 0.88, t));
-	VERTEX.x *= mix(1.0, 1.45, edge_on * widen_band);
+	// Hexaquo view-angle edge fattening applies to narrow geometric ribbons,
+	// not crossed 3-card botanical tufts (which already face every angle).
+	if (!use_tuft_card) {
+		vec3 blade_normal_world = normalize(mat3(MODEL_MATRIX) * vec3(0.0, 0.0, 1.0));
+		vec3 to_cam = normalize(CAMERA_POSITION_WORLD - root_wp);
+		float facing = abs(dot(to_cam, blade_normal_world));
+		float edge_on = 1.0 - smoothstep(0.10, 0.55, facing);
+		float widen_band = smoothstep(0.12, 0.32, t) * (1.0 - smoothstep(0.68, 0.88, t));
+		VERTEX.x *= mix(1.0, 1.45, edge_on * widen_band);
+	}
 
 	// Terrain-matched root normal: the blade base leans hard toward world up so
 	// it shades like the turf it grows out of (no dark seams at the roots),
@@ -146,6 +152,12 @@ void vertex() {
 
 void fragment() {
 	float t = clamp(v_t, 0.0, 1.0);
+	vec4 card_tex = vec4(1.0);
+	if (use_tuft_card) {
+		card_tex = texture(tuft_tex, vec2(UV.x, 1.0 - UV.y));
+		ALPHA = card_tex.a;
+		ALPHA_SCISSOR_THRESHOLD = 0.36;
+	}
 
 	// Far blades are only a pixel or two wide: flatten the noise fields toward
 	// their mean there so the carpet never shimmers as it recedes.
@@ -216,7 +228,14 @@ void fragment() {
 
 	// Soft root-to-tip AO. The meadow floor sits in its own shade, which gives
 	// the carpet depth without paying for blade shadow casting.
-	float ao = mix(0.48, 1.0, pow(t, 0.65));
+	if (use_tuft_card) {
+		// Preserve the painted tuft texture's individual blade shading, midrib
+		// highlights and golden seed-head stalks while tinting with the live
+		// biome/community palette.
+		float card_luma = dot(card_tex.rgb, vec3(0.2126, 0.7152, 0.0722));
+		albedo = mix(albedo * (0.55 + card_luma * 1.45), card_tex.rgb * mix(vec3(1.0), season_grass_tint, 0.55), 0.42);
+	}
+	float ao = mix(0.42, 1.0, pow(t, 0.65));
 	albedo *= ao;
 
 	// Autumn: golden-straw and ochre-russet, deeper toward the root.

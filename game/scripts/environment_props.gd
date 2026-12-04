@@ -37,7 +37,7 @@ const FORTRESS_GLACIS := 10.0
 ## The 3D grass carpet hugs the masonry instead of respecting the fortress
 ## glacis, so Bohus's wards and courtyards are lushly carpeted. Only the actual
 ## wall/tower/keep footprints (plus this hair of padding) stay bare.
-const GRASS_EXCLUSION_PADDING := 1.2
+const GRASS_EXCLUSION_PADDING := 0.30
 ## 14,000 clumps x 9 blades + 1,400 flower clumps x 5 blades ≈ 133,000 blades.
 const GRASS_CLUMP_TARGET := 14000
 const FLOWER_CLUMP_TARGET := 1400
@@ -71,10 +71,10 @@ const GRASS_CHUNK_SIZE := 14.0
 const GRASS_CARPET_RADIUS := 60.0
 ## 32 clusters/m² x 5 blades = up to 160 real curved blades per square metre on
 ## the Headland; the hard cap then spreads 325,000 blades over the entire disc.
-const GRASS_BLADE_DENSITY_COASTAL := 32.0
-const GRASS_BLADE_DENSITY_DEFAULT := 20.0
+const GRASS_BLADE_DENSITY_COASTAL := 34.0
+const GRASS_BLADE_DENSITY_DEFAULT := 26.0
 const GRASS_BLADE_CAP_COASTAL := 65000
-const GRASS_BLADE_CAP_DEFAULT := 32000
+const GRASS_BLADE_CAP_DEFAULT := 44000
 ## Coarse 4 m bucket grid over the carpet disc. Bucketing the wall/tower
 ## exclusion shapes and tree trunks keeps the per-blade test to a couple of
 ## entries instead of every zone on the site.
@@ -146,8 +146,8 @@ const GRANITE_MOSS := Color(0.24, 0.30, 0.21)
 # Wall ivy sways more gently than tree crowns. Wall shrubs use a separate
 # palette for their baked leaf tones.
 const IVY_CARD_WIND := 0.03
-const SHRUB_LEAF_BOTTOM := Color(0.09, 0.20, 0.09)
-const SHRUB_LEAF_TOP := Color(0.26, 0.44, 0.19)
+const SHRUB_LEAF_BOTTOM := Color(0.22, 0.34, 0.16)
+const SHRUB_LEAF_TOP := Color(0.38, 0.54, 0.24)
 
 # Meadow-green grass/heather blades: a deep shaded root rising to a sunlit
 # olive-green tip. The old yellow-brown card colours read as scattered cubes.
@@ -244,6 +244,8 @@ var _ivy_patch_mesh: ArrayMesh
 var _shrub_mesh: ArrayMesh
 var _cliff_slab_meshes: Array[ArrayMesh] = []
 var _grass_material: Material
+var _grass_carpet_material: Material
+const GRASS_TUFT_TEX_PATH := "res://assets/textures/grass_tuft_card.png"
 var _reduced_motion := false
 ## Live visual season shared with `main.gd` ("summer" default). Every scatter
 ## layer keeps its material reference so a season switch re-tints the whole
@@ -296,6 +298,10 @@ func set_reduced_motion(enabled: bool) -> void:
 	_reduced_motion = enabled
 	if _grass_material is ShaderMaterial:
 		(_grass_material as ShaderMaterial).set_shader_parameter(
+			"wind_strength", 0.0 if enabled else 0.08
+		)
+	if _grass_carpet_material is ShaderMaterial:
+		(_grass_carpet_material as ShaderMaterial).set_shader_parameter(
 			"wind_strength", 0.0 if enabled else 0.08
 		)
 	# Still the imported leaf cards too: every species' card material shares the
@@ -1578,7 +1584,7 @@ func _scatter_grass_carpet(
 	_counts["grass_chunks"] = 0
 	if _grass_blade_mesh == null or verts.size() < 3 or normals.size() != verts.size():
 		return
-	var material := _make_grass_material()
+	var material := _make_grass_carpet_material()
 	var coastal := site_id == "coastal_headland"
 	if material is ShaderMaterial:
 		material.set_shader_parameter("coastal_heath", coastal)
@@ -1976,6 +1982,8 @@ func _scatter_grass_carpet(
 		mmi.material_override = material
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mmi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+		mmi.visibility_range_end = 140.0
+		mmi.visibility_range_end_margin = 16.0
 		add_child(mmi)
 		_layer_nodes.append(mmi)
 		chunks_used += 1
@@ -2296,6 +2304,7 @@ func _apply_season_tints() -> void:
 			cliff = Vector3(0.99, 1.0, 0.97)
 			horizon = Vector3(0.98, 1.06, 0.90)
 	_apply_material_season(_grass_material, grass, turf_snow, warmth)
+	_apply_material_season(_grass_carpet_material, grass, turf_snow, warmth)
 	_apply_tree_season(_broadleaf_mesh, _broadleaf_card_mat, broad, crown_snow, warmth)
 	_apply_tree_season(_birch_mesh, _birch_card_mat, birch, crown_snow, warmth)
 	# Phase 44B: pines hold their rich dark evergreen needles through Autumn
@@ -2520,6 +2529,31 @@ func _make_grass_material() -> Material:
 		material = fallback
 	_grass_material = material
 	return material
+
+
+## Botanical crossed-card grass carpet material: shares grass_blade.gdshader
+## with `use_tuft_card = true` and the painted 512x512 meadow tuft texture.
+func _make_grass_carpet_material() -> Material:
+	var mat := _make_grass_material()
+	if mat is ShaderMaterial:
+		var dup := (mat as ShaderMaterial).duplicate() as ShaderMaterial
+		var tex: Texture2D = null
+		if ResourceLoader.exists(GRASS_TUFT_TEX_PATH):
+			tex = load(GRASS_TUFT_TEX_PATH) as Texture2D
+		if tex == null:
+			var abs_path := ProjectSettings.globalize_path(GRASS_TUFT_TEX_PATH)
+			if FileAccess.file_exists(abs_path):
+				var img := Image.load_from_file(abs_path)
+				if img != null and not img.is_empty():
+					img.generate_mipmaps()
+					tex = ImageTexture.create_from_image(img)
+		if tex != null:
+			dup.set_shader_parameter("use_tuft_card", true)
+			dup.set_shader_parameter("tuft_tex", tex)
+		_grass_carpet_material = dup
+		return dup
+	_grass_carpet_material = mat
+	return mat
 
 
 ## True 3D fractured granite slab material. Binds the same procedural cliff
@@ -2752,46 +2786,41 @@ func _pine_target(site_id: String) -> int:
 	# between the clusters instead of merging into dark shadow pools.
 	match site_id:
 		"coastal_headland":
-			return 148
+			return 105
 		"lake_island":
-			return 310
+			return 165
 		"bohus_bagaholmen":
-			return 455
+			return 225
 		_:
-			return 260
+			return 135
 
 
 func _birch_target(site_id: String) -> int:
 	# Silver birches are an accent among the broadleaf canopy, not the mass.
 	match site_id:
 		"coastal_headland":
-			return 41
+			return 30
 		"lake_island":
-			return 70
+			return 40
 		"bohus_bagaholmen":
-			return 80
+			return 50
 		_:
-			return 70
+			return 35
 
 
 func _broadleaf_target(site_id: String) -> int:
 	# The lush rounded deciduous canopy that defines real Bohus: a deep
 	# broadleaf wood on Bagaholmen's lower slopes and both riverbanks, plus a
 	# rich mixed wood on the lake island and the promontory.
-	# Phase 21B: Bohus and the lake island gain ~30% more crowns — a continuous
-	# medieval riverbank forest — while the coastal headland keeps its original
-	# low count so the Headland gatehouse stays clear.
-	# Phase 33B: the Headland canopy opens by ~18% (120 -> 98) to match the
-	# thinned conifers and let sunlight reach the foreground meadow.
 	match site_id:
 		"coastal_headland":
-			return 98
+			return 75
 		"lake_island":
-			return 440
+			return 220
 		"bohus_bagaholmen":
-			return 715
+			return 345
 		_:
-			return 300
+			return 155
 
 
 func _boulder_target(site_id: String) -> int:
@@ -2992,12 +3021,12 @@ func _scatter_cliff_outcrops(
 	var placed_per: Array = []
 	for v in range(_cliff_slab_meshes.size()):
 		var layer := _create_layer(
-			"CliffSlabs%d" % v, _cliff_slab_meshes[v], material, slab_target, true
+			"CliffSlabs%d" % v, _cliff_slab_meshes[v], material, slab_target, false
 		)
 		# Outcrops are static GI contributors: they ground the crag in ambient
 		# light and cast real shadows across the turf.
 		layer.gi_mode = GeometryInstance3D.GI_MODE_STATIC
-		layer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		layer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mms.append(layer.multimesh)
 		placed_per.append(0)
 	var total_placed := 0
@@ -3653,7 +3682,7 @@ func _scatter_bohus_heath(
 		"BohusHeathTufts", _tuft_mesh, _make_tuft_material(), tuft_target, false
 	).multimesh
 	var cobble_mm := _create_layer(
-		"BohusCreviceRubble", _boulder_mesh, null, shrub_target, true
+		"BohusCreviceRubble", _boulder_mesh, _make_material(), shrub_target, false
 	).multimesh
 	var cobble_placed := 0
 	var shrub_placed := 0
@@ -3948,12 +3977,15 @@ func _scatter_wall_base_grounding(
 	var grass_layer := _create_layer(
 		"WallBaseGrass", _grass_clump_mesh, grass_material, 3400, false
 	)
+	grass_layer.visibility_range_end = 125.0
 	var flower_layer := _create_layer(
 		"WallBaseFlowers", _flower_clump_mesh, grass_material, 1200, false
 	)
+	flower_layer.visibility_range_end = 105.0
 	var cobble_layer := _create_layer(
-		"WallBaseCobbles", _boulder_mesh, cobble_material, 2400, true
+		"WallBaseCobbles", _boulder_mesh, cobble_material, 2400, false
 	)
+	cobble_layer.visibility_range_end = 95.0
 	var grass_mm := grass_layer.multimesh
 	var flower_mm := flower_layer.multimesh
 	var cobble_mm := cobble_layer.multimesh
@@ -4141,12 +4173,13 @@ func _scatter_tree_root_tufts(_site_id: String, rng: RandomNumberGenerator) -> v
 		return
 	var material := _make_tuft_material()
 	_tuft_season_material = material
-	var capacity := _tree_ground.size() * 5
+	var capacity := _tree_ground.size() * 3
 	var layer := _create_layer("TreeRootTufts", _tuft_mesh, material, capacity, false)
+	layer.visibility_range_end = 90.0
 	var mm := layer.multimesh
 	var placed := 0
 	for point in _tree_ground:
-		var count := rng.randi_range(3, 5)
+		var count := rng.randi_range(2, 3)
 		for i in range(count):
 			if placed >= mm.instance_count:
 				break
@@ -4747,8 +4780,8 @@ func _scatter_horizon_trees(
 	var bohus := site_id == "bohus_bagaholmen"
 	var pine_target := 780 if bohus else 1560
 	var leaf_target := 470 if bohus else 1092
-	var pine_layer := _create_layer("HorizonPines", _pine_mesh, null, pine_target, true)
-	var leaf_layer := _create_layer("HorizonBroadleaf", _broadleaf_mesh, null, leaf_target, true)
+	var pine_layer := _create_layer("HorizonPines", _pine_mesh, null, pine_target, false)
+	var leaf_layer := _create_layer("HorizonBroadleaf", _broadleaf_mesh, null, leaf_target, false)
 	if bohus:
 		_place_bohus_woodland(pine_layer, pine_rng, horizon_points, centre, water_level)
 		_place_bohus_woodland(leaf_layer, leaf_rng, horizon_points, centre, water_level)
@@ -4942,11 +4975,15 @@ func _place_bohus_woodland(
 				break
 			var t := rng.randf()
 			var x := lerpf(belt.x, belt.y, t)
-			var z := lerpf(belt.z, belt.w, t) + sin(x * 0.047) * 7.0
-			var half_width := lerpf(9.0, 22.0, sin(t * PI)) + sin(x * 0.12) * 3.0
+			var wave := sin(x * 0.037 + float(index) * 1.7) * 14.0 + cos(x * 0.091) * 6.0
+			var z := lerpf(belt.z, belt.w, t) + wave
+			var half_width := lerpf(14.0, 34.0, sin(t * PI)) + sin(x * 0.08 + float(index)) * 9.0
 			if west:
-				half_width = lerpf(24.0, 42.0, sin(t * PI))
-			var point := Vector2(x, z + rng.randf_range(-half_width, half_width))
+				half_width = lerpf(28.0, 52.0, sin(t * PI))
+			# Gaussian-like radial spread breaks up hard rectangular belt edges
+			# into organic wooded groves from overhead.
+			var spread := (rng.randf_range(-1.0, 1.0) + rng.randf_range(-1.0, 1.0)) * 0.65
+			var point := Vector2(x + rng.randf_range(-6.0, 6.0), z + spread * half_width)
 			var height := _sample_horizon_surface(point, centre, rows)
 			if height < water_level + 4.0:
 				continue
@@ -5636,77 +5673,29 @@ func _build_boulder_mesh() -> ArrayMesh:
 func _build_grass_blade_mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var root_col := Color(0.19, 0.31, 0.12)
-	var mid_col := Color(0.36, 0.53, 0.22)
-	var tip_col := Color(0.62, 0.75, 0.34)
-	var ring_t: Array = GRASS_BLADE_RING_T
-	var ring_scale: Array = GRASS_BLADE_RING_WIDTH_SCALE
-	var rings := ring_t.size()
-	var heights: Array = GRASS_CLUSTER_HEIGHTS
-	var half_widths: Array = GRASS_CLUSTER_HALF_WIDTHS
-	var yaws: Array = GRASS_CLUSTER_YAWS
-	var offsets: Array = GRASS_CLUSTER_OFFSETS
-	var splays: Array = GRASS_CLUSTER_SPLAYS
-	for b in range(GRASS_BLADES_PER_CARPET_CLUSTER):
-		var height := float(heights[b])
-		var half_width := float(half_widths[b])
-		var yaw := deg_to_rad(float(yaws[b]))
-		# Splay leans the ribbon away from vertical along its own outward radial,
-		# so the four outer blades fan out around the centre instead of standing
-		# in a parallel bundle. The yaw then spins that fan into place.
+	# 3 crossed botanical grass-tuft cards at 0°, 60°, 120° (6 triangles total,
+	# ~4x fewer triangles than the old 25-tri chunky cluster while rendering ~44
+	# slender arched blades + seed stalks per card via grass_tuft_card.png).
+	var half_w := 0.34
+	var height := 0.46
+	var sink_y := -0.02
+	var root_col := Color(0.80, 0.85, 0.76)
+	var tip_col := Color(1.0, 1.0, 1.0)
+	for c in range(3):
+		var yaw := deg_to_rad(float(c) * 60.0)
 		var turn := Basis(Vector3.UP, yaw)
-		var frame := turn * Basis(Vector3.RIGHT, deg_to_rad(float(splays[b])))
-		var origin := turn * Vector3(0.0, 0.0, float(offsets[b]))
-		var normal := (frame * Vector3(0.0, 0.25, 1.0).normalized()).normalized()
-		# Gentle authored arc: the tip leans ~12% of the blade height forward; the
-		# shader adds its quadratic wind bend on top of this resting curve.
-		var arc := 0.12 * height
-		var shade := 0.95 + 0.05 * float(b % 3)
-		var lefts: Array[Vector3] = []
-		var rights: Array[Vector3] = []
-		var cols: Array[Color] = []
-		for i in range(rings):
-			var t := float(ring_t[i])
-			var hw := half_width * float(ring_scale[i])
-			var y := t * height
-			var z := arc * t * t
-			lefts.append(frame * Vector3(-hw, y, z) + origin)
-			rights.append(frame * Vector3(hw, y, z) + origin)
-			var tint := root_col.lerp(mid_col, smoothstep(0.0, 0.62, t))
-			if t > 0.62:
-				tint = tint.lerp(tip_col, smoothstep(0.62, 1.0, t))
-			cols.append(Color(tint.r * shade, tint.g * shade, tint.b * shade))
-		# Two quads from the root to the 0.74 ring, with shared ring edges so the
-		# blades have no cracks and each span shades continuously.
-		for i in range(rings - 1):
-			var t0 := float(ring_t[i])
-			var t1 := float(ring_t[i + 1])
-			var l0 := lefts[i]
-			var r0 := rights[i]
-			var l1 := lefts[i + 1]
-			var r1 := rights[i + 1]
-			var c0 := cols[i]
-			var c1 := cols[i + 1]
-			_add_blade_vertex(st, l0, normal, Vector2(-1.0, t0), c0)
-			_add_blade_vertex(st, r0, normal, Vector2(1.0, t0), c0)
-			_add_blade_vertex(st, r1, normal, Vector2(1.0, t1), c1)
-			_add_blade_vertex(st, l0, normal, Vector2(-1.0, t0), c0)
-			_add_blade_vertex(st, r1, normal, Vector2(1.0, t1), c1)
-			_add_blade_vertex(st, l1, normal, Vector2(-1.0, t1), c1)
-		# Sealed pointed tip from the last ring: UV side collapses to 0 so the
-		# shader's edge fattening tapers to a genuine point, not a flat cut.
-		var tip_i := rings - 1
-		var tip_t := float(ring_t[tip_i])
-		var end_col := cols[tip_i]
-		_add_blade_vertex(st, lefts[tip_i], normal, Vector2(-1.0, tip_t), end_col)
-		_add_blade_vertex(st, rights[tip_i], normal, Vector2(1.0, tip_t), end_col)
-		_add_blade_vertex(
-			st,
-			frame * Vector3(0.0, height, arc) + origin,
-			normal,
-			Vector2(0.0, 1.0),
-			Color(tip_col.r * shade, tip_col.g * shade, tip_col.b * shade)
-		)
+		var tilt := turn * Basis(Vector3.RIGHT, deg_to_rad(8.0))
+		var normal := (tilt * Vector3(0.0, 0.35, 1.0).normalized()).normalized()
+		var bl := turn * Vector3(-half_w, sink_y, 0.0)
+		var br := turn * Vector3(half_w, sink_y, 0.0)
+		var tl := tilt * Vector3(-half_w, height, 0.0)
+		var tr := tilt * Vector3(half_w, height, 0.0)
+		_add_blade_vertex(st, bl, normal, Vector2(0.0, 0.0), root_col)
+		_add_blade_vertex(st, br, normal, Vector2(1.0, 0.0), root_col)
+		_add_blade_vertex(st, tr, normal, Vector2(1.0, 1.0), tip_col)
+		_add_blade_vertex(st, bl, normal, Vector2(0.0, 0.0), root_col)
+		_add_blade_vertex(st, tr, normal, Vector2(1.0, 1.0), tip_col)
+		_add_blade_vertex(st, tl, normal, Vector2(0.0, 1.0), tip_col)
 	return st.commit()
 
 

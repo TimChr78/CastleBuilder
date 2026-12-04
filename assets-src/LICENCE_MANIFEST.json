@@ -420,6 +420,16 @@
       "url": "https://github.com/TimChr78/CastleBuilder",
       "shipped": true,
       "ai_generated": false
+    },
+    {
+      "path": "game/assets/textures/grass_tuft_card.png",
+      "kind": "texture",
+      "source": "512x512 RGBA botanical meadow grass-tuft card generated procedurally by assets-src/generators/generate_grass_tuft.py.",
+      "author": "TimChr78",
+      "licence": "self-made",
+      "url": "https://github.com/TimChr78/CastleBuilder",
+      "shipped": true,
+      "ai_generated": false
     }
   ]
 }

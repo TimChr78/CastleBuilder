@@ -1265,10 +1265,17 @@ fn push_wall_mitre(
         element_seed,
         lo / 950,
         height_fraction,
-        // Front/back and top are visible; both end faces are internal joints,
-        // including the shared mitre plane, so they stay hidden to avoid a
-        // coincident-face z-fight with the neighbouring wall.
-        [false, expose_top, true, true, false, false],
+        // Front/back and top are visible; the inner flat joint stays hidden,
+        // and the slanted mitre plane is exposed only when this course extends
+        // past the neighbouring wall's elevation range.
+        [
+            false,
+            expose_top,
+            true,
+            true,
+            !mitre.forward && mitre.expose_mitre,
+            mitre.forward && mitre.expose_mitre,
+        ],
         BlockRole::SeamQuoin,
     );
 }
@@ -1319,13 +1326,34 @@ fn dress_wall_seam(
         return;
     };
     let block = &mut out[index];
+    // Guard against folding a stone inside out if the seam plane lands behind
+    // the opposite end of this course's terminal block.
+    let project = |p: [i64; 3]| -> f64 {
+        (p[0] - wall.start_mm[0]) as f64 * dir[0] + (p[2] - wall.start_mm[1]) as f64 * dir[1]
+    };
     if seam.forward {
+        let min_existing = project(block.corners_mm[0]).max(project(block.corners_mm[3]));
+        let min_new = (seam.corners[0]
+            .min(seam.corners[1])
+            .min(seam.corners[2])
+            .min(seam.corners[3])) as f64;
+        if min_new <= min_existing + 40.0 {
+            return;
+        }
         block.corners_mm[1] = corners[0];
         block.corners_mm[2] = corners[1];
         block.corners_mm[5] = corners[2];
         block.corners_mm[6] = corners[3];
         block.expose[BlockFace::End1 as usize] = false;
     } else {
+        let max_existing = project(block.corners_mm[1]).min(project(block.corners_mm[2]));
+        let max_new = (seam.corners[0]
+            .max(seam.corners[1])
+            .max(seam.corners[2])
+            .max(seam.corners[3])) as f64;
+        if max_new >= max_existing - 40.0 {
+            return;
+        }
         block.corners_mm[0] = corners[0];
         block.corners_mm[3] = corners[1];
         block.corners_mm[4] = corners[2];
@@ -1404,7 +1432,9 @@ fn layout_round_tower(tower: &RoundTower, terrain: &SiteTerrain, out: &mut Vec<B
     let mut course_index = 0i32;
     let mut y0 = foundation_y;
 
+    let mut last_y0 = foundation_y;
     while y0 < top_y {
+        last_y0 = y0;
         let jitter = (hash01(element_seed, i64::from(course_index), 1, 0) - 0.5) * 40.0;
         let mut y1 = y0 + course_nominal + jitter as i64;
         if y1 > top_y || top_y - y1 < course_nominal / 2 {
@@ -1478,13 +1508,58 @@ fn layout_round_tower(tower: &RoundTower, terrain: &SiteTerrain, out: &mut Vec<B
                 tint: stone_tint(hash01(element_seed, course_index as i64, j as i64, 11)),
                 age: (0.55 + 0.45 * t as f32).min(1.0),
                 jitter_seed: hash01(element_seed, course_index as i64, j as i64, 12),
-                expose: [false, expose_top, true, true, false, false],
+                // Close the bottom face on courses above the foundation so
+                // running-bond polygonal chord steps on curved drums never leak
+                // horizontal pinholes of sky when viewed from below.
+                expose: [course_index > 0, expose_top, true, true, false, false],
                 role: BlockRole::Masonry,
             });
         }
 
         course_index += 1;
         y0 = y1;
+    }
+
+    // Solid flagged stone roof deck closing the top of the tower so viewing
+    // from above never looks down an empty hollow tube (sliced cleanly in
+    // Cutaway mode because it sits at the parapet deck level). Shares the top
+    // course's index and bed plane so stacked bed joints stay watertight.
+    let deck_course = course_index.saturating_sub(1);
+    let deck_y1 = top_y;
+    let deck_y0 = last_y0;
+    let r_out_top = (radius - tower.batter_mm.max(0)).max(400);
+    let r_in_top = (r_out_top - thickness + 80).max(150);
+    let deck_segs = 12i32;
+    let deck_step = std::f64::consts::TAU / deck_segs as f64;
+    for j in 0..deck_segs {
+        let a0 = deck_step * j as f64;
+        let a1 = deck_step * (j + 1) as f64;
+        let corners = tower_corners(
+            tower.centre_mm,
+            a0,
+            a1,
+            r_in_top,
+            10,
+            r_in_top,
+            10,
+            deck_y0,
+            deck_y1,
+        );
+        out.push(Block {
+            element_id: tower.id,
+            kind: ElementKind::RoundTower,
+            course_index: deck_course,
+            run_pos_mm: 50_000 + j as i64,
+            build_index: 0,
+            corners_mm: corners,
+            block_width_mm: r_in_top.max(1),
+            block_height_mm: (deck_y1 - deck_y0).max(1),
+            tint: stone_tint(hash01(element_seed, deck_course as i64, j as i64, 31)),
+            age: 0.9,
+            jitter_seed: hash01(element_seed, deck_course as i64, j as i64, 32),
+            expose: [true, true, false, false, false, false],
+            role: BlockRole::Masonry,
+        });
     }
 }
 
@@ -1516,7 +1591,9 @@ fn layout_shaped_tower(
     let mut course_index = 0i32;
     let mut y0 = foundation_y;
 
+    let mut last_y0 = foundation_y;
     while y0 < top_y {
+        last_y0 = y0;
         let jitter = (hash01(element_seed, i64::from(course_index), 1, 0) - 0.5) * 40.0;
         let mut y1 = y0 + course_nominal + jitter as i64;
         if y1 > top_y || top_y - y1 < course_nominal / 2 {
@@ -1706,7 +1783,7 @@ fn layout_shaped_tower(
                         tint: stone_tint(hash01(element_seed, course_index as i64, j as i64, 11)),
                         age: (0.55 + 0.45 * t as f32).min(1.0),
                         jitter_seed: hash01(element_seed, course_index as i64, j as i64, 12),
-                        expose: [false, expose_top, true, true, false, false],
+                        expose: [course_index > 0, expose_top, true, true, false, false],
                         role: BlockRole::Masonry,
                     });
                 }
@@ -1783,6 +1860,84 @@ fn layout_shaped_tower(
 
         course_index += 1;
         y0 = y1;
+    }
+
+    // Solid flagged stone roof deck closing the top of Square and D-shaped
+    // towers so they never appear as hollow open tubes from above.
+    let deck_course = course_index.saturating_sub(1);
+    let deck_y1 = top_y;
+    let deck_y0 = last_y0;
+    let r_out_top = (radius - tower.batter_mm.max(0)).max(400);
+    let r_in_top = (r_out_top - thickness + 80).max(150);
+    match plan {
+        TowerPlan::Square => {
+            let corners = square_face_corners(
+                tower.centre_mm,
+                orientation,
+                SquareFace::PosU,
+                -r_in_top,
+                r_in_top,
+                -r_in_top,
+                r_in_top,
+                -r_in_top,
+                r_in_top,
+                -r_in_top,
+                r_in_top,
+                deck_y0,
+                deck_y1,
+            );
+            push_custom_block(
+                out,
+                tower.id,
+                ElementKind::RoundTower,
+                deck_course,
+                50_000,
+                corners,
+                (r_in_top * 2).max(1),
+                (deck_y1 - deck_y0).max(1),
+                element_seed,
+                stone_tint(hash01(element_seed, deck_course as i64, 50_000, 31)),
+                0.9,
+                BlockRole::Masonry,
+                [true, true, false, false, false, false],
+            );
+        }
+        TowerPlan::DShaped => {
+            let deck_segs = 10i32;
+            let deck_step = std::f64::consts::PI / deck_segs as f64;
+            for j in 0..deck_segs {
+                let a0 = -std::f64::consts::FRAC_PI_2 + deck_step * j as f64;
+                let a1 = -std::f64::consts::FRAC_PI_2 + deck_step * (j + 1) as f64;
+                let corners = dshaped_arc_corners(
+                    tower.centre_mm,
+                    a0,
+                    a1,
+                    r_in_top,
+                    10,
+                    r_in_top,
+                    10,
+                    orientation,
+                    deck_y0,
+                    deck_y1,
+                );
+                out.push(Block {
+                    element_id: tower.id,
+                    kind: ElementKind::RoundTower,
+                    course_index: deck_course,
+                    run_pos_mm: 50_000 + j as i64,
+                    build_index: 0,
+                    corners_mm: corners,
+                    block_width_mm: r_in_top.max(1),
+                    block_height_mm: (deck_y1 - deck_y0).max(1),
+                    tint: stone_tint(hash01(element_seed, deck_course as i64, j as i64, 31)),
+                    age: 0.9,
+                    jitter_seed: hash01(element_seed, deck_course as i64, j as i64, 32),
+                    expose: [true, true, false, false, false, false],
+                    role: BlockRole::Masonry,
+                });
+            }
+        }
+        TowerPlan::Round => {}
     }
 }
 
@@ -2043,6 +2198,41 @@ fn layout_keep(keep: &Keep, terrain: &SiteTerrain, out: &mut Vec<Block>) {
 
     // Crenellated parapet: a ring of merlons sitting on the wall head.
     let inset_top = round(keep.batter_mm.max(0) as f64) as i64 / 2;
+    // Solid stone roof deck closing the keep's parapet level so overhead views
+    // show a usable paved roof deck instead of a hollow shaft.
+    let deck_w = (half_w - thickness - inset_top + 80).max(150);
+    let deck_d = (half_d - thickness - inset_top + 80).max(150);
+    let deck_y0 = (top_y - 350).max(foundation_y);
+    let deck_corners = square_face_corners(
+        keep.centre_mm,
+        keep.orientation_deg,
+        SquareFace::PosU,
+        -deck_d,
+        deck_d,
+        -deck_d,
+        deck_d,
+        -deck_w,
+        deck_w,
+        -deck_w,
+        deck_w,
+        deck_y0,
+        top_y,
+    );
+    push_custom_block(
+        out,
+        keep.id,
+        ElementKind::Keep,
+        course_index,
+        50_000,
+        deck_corners,
+        (deck_w * 2).max(1),
+        (top_y - deck_y0).max(1),
+        element_seed,
+        stone_tint(hash01(element_seed, course_index as i64, 50_000, 31)),
+        0.9,
+        BlockRole::Masonry,
+        [true, true, false, false, false, false],
+    );
     let w_out_top = half_w - inset_top;
     let d_out_top = half_d - inset_top;
     let merlon_height = (keep.height_mm / 18).clamp(700, 1_400);
@@ -2267,7 +2457,10 @@ fn layout_range(
         if y1 <= y0 {
             break;
         }
-        let run_half = (((ridge_y - y1) as f64 / pitch_tan) as i64).clamp(0, half_w);
+        // Widen each stepped gable course slightly (+280 mm) so its outer
+        // corner tucks cleanly inside the pitched roof slab thickness instead
+        // of leaving triangular daylight pinholes along the eaves/slope.
+        let run_half = ((((ridge_y - y1) as f64 / pitch_tan) as i64) + 280).clamp(0, half_w);
         if run_half < 300 {
             break;
         }
@@ -3150,7 +3343,7 @@ mod tests {
         let mut courses: std::collections::BTreeMap<i32, Vec<&Block>> =
             std::collections::BTreeMap::new();
         for block in &blocks {
-            if block.kind == ElementKind::RoundTower {
+            if block.kind == ElementKind::RoundTower && block.run_pos_mm < 50_000 {
                 courses.entry(block.course_index).or_default().push(block);
             }
         }

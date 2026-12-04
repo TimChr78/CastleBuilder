@@ -26,6 +26,7 @@ signal cutaway_mode_requested(mode: int)
 signal cutaway_position_changed(position: float)
 signal terrain_tool_requested(kind: String)
 signal photo_requested()
+signal season_requested(season_name: String)
 signal codex_requested()
 signal commissions_requested()
 signal settings_requested()
@@ -99,6 +100,9 @@ var _play_button: Button
 var _speed_buttons: Dictionary = {}
 var _timelapse_button: Button
 var _mute_button: Button
+var _season_button: Button
+var _visual_season := "summer"
+const VISUAL_SEASONS := ["summer", "autumn", "winter"]
 var _undo_button: Button
 var _save_button: Button
 var _load_button: Button
@@ -645,6 +649,12 @@ func _build_playback_row() -> void:
 	_apply_slate_style(_mute_button)
 	row.add_child(_mute_button)
 
+	_season_button = _make_dock_chip("Summer", 11)
+	_season_button.tooltip_text = "Cycle season (Summer / Autumn / Winter)"
+	_season_button.pressed.connect(_on_season_button_pressed)
+	_apply_slate_style(_season_button)
+	row.add_child(_season_button)
+
 	# Photo / Codex / Commissions / Settings are intentionally NOT duplicated
 	# here: they live in the top-left Menu drawer's SESSION section, which keeps
 	# this dock to tools and playback with generous breathing room.
@@ -657,6 +667,24 @@ func _build_playback_row() -> void:
 
 ## Fit the header to its content (menu scroll capped at 560 px) and centre the
 ## floating dock along the bottom edge.
+## Sync the main-HUD season chip label without re-emitting.
+func set_season(season_name: String) -> void:
+	var s := season_name.to_lower()
+	if not VISUAL_SEASONS.has(s):
+		s = "summer"
+	_visual_season = s
+	if _season_button != null:
+		_season_button.text = s.capitalize()
+
+
+func _on_season_button_pressed() -> void:
+	var idx := VISUAL_SEASONS.find(_visual_season)
+	_visual_season = VISUAL_SEASONS[(idx + 1) % VISUAL_SEASONS.size()]
+	if _season_button != null:
+		_season_button.text = _visual_season.capitalize()
+	season_requested.emit(_visual_season)
+
+
 func _update_hud_size() -> void:
 	_fit_menu_scroll()
 	if _header_card != null and _header_vbox != null:

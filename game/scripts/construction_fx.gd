@@ -17,22 +17,22 @@ extends Node3D
 
 const MAX_INSTANCES := 2048
 
-const WALL_SCAFFOLD_OFFSET := 0.75   # metres beyond each wall face
-const TOWER_SCAFFOLD_OFFSET := 0.85  # metres beyond the tower perimeter
-const SCAFFOLD_OFFSET := 1.15        # legacy rectangular fallback offset
-const POLE_SIZE := 0.16
-const LEDGER_HEIGHT := 0.14
-const PLANK_DEPTH := 0.90
-const LIFT_SPACING := 2.2
+const WALL_SCAFFOLD_OFFSET := 0.48   # metres beyond each wall face
+const TOWER_SCAFFOLD_OFFSET := 0.56  # metres beyond the tower perimeter
+const SCAFFOLD_OFFSET := 0.72        # legacy rectangular fallback offset
+const POLE_SIZE := 0.085
+const LEDGER_HEIGHT := 0.075
+const PLANK_DEPTH := 0.48
+const LIFT_SPACING := 2.6
 const STRIKE_THRESHOLD := 0.99
 
 ## Above this element count the stress-test scene subsamples towers/walls and
 ## caps lift detail so the MultiMesh stays fast.
 const STRESS_ELEMENT_LIMIT := 16
 
-const POLE_COLOR := Color(0.34, 0.23, 0.13)
-const LEDGER_COLOR := Color(0.52, 0.36, 0.20)
-const PLANK_COLOR := Color(0.58, 0.43, 0.26)
+const POLE_COLOR := Color(0.32, 0.26, 0.19)
+const LEDGER_COLOR := Color(0.42, 0.35, 0.25)
+const PLANK_COLOR := Color(0.48, 0.40, 0.29)
 
 var _bounds := AABB(Vector3(-12.0, 0.0, -12.0), Vector3(24.0, 12.0, 24.0))
 var _has_bounds := false

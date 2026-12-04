@@ -51,6 +51,10 @@ var _drag_button := 0
 
 # Scripted time-lapse orbit: rad/s applied to yaw while non-zero.
 var _auto_orbit_speed := 0.0
+# Ground collision clamp: keeps the camera eye above terrain and water.
+var _ground_height_sampler: Callable = Callable()
+var _water_level := -1000.0
+const MIN_GROUND_CLEARANCE := 1.5
 
 # Shadow cascades are only retuned when the view changes enough to matter;
 # otherwise tiny per-frame altitude changes make the shadow map shimmer.
@@ -153,6 +157,22 @@ func _process(delta: float) -> void:
 	_apply_transform()
 
 
+## Register a terrain height sampler `func(x: float, z: float) -> float` and
+## water level so the camera never clips underground or underwater.
+func set_ground_clamp(height_sampler: Callable, water_level: float) -> void:
+	_ground_height_sampler = height_sampler
+	_water_level = water_level
+
+
+func _min_allowed_y(x: float, z: float) -> float:
+	var floor_y := _water_level
+	if _ground_height_sampler.is_valid():
+		var h: Variant = _ground_height_sampler.call(x, z)
+		if h is float or h is int:
+			floor_y = maxf(floor_y, float(h))
+	return floor_y + MIN_GROUND_CLEARANCE
+
+
 func _apply_transform() -> void:
 	var direction := Vector3(
 		cos(_pitch) * sin(_yaw),
@@ -160,6 +180,13 @@ func _apply_transform() -> void:
 		cos(_pitch) * cos(_yaw)
 	)
 	var eye := _focus + direction * _distance
+	if _ground_height_sampler.is_valid() or _water_level > -500.0:
+		var min_eye_y := _min_allowed_y(eye.x, eye.z)
+		if eye.y < min_eye_y:
+			eye.y = min_eye_y
+			# Prevent _target_pitch from winding deeper underground.
+			if _target_pitch < 0.05:
+				_target_pitch = maxf(_target_pitch, 0.05)
 	# Tests and probes may frame the camera before it enters the SceneTree;
 	# Node3D's global transforms are illegal in that state.
 	if not is_inside_tree():

@@ -274,4 +274,7 @@ void fragment() {
 	}
 
 	NORMAL = normalize((VIEW_MATRIX * vec4(wn, 0.0)).xyz);
+	// Soft sky-ambient fill so shaded wall shrubs stay legible green instead of
+	// crushing to pitch-black blobs beside sunlit turf.
+	EMISSION = ALBEDO * vec3(0.06, 0.08, 0.10) * (1.0 - snow_cover * 0.55);
 }

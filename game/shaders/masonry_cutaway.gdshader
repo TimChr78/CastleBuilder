@@ -60,7 +60,7 @@ uniform vec4 nordic_roof_red : source_color = vec4(0.36, 0.18, 0.15, 1.0);
 // --- Medieval roof slate (shared by both palettes) ---------------------
 uniform vec4 slate_light : source_color = vec4(0.18, 0.21, 0.25, 1.0);
 uniform vec4 slate_dark : source_color = vec4(0.11, 0.13, 0.16, 1.0);
-uniform vec4 sky_fill_color : source_color = vec4(0.46, 0.50, 0.56, 1.0);
+uniform vec4 sky_fill_color : source_color = vec4(0.38, 0.48, 0.62, 1.0);
 uniform vec4 bounce_color : source_color = vec4(0.96, 0.66, 0.36, 1.0);
 
 // Warm key direction used only for the baked-looking bounce term. This is a
@@ -662,8 +662,8 @@ vec3 triplanar_ashlar_normal(vec3 wp, vec3 wn, float uv_scale) {
 	vec3 nx = sample_ashlar_normal(wp.zy * ASHLAR_TEX_SCALE * uv_scale, jitter, 1.46);
 	vec3 ny = sample_ashlar_normal(wp.xz * ASHLAR_TEX_SCALE, jitter, 1.35);
 	vec3 nz = sample_ashlar_normal(wp.xy * ASHLAR_TEX_SCALE * uv_scale, jitter, 1.46);
-	nx = vec3(nx.xy + wn.zy, abs(nx.z) * wn.x);
-	ny = vec3(ny.xy + wn.xz, abs(ny.z) * wn.y);
+	nx = vec3(nx.xy + wn.zy, abs(nx.z) * wn.x).zyx;
+	ny = vec3(ny.xy + wn.xz, abs(ny.z) * wn.y).xzy;
 	nz = vec3(nz.xy + wn.xy, abs(nz.z) * wn.z);
 	return normalize(nx * w.x + ny * w.y + nz * w.z);
 }
@@ -950,8 +950,8 @@ vec3 pbr_wall_normal_tri(vec3 wp, vec3 wn) {
 	nz_b.x *= bx;
 	nz_b.y *= by;
 	vec3 nz = mix(nz_b, nz_a, blend_w);
-	nx = vec3(nx.xy + wn.zy, abs(nx.z) * wn.x);
-	ny = vec3(ny.xy + wn.xz, abs(ny.z) * wn.y);
+	nx = vec3(nx.xy + wn.zy, abs(nx.z) * wn.x).zyx;
+	ny = vec3(ny.xy + wn.xz, abs(ny.z) * wn.y).xzy;
 	nz = vec3(nz.xy + wn.xy, abs(nz.z) * wn.z);
 	return normalize(nx * w.x + ny * w.y + nz * w.z);
 }
@@ -1123,16 +1123,19 @@ void vertex() {
 	// Chunk meshes arrive in world space and instances stay at the identity
 	// transform, so VERTEX is already in world coordinates here.
 
-	// GPU construction front. block_index is normalised across the whole build.
+	// GPU construction front: unbuilt blocks collapse to a degenerate off-screen
+	// point while active blocks drop cleanly from ~0.95 m above into their bed.
 	float block_index = CUSTOM0.r;
-	float reveal = smoothstep(block_index - build_feather, block_index, build_front);
-	float drop = 1.0 - reveal;
-
-	// Collapse straight down, with a tiny settle sway as the block lands.
-	// The sharp power term sinks not-yet-built blocks far below the terrain.
-	float sink = pow(drop, 16.0) * build_hide_depth;
-	VERTEX.y -= drop * drop * build_drop_height + sink;
-	VERTEX.x += sin(reveal * 3.14159265) * 0.02 * drop;
+	if (build_front < 0.999) {
+		if (block_index > build_front) {
+			VERTEX = vec3(0.0, -9999.0, 0.0);
+		} else {
+			float feather = max(build_feather, 0.015);
+			float reveal = clamp((build_front - block_index) / feather, 0.0, 1.0);
+			float drop = 1.0 - reveal;
+			VERTEX.y += drop * drop * 0.95;
+		}
+	}
 
 	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_world_normal = normalize((MODEL_NORMAL_MATRIX * NORMAL));
@@ -2000,18 +2003,16 @@ void fragment() {
 
 	// --- Sky fill + warm directional bounce (no dynamic GI needed) ---
 	float up = clamp(wn.y * 0.5 + 0.5, 0.0, 1.0);
-	float sky_vis = mix(0.35, 1.0, up);
+	float sky_vis = mix(0.42, 1.0, up);
 	float sun_facing = clamp(dot(wn, normalize(sun_bounce_dir)), 0.0, 1.0);
 	float ground_facing = clamp(-wn.y, 0.0, 1.0);
 
 	vec3 fill = sky_fill_color.rgb * (sky_fill_strength * sky_vis);
 	vec3 bounce = bounce_color.rgb * (bounce_strength * (sun_facing * 0.35 + ground_facing * 0.65));
-	// Compatibility has no GI, so the emissive fill carries the lighting.
-	// Forward+ runs real SDFGI + SSIL, so emission is only a faint base.
 #if CURRENT_RENDERER == RENDERER_COMPATIBILITY
 	EMISSION = albedo * (fill + bounce);
 #else
-	EMISSION = albedo * (fill + bounce) * 0.12;
+	EMISSION = albedo * (fill + bounce) * 0.14;
 #endif
 	}
 
@@ -2052,25 +2053,13 @@ void fragment() {
 		} else if (material_palette == 0) {
 			pave_tint = vec3(0.26, 0.24, 0.20);          // Edwardian Welsh sandstone
 		}
-		// Weathered paving stone with per-flagstone tone (0.86..1.14).
-		vec3 pave = pave_tint * (0.86 + 0.28 * flag_id);
-		pave *= 0.94 + 0.12 * flag_grain;
-		// Phase 22A: when the 2K PBR set is active, lay real weathered stone
-		// across the walk — desaturated 55% toward cool grey flagstone and
-		// carrying a per-flag tonal drift — so Bohus and Baltic wall-walks
-		// stop reading as flat tan tiles.
-		if (use_pbr_albedo) {
-			vec3 pstone = pbr_wall_albedo_tri(
-				wpave * 0.85, vec3(0.0, 1.0, 0.0)
-			);
-			float p_lum = dot(pstone, vec3(0.299, 0.587, 0.114));
-			pstone = mix(pstone, vec3(p_lum), 0.55);
-			pstone = mix(pstone, pstone * vec3(0.88, 0.90, 0.88), 0.55);
-			pave = pstone * (0.78 + 0.36 * flag_id);
-		}
-		// Phase 22A: deepen the staggered flagstone joints and gather tiny
-		// dark moss specks in the grooves so the paving reads centuries old.
-		float joint_floor = use_pbr_albedo ? 0.32 : 0.44;
+		// Weathered paving stone with per-flagstone tone (0.84..1.16) without
+		// projecting vertical brick textures onto horizontal decks.
+		vec3 pave = pave_tint * (0.84 + 0.32 * flag_id);
+		pave *= 0.88 + 0.24 * flag_grain;
+		float fine_grit = fbm3(vec3(wpave.x * 6.5, wpave.z * 6.5, 9.2));
+		pave *= 0.90 + 0.20 * fine_grit;
+		float joint_floor = 0.38;
 		pave *= mix(joint_floor, 1.0, joint);
 		float moss_specks = smoothstep(
 			0.58, 0.86, fbm3(wpave * 2.9 + vec3(3.1, 0.7, 8.3))

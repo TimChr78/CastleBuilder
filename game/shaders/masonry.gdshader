@@ -58,7 +58,7 @@ uniform vec4 nordic_roof_red : source_color = vec4(0.36, 0.18, 0.15, 1.0);
 // --- Medieval roof slate (shared by both palettes) ---------------------
 uniform vec4 slate_light : source_color = vec4(0.18, 0.21, 0.25, 1.0);
 uniform vec4 slate_dark : source_color = vec4(0.11, 0.13, 0.16, 1.0);
-uniform vec4 sky_fill_color : source_color = vec4(0.46, 0.50, 0.56, 1.0);
+uniform vec4 sky_fill_color : source_color = vec4(0.38, 0.48, 0.62, 1.0);
 uniform vec4 bounce_color : source_color = vec4(0.96, 0.66, 0.36, 1.0);
 
 // Warm key direction used only for the baked-looking bounce term. This is a
@@ -660,8 +660,8 @@ vec3 triplanar_ashlar_normal(vec3 wp, vec3 wn, float uv_scale) {
 	vec3 nx = sample_ashlar_normal(wp.zy * ASHLAR_TEX_SCALE * uv_scale, jitter, 1.46);
 	vec3 ny = sample_ashlar_normal(wp.xz * ASHLAR_TEX_SCALE, jitter, 1.35);
 	vec3 nz = sample_ashlar_normal(wp.xy * ASHLAR_TEX_SCALE * uv_scale, jitter, 1.46);
-	nx = vec3(nx.xy + wn.zy, abs(nx.z) * wn.x);
-	ny = vec3(ny.xy + wn.xz, abs(ny.z) * wn.y);
+	nx = vec3(nx.xy + wn.zy, abs(nx.z) * wn.x).zyx;
+	ny = vec3(ny.xy + wn.xz, abs(ny.z) * wn.y).xzy;
 	nz = vec3(nz.xy + wn.xy, abs(nz.z) * wn.z);
 	return normalize(nx * w.x + ny * w.y + nz * w.z);
 }
@@ -948,8 +948,8 @@ vec3 pbr_wall_normal_tri(vec3 wp, vec3 wn) {
 	nz_b.x *= bx;
 	nz_b.y *= by;
 	vec3 nz = mix(nz_b, nz_a, blend_w);
-	nx = vec3(nx.xy + wn.zy, abs(nx.z) * wn.x);
-	ny = vec3(ny.xy + wn.xz, abs(ny.z) * wn.y);
+	nx = vec3(nx.xy + wn.zy, abs(nx.z) * wn.x).zyx;
+	ny = vec3(ny.xy + wn.xz, abs(ny.z) * wn.y).xzy;
 	nz = vec3(nz.xy + wn.xy, abs(nz.z) * wn.z);
 	return normalize(nx * w.x + ny * w.y + nz * w.z);
 }
@@ -993,6 +993,40 @@ float pbr_wall_rough_tri(vec3 wp, vec3 wn) {
 	float rz_b = textureGrad(pbr_wall_roughness, uvz_b, ddx_z * vec2(bx, by), ddy_z * vec2(bx, by)).r;
 	float rz = mix(rz_b, rz_a, blend_w);
 	return rx * w.x + ry * w.y + rz * w.z;
+}
+
+// Fast close-range single-axis height lookup (no dFdx/dFdy, so the GPU
+// skips the entire POM/bevel branch with zero cost beyond 18 m).
+float pbr_wall_height_fast(vec3 wp, vec3 wn) {
+	vec3 an = abs(wn);
+	vec2 uv_p = (an.x >= an.z) ? wp.zy : wp.xy;
+	return 1.0 - textureLod(pbr_wall_roughness, uv_p * pbr_wall_scale, 0.0).r;
+}
+
+vec3 pbr_wall_pom_offset(vec3 wp, vec3 wn, vec3 cam_pos, float cam_dist) {
+	float pom_fade = 1.0 - smoothstep(10.0, 18.0, cam_dist);
+	if (pom_fade <= 0.001) {
+		return wp;
+	}
+	vec3 view_dir = normalize(cam_pos - wp);
+	float ndotv = clamp(abs(dot(wn, view_dir)), 0.25, 1.0);
+	vec3 view_tan = view_dir - wn * dot(view_dir, wn);
+	float depth_scale = (material_palette == 1 ? 0.030 : 0.052) * pom_fade / ndotv;
+	const int STEPS = 3;
+	float layer_step = 1.0 / float(STEPS);
+	vec3 delta_p = view_tan * (depth_scale * layer_step);
+	vec3 cur_p = wp;
+	float cur_layer = 0.0;
+	float cur_h = pbr_wall_height_fast(cur_p, wn);
+	for (int i = 0; i < STEPS; i++) {
+		if (cur_layer >= 1.0 - cur_h) {
+			break;
+		}
+		cur_p -= delta_p;
+		cur_layer += layer_step;
+		cur_h = pbr_wall_height_fast(cur_p, wn);
+	}
+	return cur_p;
 }
 
 // --- Phase 39A: macro quarry / kiln-batch variation ---------------------
@@ -1121,16 +1155,20 @@ void vertex() {
 	// Chunk meshes arrive in world space and instances stay at the identity
 	// transform, so VERTEX is already in world coordinates here.
 
-	// GPU construction front. block_index is normalised across the whole build.
+	// GPU construction front: unbuilt blocks collapse to a degenerate off-screen
+	// point (zero rasterized triangles, full early-Z), while active blocks drop
+	// cleanly from ~0.95 m above into their mortar bed.
 	float block_index = CUSTOM0.r;
-	float reveal = smoothstep(block_index - build_feather, block_index, build_front);
-	float drop = 1.0 - reveal;
-
-	// Collapse straight down, with a tiny settle sway as the block lands.
-	// The sharp power term sinks not-yet-built blocks far below the terrain.
-	float sink = pow(drop, 16.0) * build_hide_depth;
-	VERTEX.y -= drop * drop * build_drop_height + sink;
-	VERTEX.x += sin(reveal * 3.14159265) * 0.02 * drop;
+	if (build_front < 0.999) {
+		if (block_index > build_front) {
+			VERTEX = vec3(0.0, -9999.0, 0.0);
+		} else {
+			float feather = max(build_feather, 0.015);
+			float reveal = clamp((build_front - block_index) / feather, 0.0, 1.0);
+			float drop = 1.0 - reveal;
+			VERTEX.y += drop * drop * 0.95;
+		}
+	}
 
 	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_world_normal = normalize((MODEL_NORMAL_MATRIX * NORMAL));
@@ -1145,7 +1183,7 @@ void fragment() {
 	float fresh_lift = 0.0;
 	if (build_front < 0.995) {
 		float behind = build_front - block_index;
-		fresh_lift = (1.0 - smoothstep(0.0, 0.08, behind)) * step(0.0, behind);
+		fresh_lift = (1.0 - smoothstep(0.0, 0.06, behind)) * step(0.0, behind);
 	}
 
 	// Phase 15B/20B: fractional coverage of the matte flagstone-paved wall-walk.
@@ -1696,21 +1734,32 @@ void fragment() {
 	}
 	// Phase 21B: 2K PBR relief on per-block geometry. The roof flag is the
 	// negative encoded height; wall-walk tops stay clean flagstone.
+	vec3 wp_pbr = wp;
 	if (use_pbr_albedo) {
 		if (custom.a < 0.0) {
 			vec3 pn = pbr_roof_normal_slope(wp, wn);
 			vec3 pt = pn - wn * dot(pn, wn);
 			NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(pt, 0.0)).xyz * 0.88 * normal_dist_fade);
 		} else if (walk_pave < 0.5) {
-			vec3 pn = pbr_wall_normal_tri(wp, wn);
+			wp_pbr = pbr_wall_pom_offset(wp, wn, CAMERA_POSITION_WORLD, cam_dist);
+			vec3 pn = pbr_wall_normal_tri(wp_pbr, wn);
 			vec3 pt = pn - wn * dot(pn, wn);
-			// Phase 33A: same Baltic brick relief softening on the per-block
-			// geometry path.
-			float brick_normal_scale = material_palette == 1 ? 0.72 : 1.0;
-			float relief_gain = mix(1.35, 1.0, smoothstep(0.55, 0.85, abs(wn.y)));
-			NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(pt, 0.0)).xyz * 0.78 * brick_normal_scale * relief_gain * normal_dist_fade);
+			float brick_normal_scale = material_palette == 1 ? 0.88 : 1.15;
+			float relief_gain = mix(1.45, 1.0, smoothstep(0.55, 0.85, abs(wn.y)));
+			float close_bevel = 1.0 - smoothstep(10.0, 18.0, cam_dist);
+			vec3 h_grad = vec3(0.0);
+			if (close_bevel > 0.001) {
+				float eps = 0.018;
+				float h0 = pbr_wall_height_fast(wp_pbr, wn);
+				float hx = pbr_wall_height_fast(wp_pbr + vec3(eps, 0.0, 0.0), wn);
+				float hy = pbr_wall_height_fast(wp_pbr + vec3(0.0, eps, 0.0), wn);
+				float hz = pbr_wall_height_fast(wp_pbr + vec3(0.0, 0.0, eps), wn);
+				h_grad = vec3(h0 - hx, h0 - hy, h0 - hz) * (2.6 * close_bevel);
+				h_grad -= wn * dot(h_grad, wn);
+			}
+			NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(pt * (0.85 * brick_normal_scale * relief_gain * normal_dist_fade) + h_grad, 0.0)).xyz);
 			ledge_relief = pt.y;
-			wall_roughness = pbr_wall_rough_tri(wp, wn);
+			wall_roughness = pbr_wall_rough_tri(wp_pbr, wn);
 			joint_relief = wall_pbr_joint(wall_roughness);
 		}
 	}
@@ -1868,7 +1917,11 @@ void fragment() {
 				smoothstep(0.62, 0.84, fbm3(wp * 0.65)) * 0.32
 			);
 		} else if (walk_pave < 0.5) {
-			albedo = mix(albedo, pbr_wall_albedo_for_palette(wp, wn) * mix(vec3(1.0), pbr_palette_tint(pal_light), 0.20), 0.84);
+			albedo = mix(albedo, pbr_wall_albedo_for_palette(wp_pbr, wn) * mix(vec3(1.0), pbr_palette_tint(pal_light), 0.20), 0.84);
+			// Deepen recessed mortar joints up close so individual bricks/stones
+			// separate crisply at grazing angles.
+			float close_ao = 1.0 - smoothstep(10.0, 18.0, cam_dist);
+			albedo *= mix(1.0, 0.68, joint_relief * close_ao * 0.75);
 		}
 	}
 	// Phase 39A: macro quarry / kiln-batch tonal split over every textured
@@ -1981,22 +2034,23 @@ void fragment() {
 	if (wall_surface) {
 		AO = max(AO, wall_ao_floor(albedo, pre_weather_albedo));
 	}
-	AO_LIGHT_AFFECT = wall_surface ? 0.30 : 0.48;
+	AO_LIGHT_AFFECT = wall_surface ? 0.42 : 0.52;
 
 	// --- Sky fill + warm directional bounce (no dynamic GI needed) ---
 	float up = clamp(wn.y * 0.5 + 0.5, 0.0, 1.0);
-	float sky_vis = mix(0.35, 1.0, up);
+	float sky_vis = mix(0.42, 1.0, up);
 	float sun_facing = clamp(dot(wn, normalize(sun_bounce_dir)), 0.0, 1.0);
 	float ground_facing = clamp(-wn.y, 0.0, 1.0);
 
 	vec3 fill = sky_fill_color.rgb * (sky_fill_strength * sky_vis);
 	vec3 bounce = bounce_color.rgb * (bounce_strength * (sun_facing * 0.35 + ground_facing * 0.65));
 	// Compatibility has no GI, so the emissive fill carries the lighting.
-	// Forward+ runs real SDFGI + SSIL, so emission is only a faint base.
+	// Forward+ uses HDR sky panorama IBL + half-res SSAO; a restrained cool
+	// sky fill keeps shaded stone legible without washing out shadow contrast.
 #if CURRENT_RENDERER == RENDERER_COMPATIBILITY
 	EMISSION = albedo * (fill + bounce);
 #else
-	EMISSION = albedo * (fill + bounce) * 0.12;
+	EMISSION = albedo * (fill + bounce) * 0.14;
 #endif
 	}
 
@@ -2009,84 +2063,53 @@ void fragment() {
 	// Edwardian sandstone wall-walks stop reading as smooth plain slabs.
 	if (walk_pave > 0.001) {
 		vec3 wpave = v_world_pos;
-		// Staggered courses: alternate rows shift half a flagstone so the deck
-		// reads as real hand-laid paving rather than a tiled grid.
+		// Align wall-top stone courses directly with each block's own UV frame
+		// on LOD0 so the top of every angled curtain wall shows the actual
+		// stones the wall is built from, oriented along the wall run. Fall back
+		// to world-space paving only on coarse LOD1/LOD2 shells.
 		vec2 fuv = wpave.xz * 1.15;
-		// Phase 22A: a low-frequency world warp breaks the rigid rectangular
-		// grid into weathered, uneven medieval flagstones instead of UI tiles.
-		fuv += (vec2(
-			fbm3(vec3(wpave.xz * 0.45, 1.0)),
-			fbm3(vec3(wpave.xz * 0.45, 5.0))
-		) - 0.5) * 0.16;
+		if (lod_level == 0) {
+			float bw_m = max(abs(v_custom.z), 0.4);
+			float bd_m = max(abs(v_custom.w), 0.4);
+			// Map per-block UV (0..1) into metre-scaled wall-aligned stone units.
+			fuv = vec2(UV.x * max(1.0, round(bw_m / 0.85)), UV.y * max(1.0, round(bd_m / 0.55)));
+		} else {
+			fuv += (vec2(
+				fbm3(vec3(wpave.xz * 0.45, 1.0)),
+				fbm3(vec3(wpave.xz * 0.45, 5.0))
+			) - 0.5) * 0.16;
+		}
 		float pave_row = floor(fuv.y);
 		fuv.x += mod(pave_row, 2.0) * 0.5;
 		vec2 fcell = floor(fuv);
 		float joint_px = max(fwidth(fuv.x), fwidth(fuv.y));
 		vec2 fedge = min(fract(fuv), 1.0 - fract(fuv));
-		float joint = 1.0 - smoothstep(0.0, 0.06 + joint_px, min(fedge.x, fedge.y));
-		// Average the crisp grooves away once they fall below a pixel so the
-		// wall-walk never shimmers at distance (critical for the plan view).
+		float joint = 1.0 - smoothstep(0.0, 0.055 + joint_px, min(fedge.x, fedge.y));
 		joint *= 1.0 - smoothstep(0.30, 0.75, joint_px);
-		float flag_id = hash21(fcell + vec2(7.3, 11.9));
+		float flag_id = hash21(fcell + vec2(v_color.a * 17.3, 11.9));
 		float flag_grain = fbm3(vec3(wpave.x * 1.7, wpave.z * 1.7, 3.1));
-		// Per-palette weathered flagstone tint so the deck always belongs to the
-		// wall beneath it instead of bolted-on generic grey slabs.
-		vec3 pave_tint = vec3(0.22, 0.22, 0.20);        // Baltic cool grey flags
+		// Blend weathered coping tone with the wall's own stone tint so the top
+		// stones belong seamlessly to the wall underneath.
+		vec3 pave_tint = vec3(0.24, 0.24, 0.22);
 		if (material_palette == 2) {
-			pave_tint = vec3(0.20, 0.21, 0.21);          // Nordic cool granite
+			pave_tint = vec3(0.24, 0.25, 0.25);
 		} else if (material_palette == 0) {
-			pave_tint = vec3(0.26, 0.24, 0.20);          // Edwardian Welsh sandstone
+			pave_tint = vec3(0.28, 0.26, 0.21);
 		}
-		// Weathered paving stone with per-flagstone tone (0.86..1.14).
 		vec3 pave = pave_tint * (0.86 + 0.28 * flag_id);
-		pave *= 0.94 + 0.12 * flag_grain;
-		// Phase 22A: when the 2K PBR set is active, lay real weathered stone
-		// across the walk — desaturated 55% toward cool grey flagstone and
-		// carrying a per-flag tonal drift — so Bohus and Baltic wall-walks
-		// stop reading as flat tan tiles.
-		if (use_pbr_albedo) {
-			vec3 pstone = pbr_wall_albedo_tri(
-				wpave * 0.85, vec3(0.0, 1.0, 0.0)
-			);
-			float p_lum = dot(pstone, vec3(0.299, 0.587, 0.114));
-			pstone = mix(pstone, vec3(p_lum), 0.55);
-			pstone = mix(pstone, pstone * vec3(0.88, 0.90, 0.88), 0.55);
-			pave = pstone * (0.78 + 0.36 * flag_id);
-		}
-		// Phase 22A: deepen the staggered flagstone joints and gather tiny
-		// dark moss specks in the grooves so the paving reads centuries old.
-		float joint_floor = use_pbr_albedo ? 0.32 : 0.44;
+		pave *= 0.90 + 0.20 * flag_grain;
+		float fine_grit = fbm3(vec3(wpave.x * 6.5, wpave.z * 6.5, 9.2));
+		pave *= 0.92 + 0.16 * fine_grit;
+		float joint_floor = 0.42;
 		pave *= mix(joint_floor, 1.0, joint);
-		float moss_specks = smoothstep(
-			0.58, 0.86, fbm3(wpave * 2.9 + vec3(3.1, 0.7, 8.3))
-		) * joint;
-		pave = mix(pave, vec3(0.11, 0.16, 0.07), moss_specks * 0.45);
-		// --- Phase 45B: irregular flagstone joints & crevice moss ---------
-		// The staggered grid above still left wall-walk tops reading a little
-		// flat from a standing eye height. A pair of fast sine fields (one per
-		// world axis) lays faint cross-joints across the deck; each is broken
-		// and widened by its own coarse noise, so the paving reads hand-cut and
-		// centuries old instead of a perfect grid. walk_pave is already gated to
-		// upward-facing stone (normal.y > 0.72) and off for roofs/slate.
-		float crack_noise = fbm3(wpave * 0.75 + vec3(2.3, 4.1, 7.9));
-		float crack_field = min(abs(sin(wpave.x * 3.14)), abs(sin(wpave.z * 3.14)));
-		float crack = 1.0 - smoothstep(
-			0.0, 0.05 + 0.05 * crack_noise + joint_px, crack_field
-		);
-		// Break the lines into uneven stubs rather than continuous seams.
-		crack *= smoothstep(0.34, 0.72, crack_noise);
-		// Band-limit with the existing pixel footprint: no hero-distance shimmer.
-		crack *= 1.0 - smoothstep(0.30, 0.75, joint_px);
-		pave *= 1.0 - crack * 0.30;
-		// Small damp moss pockets gather in the same cracks through summer and
-		// die back once frost returns, so cold decks never glow green.
-		float crack_moss = crack
-			* smoothstep(0.52, 0.78, fbm3(wpave * 2.3 + vec3(9.7, 1.3, 5.1)))
-			* (1.0 - smoothstep(0.05, 0.30, winter_frost));
-		pave = mix(pave, vec3(0.05, 0.09, 0.025), crack_moss * 0.55);
+		// Winter snow settles cleanly across the stone wall-top just like roofs.
+		if (snow_cover > 0.001) {
+			float top_snow = smoothstep(0.18, 0.72, snow_cover * (0.78 + 0.38 * flag_grain));
+			pave = mix(pave, vec3(0.84, 0.88, 0.94), top_snow * 0.92);
+		}
 		ALBEDO = mix(ALBEDO, pave, walk_pave);
-		ROUGHNESS = mix(ROUGHNESS, 0.88, walk_pave);
-		SPECULAR = mix(SPECULAR, 0.18, walk_pave);
+		ROUGHNESS = mix(ROUGHNESS, mix(0.88, 0.64, snow_cover), walk_pave);
+		SPECULAR = mix(SPECULAR, mix(0.18, 0.34, snow_cover), walk_pave);
 	}
 
 	// --- Phase 38A: weathered pale coping stones -------------------------

@@ -3818,18 +3818,10 @@ func _add_curtain_wall_coping(elements: Array) -> void:
 		add_child(root)
 		_detail_nodes.append(root)
 
-		# Phase 19A: dressed-stone coping ledge, now 0.26 m tall and projecting
-		# a bolder 0.22 m past the exterior face (inner face flush), so it
-		# throws a clear architectural shadow line even at 108 m Hero distance.
-		var coping_mesh := BoxMesh.new()
-		coping_mesh.size = Vector3(length, 0.26, thickness + 0.22)
-		_add_mesh_instance(
-			root, coping_mesh, coping_material,
-			Vector3(0.0, base_y + height + 0.13, 0.11), "Coping", true
-		)
-
-		# Slightly deeper 0.22 m string course banding tall curtain walls at 68%
-		# of their height, projecting 0.15 m outward for a legible shadow line.
+		# Mid-wall string course banding tall curtain walls at 68% of their
+		# height. Wall-top coping is owned directly by keep-core's mitred
+		# masonry top faces so corners mitre watertightly, stones align with
+		# the wall direction, and winter snow settles naturally on top.
 		if height >= 6.0:
 			var band_mesh := BoxMesh.new()
 			band_mesh.size = Vector3(length, 0.22, thickness + 0.15)
