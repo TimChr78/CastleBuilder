@@ -24,7 +24,7 @@ const COPPER_DARK := Color(0.19, 0.31, 0.28)
 const COPPER_BRONZE := Color(0.30, 0.32, 0.24)
 const SLATE := Color(0.16, 0.19, 0.23)
 const TERRACOTTA := Color(0.46, 0.20, 0.14)
-const TIMBER := Color(0.34, 0.23, 0.13)
+const TIMBER := Color(0.18, 0.125, 0.08)
 const GOLD := Color(0.84, 0.66, 0.24)
 const CRIMSON := Color(0.56, 0.13, 0.15)
 const NORDIC_BLUE := Color(0.16, 0.29, 0.52)
@@ -288,6 +288,18 @@ func _apply_pbr_textures() -> void:
 		# mortar grid used to paint a "+" cross on every small merlon).
 		_limestone_material.ao_enabled = _bind_soot_ao(_limestone_material, limestone_rough)
 		_limestone_material.uv1_scale = Vector3(1.05, 1.05, 1.05)
+	# Apply subtle vertical wood-grain normal relief to timber & shutters so
+	# window frames, mullions and beams never read as flat untextured plastic.
+	for tmat in [_timber_material, _timber_dark_material]:
+		var tm: StandardMaterial3D = tmat
+		if tm != null:
+			tm.uv1_triplanar = true
+			tm.uv1_world_triplanar = true
+			tm.uv1_scale = Vector3(2.8, 0.55, 2.8)
+			tm.uv1_triplanar_sharpness = 8.0
+			tm.normal_enabled = true
+			tm.normal_texture = limestone_normal
+			tm.normal_scale = 0.42
 		_limestone_material.uv1_triplanar = true
 		_limestone_material.uv1_world_triplanar = true
 		_limestone_material.uv1_triplanar_sharpness = 12.0
@@ -2393,7 +2405,7 @@ func _add_wall_torch(position: Vector3, outward: Vector2, index: int) -> void:
 	flame.radial_segments = 8
 	flame.rings = 5
 	var flame_instance := _add_mesh_instance(
-		root, flame, _window_lit_material, Vector3(0.0, 0.45, 0.36), "Flame", false
+		root, flame, _lantern_glass_material, Vector3(0.0, 0.45, 0.36), "Flame", false
 	)
 	flame_instance.scale = Vector3(0.80, 1.30, 0.80)
 
@@ -3405,9 +3417,7 @@ func _add_window_assembly(
 	_detail_nodes.append(root)
 
 	var glass: Material = _window_lit_material if lit else _window_dark_material
-	# Phase 45A: the dressed surround uses the weathered sandstone/limestone
-	# family (never the flat untextured pale `_stone_material`).
-	var surround: Material = _limestone_material
+	var surround: Material = _timber_material if _style_id == "nordic_granite" else _limestone_material
 	if surround == null:
 		surround = _coping_material
 	if surround == null:
@@ -5136,10 +5146,10 @@ func _ensure_materials() -> void:
 	if _terracotta_material == null:
 		_terracotta_material = _make_material(TERRACOTTA, 0.86, 0.0)
 	if _timber_material == null:
-		_timber_material = _make_material(TIMBER, 0.94, 0.0)
+		_timber_material = _make_material(TIMBER, 0.88, 0.0)
 	if _timber_dark_material == null:
-		# Soffits and mast steps: deep shadowed timber.
-		_timber_dark_material = _make_material(TIMBER.darkened(0.45), 0.96, 0.0)
+		# Soffits, mullions, shutters and mast steps: deep weathered dark oak.
+		_timber_dark_material = _make_material(TIMBER.darkened(0.42), 0.90, 0.0)
 	if _gold_material == null:
 		_gold_material = _make_material(GOLD, 0.34, 0.65)
 	if _stone_material == null:
@@ -5178,28 +5188,21 @@ func _ensure_materials() -> void:
 		_lantern_glass_material.emission = Color(1.0, 0.68, 0.26)
 		_lantern_glass_material.emission_energy_multiplier = 3.2
 	if _window_lit_material == null:
-		# Phase 35B: real medieval windows in daylight are dark leaded glass, not
-		# glowing yellow bulbs. Deep near-black glass with a faint warm candle
-		# depth inside, plus a subtle metallic sky glint on the panes.
-		# Phase 45A: metalness/specular pulled right down so a low sun can no
-		# longer turn the panes into blown-out white mirrors.
+		# Daylight leaded glass: deep dark reflective glazing with no artificial
+		# daytime orange glow (just a faint warm interior tone vs unlit panes).
 		_window_lit_material = StandardMaterial3D.new()
-		_window_lit_material.albedo_color = Color(0.10, 0.09, 0.075)
-		_window_lit_material.roughness = 0.42
-		_window_lit_material.metallic = 0.04
-		_window_lit_material.metallic_specular = 0.22
-		_window_lit_material.emission_enabled = true
-		_window_lit_material.emission = Color(0.85, 0.62, 0.34)
-		_window_lit_material.emission_energy_multiplier = 0.12
+		_window_lit_material.albedo_color = Color(0.024, 0.024, 0.026)
+		_window_lit_material.roughness = 0.15
+		_window_lit_material.metallic = 0.08
+		_window_lit_material.metallic_specular = 0.48
+		_window_lit_material.emission_enabled = false
 	if _window_dark_material == null:
-		# Phase 45A: unlit leaded glass is deep matte-ish black-blue, never a
-		# glossy mirror. The old 0.70 metallic specular blew the panes out into
-		# bright white rectangles under raking light.
+		# Unlit leaded glass: deep dark charcoal-blue glazing with subtle specular.
 		_window_dark_material = StandardMaterial3D.new()
-		_window_dark_material.albedo_color = Color(0.035, 0.045, 0.06)
-		_window_dark_material.roughness = 0.34
-		_window_dark_material.metallic = 0.05
-		_window_dark_material.metallic_specular = 0.25
+		_window_dark_material.albedo_color = Color(0.018, 0.024, 0.034)
+		_window_dark_material.roughness = 0.14
+		_window_dark_material.metallic = 0.08
+		_window_dark_material.metallic_specular = 0.50
 	if _window_recess_material == null:
 		# Phase 45A: the reveal lining sits in its own shadow, so keep it almost
 		# unlit and fully matte; it must never pick up a specular highlight.
