@@ -358,6 +358,101 @@ fn emit_block(
         height: encoded_height,
     };
 
+    let mut c = [[0.0f32; 3]; 8];
+    for (slot, corner) in block.corners_mm.iter().enumerate() {
+        c[slot] = [
+            corner[0] as f32 / 1000.0,
+            corner[1] as f32 / 1000.0,
+            corner[2] as f32 / 1000.0,
+        ];
+    }
+
+    // Step 4A: chamfer sky-exposed parapet/coping/merlon/sill/lintel top edges
+    // by 55 mm so stone crests catch raking sunlight instead of razor-90 boxes.
+    let exp_front = block.face_enabled(BlockFace::Front);
+    let exp_back = block.face_enabled(BlockFace::Back);
+    let exp_end0 = block.face_enabled(BlockFace::End0);
+    let exp_end1 = block.face_enabled(BlockFace::End1);
+    let any_side = exp_front || exp_back || exp_end0 || exp_end1;
+    let top_y_mm = block.corners_mm[4][1]
+        .max(block.corners_mm[5][1])
+        .max(block.corners_mm[6][1])
+        .max(block.corners_mm[7][1]);
+    let centre_mm = block.centre_mm();
+    let sky_top = block.face_enabled(BlockFace::Top)
+        && any_side
+        && block.role != BlockRole::Roof
+        && block.block_height_mm >= 180
+        && block.block_width_mm >= 180
+        && (matches!(block.role, BlockRole::Sill | BlockRole::Lintel)
+            || top_y_mm >= occupancy.max_height_mm(centre_mm[0] as i64, centre_mm[2] as i64) - 120);
+
+    if sky_top {
+        let bevel = 0.055f32.min(block_height * 0.22);
+        // Compute lowered top-edge vertices `s[0..4]` (for corners 4..7) by
+        // stepping downward along each vertical edge by `bevel`.
+        let mut s = [[0.0f32; 3]; 4];
+        for i in 0..4 {
+            let bot = c[i];
+            let top = c[i + 4];
+            let d = sub(bot, top);
+            let len = libm::sqrtf(dot(d, d));
+            let step = if len > 1e-4 { (bevel / len).min(0.30) } else { 0.0 };
+            s[i] = add(top, scale(d, step));
+        }
+
+        // Compute inset top vertices `t[0..4]` (for corners 4..7) by pulling
+        // inward along each exposed side's horizontal axis by `bevel`.
+        let mut t = [c[4], c[5], c[6], c[7]];
+        let inset_pair = |pts: &mut [[f32; 3]; 4], a: usize, b: usize, dist: f32| {
+            let dir = sub(pts[b], pts[a]);
+            let len = libm::sqrtf(dot(dir, dir));
+            if len > dist * 3.0 {
+                pts[a] = add(pts[a], scale(dir, dist / len));
+            }
+        };
+        if exp_front {
+            inset_pair(&mut t, 0, 3, bevel);
+            inset_pair(&mut t, 1, 2, bevel);
+        }
+        if exp_back {
+            inset_pair(&mut t, 3, 0, bevel);
+            inset_pair(&mut t, 2, 1, bevel);
+        }
+        if exp_end0 {
+            inset_pair(&mut t, 0, 1, bevel);
+            inset_pair(&mut t, 3, 2, bevel);
+        }
+        if exp_end1 {
+            inset_pair(&mut t, 1, 0, bevel);
+            inset_pair(&mut t, 2, 3, bevel);
+        }
+
+        if block.face_enabled(BlockFace::Bottom) {
+            emit_quad(data, [c[0], c[1], c[2], c[3]], params, terrain, occupancy);
+        }
+        // Inset top cap (`[4, 7, 6, 5]`).
+        emit_quad(data, [t[0], t[3], t[2], t[1]], params, terrain, occupancy);
+
+        if exp_front {
+            emit_quad(data, [c[1], c[0], s[0], s[1]], params, terrain, occupancy);
+            emit_quad(data, [s[1], s[0], t[0], t[1]], params, terrain, occupancy);
+        }
+        if exp_back {
+            emit_quad(data, [c[3], c[2], s[2], s[3]], params, terrain, occupancy);
+            emit_quad(data, [s[3], s[2], t[2], t[3]], params, terrain, occupancy);
+        }
+        if exp_end0 {
+            emit_quad(data, [c[0], c[3], s[3], s[0]], params, terrain, occupancy);
+            emit_quad(data, [s[0], s[3], t[3], t[0]], params, terrain, occupancy);
+        }
+        if exp_end1 {
+            emit_quad(data, [c[2], c[1], s[1], s[2]], params, terrain, occupancy);
+            emit_quad(data, [s[2], s[1], t[1], t[2]], params, terrain, occupancy);
+        }
+        return;
+    }
+
     for face in [
         BlockFace::Bottom,
         BlockFace::Top,
@@ -370,15 +465,7 @@ fn emit_block(
             continue;
         }
         let indices = Block::face_corners(face);
-        let mut corners = [[0.0f32; 3]; 4];
-        for (slot, corner_index) in indices.iter().enumerate() {
-            let c = block.corners_mm[*corner_index];
-            corners[slot] = [
-                c[0] as f32 / 1000.0,
-                c[1] as f32 / 1000.0,
-                c[2] as f32 / 1000.0,
-            ];
-        }
+        let corners = [c[indices[0]], c[indices[1]], c[indices[2]], c[indices[3]]];
         emit_quad(data, corners, params, terrain, occupancy);
     }
 }
@@ -1106,6 +1193,12 @@ impl Occupancy {
             res,
             heights_mm,
         }
+    }
+
+    fn max_height_mm(&self, x_mm: i64, z_mm: i64) -> i64 {
+        let ix = ((x_mm - self.origin_mm) / self.cell_mm).clamp(0, self.res as i64 - 1) as usize;
+        let iz = ((z_mm - self.origin_mm) / self.cell_mm).clamp(0, self.res as i64 - 1) as usize;
+        self.heights_mm[iz * self.res + ix]
     }
 
     fn cell(&self, x_m: f32, z_m: f32) -> (usize, usize) {
