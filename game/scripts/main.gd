@@ -886,6 +886,16 @@ func _apply_sun_time(hour: float) -> void:
 				elevation = 17.5
 			_:
 				elevation = 18.0
+	elif _active_site_id == "trakai_island":
+		match _visual_season:
+			"autumn":
+				elevation = 15.0
+			"winter":
+				elevation = 12.0
+			"spring":
+				elevation = 18.5
+			_:
+				elevation = 19.0
 	if _visual_season == "winter":
 		if _active_site_id == "bohus_bagaholmen":
 			elevation = clampf(elevation, 10.5, 12.0)
@@ -897,6 +907,11 @@ func _apply_sun_time(hour: float) -> void:
 		# shots: rakes across the west gatehouse, mid towers, and front-left
 		# overview bastion while casting long shadows eastward across the site.
 		azimuth = -88.0
+	elif _active_site_id == "trakai_island":
+		# Low western cross-light: sculpts every round tower, gatehouse face,
+		# and palace wing across all 4 angles without headlamp-flattening the
+		# SW lake views.
+		azimuth = -78.0
 	_sun.rotation_degrees = Vector3(-elevation, azimuth, 0.0)
 
 	# 1.0 at midday, falling to 0.0 at the ends of the day.
@@ -919,6 +934,8 @@ func _apply_sun_time(hour: float) -> void:
 	# below lands at roughly 1.45..1.55.
 	if _visual_season == "winter":
 		_sun.light_energy = lerpf(1.62, 1.72, midday)
+	elif _active_site_id == "trakai_island":
+		_sun.light_energy = 3.95
 	elif (
 		_active_site_id == "bohus_bagaholmen"
 		or _active_site_id == "coastal_headland"
@@ -1090,8 +1107,12 @@ func _apply_sun_time(hour: float) -> void:
 				_:
 					_environment.ambient_light_color = Color(0.56, 0.70, 0.92)
 			_environment.ambient_light_energy = (
-				0.20 if _visual_season == "winter" else lerpf(0.24, 0.31, midday)
+				0.20 if _visual_season == "winter" else (
+					0.15 if _active_site_id == "trakai_island" else lerpf(0.24, 0.31, midday)
+				)
 			)
+			if _active_site_id == "trakai_island" and _visual_season == "summer":
+				_environment.ambient_light_color = Color(0.46, 0.65, 0.96)
 		# Phase 29B: a 3-way Vulkan A/B diagnostic proved the peak 8.63 / 8.38
 		# look's 2.15 SSAO with 0.42 light affect and 1.15 SDFGI energy crushed
 		# the Headland's tight curtain-wall recess and foreground tree shade to
@@ -1119,7 +1140,7 @@ func _apply_sun_time(hour: float) -> void:
 			_environment.ssao_light_affect = 0.42
 			# Phase 46A: healthy GI bounce (1.15 -> 1.55) so grass and sunlit
 			# stone softly fill the cool shaded faces.
-			_environment.sdfgi_energy = 1.55
+			_environment.sdfgi_energy = 0.95 if _active_site_id == "trakai_island" else 1.55
 		# Phase 47: expose for the golden key: 0.98..1.02 on Bohus so sunlit
 		# stone pops warmly against grounded darks; a steady 0.92 on the
 		# Headland keeps its pale Welsh sandstone inside AgX's shoulder.
@@ -1129,7 +1150,9 @@ func _apply_sun_time(hour: float) -> void:
 			_environment.tonemap_exposure = lerpf(0.98, 1.02, midday)
 		match _visual_season:
 			"summer":
-				_environment.ambient_light_sky_contribution = 0.72
+				_environment.ambient_light_sky_contribution = (
+					0.42 if _active_site_id == "trakai_island" else 0.72
+				)
 			"autumn":
 				_environment.ambient_light_sky_contribution = 0.70
 			_:
