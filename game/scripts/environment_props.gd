@@ -426,7 +426,7 @@ func rebuild(
 			verts, normals, zones, castle_centre, water_level, scrub_rng
 		)
 	_scatter_grass_carpet(
-		verts, normals, _build_grass_exclusion_zones(elements), site_id, water_level,
+		verts, normals, _build_grass_exclusion_zones(elements, site_id), site_id, water_level,
 		grass_rng, indices
 	)
 	# True 3D fractured granite slabs replace the stair-stepped heightfield rim
@@ -455,6 +455,10 @@ func rebuild(
 			heath_zones.append({"type": "polygon", "points": hull, "r": 0.0})
 		_scatter_bohus_heath(verts, normals, heath_zones, water_level, heath_rng)
 		_scatter_bohus_ice(verts, water_level)
+	elif site_id == "trakai_island":
+		var reed_rng := RandomNumberGenerator.new()
+		reed_rng.seed = _site_seed(site_id) + 197
+		_scatter_trakai_reeds(verts, normals, water_level, reed_rng)
 
 	# Phase 12C grounding: break the hard 90-degree wall-to-turf and
 	# trunk-to-turf seams with dense living clumps instead of a crisp line.
@@ -2939,7 +2943,7 @@ func _build_exclusion_zones(elements: Array, site_id: String = "") -> Array:
 ## of towers, keeps, gatehouses and ranges, each padded just 1.2 m. Deliberately
 ## leaves out the 10 m fortress glacis so Bohus's wards and courtyards stay
 ## carpeted in 3D meadow and wildflowers right up to the stone.
-func _build_grass_exclusion_zones(elements: Array) -> Array:
+func _build_grass_exclusion_zones(elements: Array, site_id: String = "") -> Array:
 	var zones: Array = []
 	for entry in elements:
 		if not (entry is Dictionary):
@@ -2972,6 +2976,32 @@ func _build_grass_exclusion_zones(elements: Array) -> Array:
 					"c": centre,
 					"r": _element_radius(element) + GRASS_EXCLUSION_PADDING,
 				})
+	if site_id == "trakai_island":
+		# Keep Trakai's packed-gravel Foreburg courtyard, bridgehead apron, and
+		# inner Ducal Palace yard free of 3D grass blades.
+		zones.append({
+			"type": "segment",
+			"a": Vector2(-12.0, 2.0),
+			"b": Vector2(-10.0, 26.0),
+			"r": 14.5,
+		})
+		zones.append({
+			"type": "segment",
+			"a": Vector2(0.0, 5.0),
+			"b": Vector2(8.0, 26.0),
+			"r": 10.5,
+		})
+		zones.append({
+			"type": "circle",
+			"c": Vector2(-2.0, 35.2),
+			"r": 7.6,
+		})
+		zones.append({
+			"type": "segment",
+			"a": Vector2(-2.0, -37.0),
+			"b": Vector2(-2.0, -18.0),
+			"r": 8.0,
+		})
 	return zones
 
 
@@ -3866,6 +3896,129 @@ func _scatter_bohus_heath(
 
 
 ## Pack shore-fast plates around the jetty and coves, with broken floes just offshore.
+func _build_trakai_reed_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var stalks := 7
+	for i in range(stalks):
+		var angle := (TAU * float(i)) / float(stalks) + float(i % 2) * 0.25
+		var dist := 0.06 + 0.14 * float(i % 3)
+		var ox := cos(angle) * dist
+		var oz := sin(angle) * dist
+		var height := 1.05 + 0.35 * float((i * 3) % 4) / 3.0
+		var lean_x := cos(angle) * (0.10 + 0.08 * float(i % 2))
+		var lean_z := sin(angle) * (0.10 + 0.08 * float(i % 2))
+		var hw := 0.032
+		var px := -sin(angle) * hw
+		var pz := cos(angle) * hw
+		var base_col := Color(0.16, 0.24, 0.10)
+		var mid_col := Color(0.32, 0.37, 0.15)
+		var tip_col := Color(0.56, 0.49, 0.29)
+		var b0 := Vector3(ox - px, 0.0, oz - pz)
+		var b1 := Vector3(ox + px, 0.0, oz + pz)
+		var m0 := Vector3(ox + lean_x * 0.45 - px * 0.72, height * 0.62, oz + lean_z * 0.45 - pz * 0.72)
+		var m1 := Vector3(ox + lean_x * 0.45 + px * 0.72, height * 0.62, oz + lean_z * 0.45 + pz * 0.72)
+		var t0 := Vector3(ox + lean_x - px * 0.42, height, oz + lean_z - pz * 0.42)
+		var t1 := Vector3(ox + lean_x + px * 0.42, height, oz + lean_z + pz * 0.42)
+		var n := Vector3(cos(angle), 0.25, sin(angle)).normalized()
+		# Lower stalk (olive-green)
+		st.set_normal(n); st.set_color(base_col); st.add_vertex(b0)
+		st.set_normal(n); st.set_color(base_col); st.add_vertex(b1)
+		st.set_normal(n); st.set_color(mid_col); st.add_vertex(m1)
+		st.set_normal(n); st.set_color(base_col); st.add_vertex(b0)
+		st.set_normal(n); st.set_color(mid_col); st.add_vertex(m1)
+		st.set_normal(n); st.set_color(mid_col); st.add_vertex(m0)
+		# Upper reed plume (golden-buff)
+		st.set_normal(n); st.set_color(mid_col); st.add_vertex(m0)
+		st.set_normal(n); st.set_color(mid_col); st.add_vertex(m1)
+		st.set_normal(n); st.set_color(tip_col); st.add_vertex(t1)
+		st.set_normal(n); st.set_color(mid_col); st.add_vertex(m0)
+		st.set_normal(n); st.set_color(tip_col); st.add_vertex(t1)
+		st.set_normal(n); st.set_color(tip_col); st.add_vertex(t0)
+	return st.commit()
+
+
+func _scatter_trakai_reeds(
+	verts: PackedVector3Array,
+	normals: PackedVector3Array,
+	water_level: float,
+	rng: RandomNumberGenerator,
+) -> void:
+	if verts.size() == 0 or normals.size() != verts.size():
+		return
+	var candidates: Array[Vector3] = []
+	for i in range(verts.size()):
+		var v := verts[i]
+		# Shallow shoreline band right in and beside Lake Galvė water.
+		if v.y < water_level - 0.55 or v.y > water_level + 0.50:
+			continue
+		if normals[i].y < 0.72:
+			continue
+		# Keep the footbridge deck & boat jetty lanes open.
+		if v.x > -7.5 and v.x < 4.5 and v.z > 30.0 and v.z < 92.0:
+			continue
+		if v.x > 4.0 and v.x < 16.0 and v.z > 34.0 and v.z < 46.0:
+			continue
+		# Keep the narrow internal moat channel under the drawbridge clear.
+		if v.x > -18.0 and v.x < 14.0 and v.z > -16.0 and v.z < -2.0:
+			continue
+		# Cluster reeds organically in natural shore beds.
+		var bed := sin(v.x * 0.085 + 1.3) * cos(v.z * 0.095 - 0.7) + sin((v.x + v.z) * 0.055) * 0.45
+		if bed < -0.18:
+			continue
+		candidates.append(v)
+	if candidates.is_empty():
+		return
+	var transforms: Array[Transform3D] = []
+	var colors: Array[Color] = []
+	var max_clumps := 1100
+	var stride := maxi(1, candidates.size() / 320)
+	for idx in range(0, candidates.size(), stride):
+		if transforms.size() >= max_clumps:
+			break
+		var base_p := candidates[idx]
+		var cluster_n := rng.randi_range(2, 5)
+		for _c in range(cluster_n):
+			if transforms.size() >= max_clumps:
+				break
+			var ox := rng.randf_range(-1.4, 1.4)
+			var oz := rng.randf_range(-1.4, 1.4)
+			var px := base_p.x + ox
+			var pz := base_p.z + oz
+			if px > -7.0 and px < 4.0 and pz > 31.0 and pz < 92.0:
+				continue
+			var py := minf(base_p.y, water_level + 0.15) - 0.08
+			var yaw := rng.randf_range(0.0, TAU)
+			var sx := rng.randf_range(0.85, 1.45)
+			var sy := rng.randf_range(0.85, 1.55)
+			var basis := Basis(Vector3.UP, yaw).scaled(Vector3(sx, sy, sx))
+			transforms.append(Transform3D(basis, Vector3(px, py, pz)))
+			var warm := rng.randf_range(0.88, 1.12)
+			colors.append(Color(warm, warm * rng.randf_range(0.95, 1.04), warm * 0.90))
+	if transforms.is_empty():
+		return
+	var mesh := _build_trakai_reed_mesh()
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.roughness = 0.88
+	mat.metallic = 0.0
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mesh.surface_set_material(0, mat)
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.mesh = mesh
+	mm.instance_count = transforms.size()
+	for i in range(transforms.size()):
+		mm.set_instance_transform(i, transforms[i])
+		mm.set_instance_color(i, colors[i])
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = "TrakaiShoreReeds"
+	mmi.multimesh = mm
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mmi)
+
+
 func _scatter_bohus_ice(verts: PackedVector3Array, water_level: float) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = _site_seed("bohus_bagaholmen") + 197

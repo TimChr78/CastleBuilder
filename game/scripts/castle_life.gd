@@ -1912,7 +1912,11 @@ func _add_banner(candidate: Dictionary, index: int, style_id: String = "") -> vo
 		"edwardian_welsh":
 			flag_texture = _make_edwardian_flag_texture()
 		"baltic_brick":
-			flag_texture = _make_baltic_flag_texture()
+			flag_texture = (
+				_make_trakai_flag_texture()
+				if _site_id == "trakai_island"
+				else _make_baltic_flag_texture()
+			)
 	if flag_texture != null:
 		var flag_material := StandardMaterial3D.new()
 		flag_material.albedo_texture = flag_texture
@@ -1929,7 +1933,7 @@ func _add_banner(candidate: Dictionary, index: int, style_id: String = "") -> vo
 		# Phase 26B: a whisper of self-illumination (0.07, far below AgX
 		# pastel blow-out) keeps shaded cloth vivid crimson/royal gold instead
 		# of dropping to dark maroon-brown.
-		if style_id == "edwardian_welsh":
+		if style_id == "edwardian_welsh" or _site_id == "trakai_island":
 			flag_material.emission_enabled = true
 			flag_material.emission_texture = flag_texture
 			flag_material.emission_energy_multiplier = 0.07
@@ -2011,6 +2015,37 @@ func _make_edwardian_flag_texture() -> ImageTexture:
 				color = EDWARDIAN_TRIM
 			image.set_pixel(x, y, _weave_flag_pixel(color, x, y))
 	return ImageTexture.create_from_image(image)
+
+
+## Grand Duchy of Lithuania / Trakai banner: deep royal crimson field with the
+## gold Columns of Gediminas (Gediminaičių stulpai) emblem.
+func _make_trakai_flag_texture() -> ImageTexture:
+	var width := 32
+	var height := 20
+	var image := Image.create(width, height, false, Image.FORMAT_RGBA8)
+	var crimson := Color(0.58, 0.08, 0.09)
+	var gold := Color(0.88, 0.72, 0.24)
+	for y in range(height):
+		for x in range(width):
+			var border := x == 0 or x == width - 1 or y == 0 or y == height - 1
+			var is_emblem := false
+			# Stylized Columns of Gediminas centered at x=15..16, y=4..15
+			if y == 15 and x >= 9 and x <= 22:
+				is_emblem = true
+			elif (x == 9 or x == 22) and y >= 7 and y <= 15:
+				is_emblem = true
+			elif y == 11 and ((x >= 9 and x <= 13) or (x >= 18 and x <= 22)):
+				is_emblem = true
+			elif (x == 13 or x == 18) and y >= 7 and y <= 11:
+				is_emblem = true
+			elif y == 7 and x >= 13 and x <= 18:
+				is_emblem = true
+			elif (x == 15 or x == 16) and y >= 4 and y <= 7:
+				is_emblem = true
+			var base_col := gold if (is_emblem or border) else crimson
+			image.set_pixel(x, y, _weave_flag_pixel(base_col, x, y))
+	var tex := ImageTexture.create_from_image(image)
+	return tex
 
 
 ## Phase 20A: Baltic brick-era banner — a cream field with a bold crimson
@@ -6092,35 +6127,199 @@ func _add_trakai_windows(elements: Array, keeps: Array) -> void:
 						0.92, 1.85, glass_mat, frame_mat, sill_mat
 					)
 
-	# 2) Ducal Palace wings & Foreburg casemates (Range elements).
-	for el in elements:
-		if not (el is Dictionary) or str(el.get("kind", "")) != "range":
-			continue
-		var centre: Vector2 = _element_centre(el)
-		var base_y := float(el.get("base_y", el.get("y", 2.0)))
-		var length := float(el.get("length", 12.0))
-		var width := float(el.get("width", 6.0))
-		var wall_h := float(el.get("wall_height", 8.0))
-		var yaw := deg_to_rad(float(el.get("orientation_deg", 0.0)))
-		var dir_len := Vector2(cos(yaw), -sin(yaw))
-		var dir_wid := Vector2(sin(yaw), cos(yaw))
-		var half_w := width * 0.5
-		var count := clampi(int(length / 4.2), 2, 5)
-		var storeys: Array[float] = [4.6, 9.2] if wall_h >= 11.0 else [3.8]
-		for sy in storeys:
-			for i in range(count):
-				var frac := (float(i) + 0.5) / float(count) - 0.5
-				var along := frac * (length - 2.6)
-				for side: float in [-1.0, 1.0]:
-					var pos2 := centre + dir_len * along + dir_wid * (side * (half_w + 0.04))
-					var wyaw := atan2(dir_wid.x * side, dir_wid.y * side)
+	# 2) Twin Ducal Palace wings (West & East): 2 storeys of Gothic arched
+	# windows + upper eave defence slits matching Trakai's real palace walls.
+	var palace_base_y := 2.6
+	for wing_x: float in [-6.5, 10.5]:
+		var wing_z := -30.5
+		var half_x := 4.6
+		var half_z := 10.25
+		# Long East & West facades (4 bays x 2 storeys + 6 upper eave slits).
+		for sx: float in [-1.0, 1.0]:
+			var face_x := wing_x + sx * (half_x + 0.06)
+			var yaw_side := PI * 0.5 if sx > 0.0 else -PI * 0.5
+			for sy: float in [4.8, 9.2]:
+				for oz: float in [-7.2, -2.4, 2.4, 7.2]:
 					_place_trakai_arched_window(
 						root,
-						Vector3(pos2.x, base_y + sy, pos2.y),
-						wyaw,
-						1.05, 2.05 if wall_h >= 11.0 else 1.55,
-						glass_mat, frame_mat, sill_mat
+						Vector3(face_x, palace_base_y + sy, wing_z + oz),
+						yaw_side,
+						1.05, 2.15, glass_mat, frame_mat, sill_mat
 					)
+			for oz: float in [-8.2, -5.0, -1.8, 1.8, 5.0, 8.2]:
+				_place_trakai_arched_window(
+					root,
+					Vector3(face_x, palace_base_y + 12.1, wing_z + oz),
+					yaw_side,
+					0.36, 0.92, glass_mat, frame_mat, sill_mat
+				)
+		# South & North gable ends (2 storeys of arched windows + upper slits).
+		for sz: float in [-1.0, 1.0]:
+			var face_z := wing_z + sz * (half_z + 0.06)
+			var yaw_end := 0.0 if sz > 0.0 else PI
+			for sy: float in [4.8, 9.2]:
+				for ox: float in [-1.8, 1.8]:
+					_place_trakai_arched_window(
+						root,
+						Vector3(wing_x + ox, palace_base_y + sy, face_z),
+						yaw_end,
+						1.02, 2.05, glass_mat, frame_mat, sill_mat
+					)
+			for ox: float in [-2.6, 0.0, 2.6]:
+				_place_trakai_arched_window(
+					root,
+					Vector3(wing_x + ox, palace_base_y + 12.1, face_z),
+					yaw_end,
+					0.36, 0.92, glass_mat, frame_mat, sill_mat
+				)
+
+	# 3) Foreburg casemate courtyard windows + cantilevered timber galleries.
+	var foreburg_base_y := 1.6
+	# West Casemate Wing courtyard-facing (East) wall: runs along angle 79 deg.
+	var wc_centre := Vector2(-23.2, 13.5)
+	var wc_yaw := deg_to_rad(79.0)
+	var wc_len := Vector2(cos(wc_yaw), -sin(wc_yaw))
+	var wc_east := Vector2(sin(wc_yaw), cos(wc_yaw))
+	if wc_east.x < 0.0:
+		wc_east = -wc_east
+	var wc_face_yaw := atan2(wc_east.x, wc_east.y)
+	for i in range(5):
+		var along := (float(i) - 2.0) * 4.8
+		var p2 := wc_centre + wc_len * along + wc_east * 3.56
+		_place_trakai_arched_window(
+			root,
+			Vector3(p2.x, foreburg_base_y + 4.4, p2.y),
+			wc_face_yaw,
+			0.95, 1.65, glass_mat, frame_mat, sill_mat
+		)
+	# South-West & South-East Casemates courtyard-facing (North) walls.
+	for cx: float in [-13.5, 9.5]:
+		for ox: float in [-3.4, 0.0, 3.4]:
+			_place_trakai_arched_window(
+				root,
+				Vector3(cx + ox, foreburg_base_y + 3.2, 27.2 - 2.56),
+				PI,
+				0.90, 1.45, glass_mat, frame_mat, sill_mat
+			)
+
+	_add_trakai_courtyard_galleries(root, foreburg_base_y, palace_base_y)
+
+
+## Cantilevered weathered-timber courtyard galleries along Trakai's Foreburg
+## casemates and inner Ducal Palace courtyard (matching Trakai's real galleries).
+func _add_trakai_courtyard_galleries(
+	root: Node3D,
+	foreburg_base_y: float,
+	palace_base_y: float
+) -> void:
+	var timber_mat: Material = (
+		_trakai_wood_material
+		if _trakai_wood_material != null
+		else _timber_dark_material
+	)
+	var roof_mat: Material = (
+		_terracotta_roof_material
+		if _terracotta_roof_material != null
+		else _timber_dark_material
+	)
+	# 1) West Casemate courtyard timber gallery (runs along the Foreburg West wing).
+	var wc_centre := Vector2(-23.2, 13.5)
+	var wc_yaw := deg_to_rad(79.0)
+	var wc_east := Vector2(sin(wc_yaw), cos(wc_yaw))
+	if wc_east.x < 0.0:
+		wc_east = -wc_east
+	var g_pos := wc_centre + wc_east * 4.25
+	_build_trakai_gallery_run(
+		root,
+		Vector3(g_pos.x, foreburg_base_y + 3.55, g_pos.y),
+		wc_yaw,
+		24.0,
+		1.55,
+		2.8,
+		timber_mat,
+		roof_mat,
+		"WestCasemateGallery"
+	)
+	# 2) Inner Ducal Palace courtyard timber galleries on both facing walls.
+	_build_trakai_gallery_run(
+		root,
+		Vector3(-1.15, palace_base_y + 4.3, -30.5),
+		PI * 0.5,
+		18.2,
+		1.45,
+		3.0,
+		timber_mat,
+		roof_mat,
+		"WestPalaceGallery"
+	)
+	_build_trakai_gallery_run(
+		root,
+		Vector3(5.15, palace_base_y + 4.3, -30.5),
+		-PI * 0.5,
+		18.2,
+		1.45,
+		3.0,
+		timber_mat,
+		roof_mat,
+		"EastPalaceGallery"
+	)
+
+
+func _build_trakai_gallery_run(
+	root: Node3D,
+	origin: Vector3,
+	yaw: float,
+	length_m: float,
+	depth_m: float,
+	height_m: float,
+	timber_mat: Material,
+	roof_mat: Material,
+	node_name: String
+) -> void:
+	var holder := Node3D.new()
+	holder.name = node_name
+	holder.position = origin
+	holder.rotation.y = yaw
+	root.add_child(holder)
+
+	# Walkway plank deck
+	var deck := BoxMesh.new()
+	deck.size = Vector3(length_m, 0.20, depth_m)
+	_add_mesh_instance(holder, deck, timber_mat, Vector3(0.0, 0.0, 0.0), "Deck", true)
+
+	# Outer timber balustrade & handrail
+	var rail := BoxMesh.new()
+	rail.size = Vector3(length_m, 0.14, 0.14)
+	_add_mesh_instance(holder, rail, timber_mat, Vector3(0.0, 1.05, depth_m * 0.44), "Handrail", false)
+	var skirt := BoxMesh.new()
+	skirt.size = Vector3(length_m, 0.65, 0.10)
+	_add_mesh_instance(holder, skirt, timber_mat, Vector3(0.0, 0.42, depth_m * 0.44), "Balustrade", false)
+
+	# Vertical posts & knee-braces every ~3.0 m
+	var bays := maxi(3, int(round(length_m / 3.0)))
+	var post_mesh := BoxMesh.new()
+	post_mesh.size = Vector3(0.18, height_m, 0.18)
+	var brace_mesh := BoxMesh.new()
+	brace_mesh.size = Vector3(0.16, 1.35, 0.16)
+	for i in range(bays + 1):
+		var lx := -length_m * 0.5 + (float(i) / float(bays)) * length_m
+		_add_mesh_instance(
+			holder, post_mesh, timber_mat,
+			Vector3(lx, height_m * 0.5, depth_m * 0.44), "Post_%d" % i, false
+		)
+		var brace := _add_mesh_instance(
+			holder, brace_mesh, timber_mat,
+			Vector3(lx, -0.58, depth_m * 0.08), "Brace_%d" % i, false
+		)
+		brace.rotation.x = 0.62
+
+	# Sloped gallery pent roof
+	var roof := BoxMesh.new()
+	roof.size = Vector3(length_m + 0.35, 0.16, depth_m + 0.55)
+	var rn := _add_mesh_instance(
+		holder, roof, roof_mat, Vector3(0.0, height_m + 0.15, 0.08), "GalleryRoof", true
+	)
+	rn.rotation.x = 0.28
 
 
 func _place_trakai_arched_window(

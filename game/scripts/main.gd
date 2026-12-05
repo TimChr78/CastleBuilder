@@ -544,6 +544,7 @@ func _apply_site_look(site_id: String) -> void:
 		_terrain_material.set_shader_parameter("wet_shore_band", wet_band)
 		var lake_island := site_id == "lake_island"
 		_terrain_material.set_shader_parameter("damp_lake_island", lake_island)
+		_terrain_material.set_shader_parameter("trakai_courtyard", site_id == "trakai_island")
 		_terrain_material.set_shader_parameter(
 			"lakebed_color", Color(0.22, 0.20, 0.13) if lake_island else Color(0.29, 0.30, 0.26)
 		)
@@ -607,8 +608,9 @@ func _configure_water(
 		_water_material.set_shader_parameter("shallow_color", shallow)
 		_water_material.set_shader_parameter("deep_color", deep)
 		_water_material.set_shader_parameter("foam_color", foam)
-		_water_material.set_shader_parameter("sheltered_lake", _active_site_id == "lake_island")
+		_water_material.set_shader_parameter("sheltered_lake", _active_site_id == "lake_island" or _active_site_id == "trakai_island")
 		_water_material.set_shader_parameter("bohus_river", _active_site_id == "bohus_bagaholmen")
+		_water_material.set_shader_parameter("trakai_lake", _active_site_id == "trakai_island")
 
 
 func _load_hdr_sky_texture(res_path: String) -> Texture2D:

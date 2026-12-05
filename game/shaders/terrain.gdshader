@@ -58,6 +58,7 @@ uniform float shore_height = -1000.0;
 uniform float wet_shore_band = 0.0;
 uniform vec4 wet_shore_color : source_color = vec4(0.15, 0.14, 0.11, 1.0);
 uniform bool damp_lake_island = false;
+uniform bool trakai_courtyard = false;
 uniform vec4 lakebed_color : source_color = vec4(0.29, 0.30, 0.26, 1.0);
 
 uniform float grass_slope_limit : hint_range(0.0, 1.0) = 0.30;
@@ -1034,6 +1035,53 @@ void fragment() {
 		albedo += vec3(0.022, 0.032, 0.010) * fuzz_rim * smoothstep(0.35, 0.75, moss_cushion) * (1.0 - bare_soil) * close_turf;
 	}
 
+	// Trakai Island Castle: packed medieval gravel/cobble inside the Foreburg
+	// courtyard, south bridgehead apron, and inner Ducal Palace yard.
+	float trakai_gravel_mask = 0.0;
+	if (trakai_courtyard && wp.y > 0.30) {
+		// Foreburg trapezoidal courtyard: z in [-3.5, 30.8], west edge leans
+		// from x=-30.5 at z=-4 to x=-23.5 at z=31; east edge from x=+8 at z=-4
+		// to x=+12 at z=10 to x=+20.5 at z=31.
+		float t_z = clamp((wp.z + 4.0) / 35.0, 0.0, 1.0);
+		float west_x = mix(-30.2, -23.4, t_z);
+		float east_x = wp.z < 10.0
+			? mix(7.8, 11.8, clamp((wp.z + 4.0) / 14.0, 0.0, 1.0))
+			: mix(11.8, 20.4, clamp((wp.z - 10.0) / 21.0, 0.0, 1.0));
+		float in_foreburg = smoothstep(west_x - 0.6, west_x + 1.2, wp.x)
+			* (1.0 - smoothstep(east_x - 1.2, east_x + 0.6, wp.x))
+			* smoothstep(-4.2, -2.6, wp.z)
+			* (1.0 - smoothstep(29.8, 31.4, wp.z));
+		// South bridgehead landing apron right outside the South Gatehouse.
+		vec2 apron_d = (wp.xz - vec2(-2.0, 35.2)) / vec2(7.5, 4.8);
+		float in_apron = (1.0 - smoothstep(0.65, 1.08, length(apron_d)))
+			* smoothstep(0.35, 0.95, wp.y);
+		// Inner Ducal Palace yard between the twin palace wings.
+		float in_inner = smoothstep(-10.5, -8.5, wp.x)
+			* (1.0 - smoothstep(6.5, 8.5, wp.x))
+			* smoothstep(-40.0, -38.0, wp.z)
+			* (1.0 - smoothstep(-16.0, -14.0, wp.z))
+			* smoothstep(0.90, 1.50, wp.y);
+		float edge_jitter = (fbm2(wp.xz * 0.42 + vec2(3.7, 8.1)) - 0.5) * 0.22;
+		trakai_gravel_mask = clamp(max(max(in_foreburg, in_apron), in_inner) + edge_jitter * 0.5, 0.0, 1.0);
+		trakai_gravel_mask = smoothstep(0.18, 0.72, trakai_gravel_mask) * (1.0 - snow_mask * 0.85);
+		if (trakai_gravel_mask > 0.001) {
+			float gravel_macro = fbm2(wp.xz * 0.16 + vec2(5.1, 2.9));
+			float gravel_med = fbm2(wp.xz * 1.15 + vec2(11.3, 7.4));
+			float gravel_fine = fbm2(wp.xz * 6.8 + vec2(2.4, 15.6));
+			// Subtle lighter central walkway from South Gatehouse (-2, 31) to
+			// moat drawbridge (-2, -4).
+			float walk_dist = abs(wp.x + 2.0);
+			float walkway = (1.0 - smoothstep(1.8, 4.4, walk_dist)) * in_foreburg;
+			vec3 gravel_dark = vec3(0.24, 0.22, 0.19);
+			vec3 gravel_mid = vec3(0.35, 0.32, 0.27);
+			vec3 gravel_light = vec3(0.44, 0.40, 0.34);
+			vec3 gravel_col = mix(gravel_dark, gravel_mid, smoothstep(0.25, 0.75, gravel_macro * 0.65 + gravel_med * 0.35));
+			gravel_col = mix(gravel_col, gravel_light, walkway * 0.55 + smoothstep(0.58, 0.82, gravel_fine) * 0.25);
+			gravel_col *= 0.88 + 0.24 * gravel_fine;
+			albedo = mix(albedo, gravel_col, trakai_gravel_mask * 0.94);
+		}
+	}
+
 	ALBEDO = albedo;
 
 	float base_roughness = mix(mix(0.95, 0.82, scree_mask), 0.72, bedrock_mask);
@@ -1044,8 +1092,8 @@ void fragment() {
 	ROUGHNESS = mix(mix(base_roughness, 0.62, wet * 0.75), 0.52, sheen);
 	ROUGHNESS = mix(ROUGHNESS, 0.68, submerged);
 	// Phase 43C: sandy-ochre gravel tread is matte grit, not polished turf.
-	ROUGHNESS = mix(ROUGHNESS, 0.96, path_gloss_gate);
-	SPECULAR = mix(mix(mix(0.25, 0.30, wet), 0.34, sheen), 0.15, damp_floor);
+	ROUGHNESS = mix(ROUGHNESS, 0.96, max(path_gloss_gate, trakai_gravel_mask));
+	SPECULAR = mix(mix(mix(0.25, 0.30, wet), 0.34, sheen), 0.15, max(damp_floor, trakai_gravel_mask));
 	// Crisp sunlit snow is smoother and more reflective than turf or rock.
 	if (snow_mask > 0.001) {
 		ROUGHNESS = mix(ROUGHNESS, 0.62, snow_mask);
