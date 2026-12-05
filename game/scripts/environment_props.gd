@@ -3688,9 +3688,9 @@ func _scatter_bohus_heath(
 ) -> void:
 	if verts.is_empty() or normals.size() != verts.size():
 		return
-	var shrub_target := 1850
-	var tuft_target := 3200
-	var shore_boulder_target := 540
+	var shrub_target := 2500
+	var tuft_target := 5800
+	var shore_boulder_target := 980
 	var shrub_mm := _create_layer(
 		"BohusHeath", _shrub_mesh, null, shrub_target, false
 	).multimesh
@@ -3715,20 +3715,21 @@ func _scatter_bohus_heath(
 	var shore_candidates := PackedInt32Array()
 	for i in range(verts.size()):
 		var v := verts[i]
-		if absf(v.x) > 62.0 or absf(v.z) > 70.0:
+		if absf(v.x) > 84.0 or absf(v.z) > 84.0:
 			continue
-		if v.y >= water_level - 0.10 and v.y <= water_level + 3.2:
+		var steep_skirt := normals[i].y < 0.72 and v.y <= water_level + 8.5
+		if v.y >= water_level - 0.15 and (v.y <= water_level + 3.6 or steep_skirt):
 			shore_candidates.append(i)
-		if absf(v.x) > 59.0 or absf(v.z) > 67.0:
+		if absf(v.x) > 80.0 or absf(v.z) > 80.0:
 			continue
-		if v.y < water_level + 0.35 or v.y > water_level + 23.0:
+		if v.y < water_level + 0.30 or v.y > water_level + 23.0:
 			continue
-		if normals[i].y < 0.24:
+		if normals[i].y < 0.18:
 			continue
 		candidates.append(i)
 
-	# Continuous ring of dark mossy shoreline boulders anchoring the island
-	# crag into the river waterline (lightweight procedural mesh + CC0 granite).
+	# Continuous ring of dark mossy shoreline & lower cliff-skirt boulders
+	# anchoring the island crag (including steep western overhangs) into the river.
 	while not shore_candidates.is_empty() and shore_placed < shore_boulder_target:
 		var spick := rng.randi_range(0, shore_candidates.size() - 1)
 		var sidx := shore_candidates[spick]
@@ -3737,7 +3738,7 @@ func _scatter_bohus_heath(
 		var sv := verts[sidx]
 		var sn := normals[sidx]
 		var splanar := Vector2(sv.x, sv.z)
-		if _distance_squared_to_segment(splanar, path_a, path_b) < 3.4 * 3.4:
+		if _distance_squared_to_segment(splanar, path_a, path_b) < 2.2 * 2.2:
 			continue
 		if _is_excluded_margin(splanar, zones, 0.8):
 			continue
@@ -3745,28 +3746,28 @@ func _scatter_bohus_heath(
 		for _ci in range(cluster):
 			if shore_placed >= shore_boulder_target:
 				break
-			var off := Vector2.from_angle(rng.randf_range(0.0, TAU)) * rng.randf_range(0.0, 1.85)
-			var rise := -(sn.x * off.x + sn.z * off.y) / maxf(sn.y, 0.28)
-			var bpos := sv + Vector3(off.x, clampf(rise, -1.2, 1.2), off.y)
-			if bpos.y < water_level - 0.35 or bpos.y > water_level + 3.6:
+			var off := Vector2.from_angle(rng.randf_range(0.0, TAU)) * rng.randf_range(0.0, 2.25)
+			var rise := -(sn.x * off.x + sn.z * off.y) / maxf(sn.y, 0.25)
+			var bpos := sv + Vector3(off.x, clampf(rise, -1.6, 1.6), off.y)
+			if bpos.y < water_level - 0.35 or bpos.y > water_level + 9.0:
 				continue
-			var bx := rng.randf_range(0.95, 2.45)
-			var by := rng.randf_range(0.65, 1.55)
-			var bz := rng.randf_range(0.95, 2.45)
+			var bx := rng.randf_range(1.20, 3.05)
+			var by := rng.randf_range(0.85, 2.05)
+			var bz := rng.randf_range(1.20, 3.05)
 			var bbasis := Basis(Vector3.UP, rng.randf_range(0.0, TAU))
 			bbasis = bbasis * Basis(Vector3.RIGHT, rng.randf_range(-0.28, 0.28))
 			bbasis = bbasis * Basis(Vector3.FORWARD, rng.randf_range(-0.28, 0.28))
 			bbasis = bbasis.scaled(Vector3(bx, by, bz))
-			var bsink := by * rng.randf_range(0.42, 0.58)
+			var bsink := by * rng.randf_range(0.40, 0.56)
 			shore_mm.set_instance_transform(
 				shore_placed, Transform3D(bbasis, bpos - Vector3(0.0, bsink, 0.0))
 			)
 			shore_mm.set_instance_color(shore_placed, Color(1.0, 1.0, 1.0))
 			shore_placed += 1
 
-	# Dense mossy heather & tussock carpet across the crag slopes, jittered off
-	# the terrain vertex grid so lower slopes read as lush living heath instead
-	# of sparse dots on bare brown terrain.
+	# Dense sunlit mossy heather & wild-grass carpet across the crag slopes,
+	# jittered off the terrain vertex grid so lower slopes read as lush living
+	# coastal heath instead of dark dots on bare brown terrain.
 	var seed_value := _site_seed("bohus_bagaholmen")
 	while not candidates.is_empty() and shrub_placed < shrub_target:
 		var pick := rng.randi_range(0, candidates.size() - 1)
@@ -3778,45 +3779,47 @@ func _scatter_bohus_heath(
 		var planar := Vector2(ground.x, ground.z)
 		var drift := _value_noise(planar.x * 0.20, planar.y * 0.20, seed_value)
 		var crag := normal.y < 0.74
-		var low_shore := ground.y < water_level + 13.5
-		var threshold := rng.randf_range(0.32, 0.62) - (0.24 if crag else 0.0) - (0.22 if low_shore else 0.0)
+		var low_shore := ground.y < water_level + 14.0
+		var threshold := rng.randf_range(0.24, 0.54) - (0.28 if crag else 0.0) - (0.26 if low_shore else 0.0)
 		if drift < threshold:
 			continue
-		if _distance_squared_to_segment(planar, path_a, path_b) < 3.0 * 3.0:
+		if _distance_squared_to_segment(planar, path_a, path_b) < 1.6 * 1.6:
 			continue
-		if _is_excluded_margin(planar, zones, 1.1):
+		if _is_excluded_margin(planar, zones, 1.0):
 			continue
 
-		var cushion_reps := 3 if (crag and low_shore) else 1
+		var cushion_reps := 4 if (crag and low_shore) else 1
 		for rep in range(cushion_reps):
 			if shrub_placed >= shrub_target:
 				break
-			var coff := Vector2.ZERO if rep == 0 else Vector2.from_angle(rng.randf_range(0.0, TAU)) * rng.randf_range(0.85, 2.25)
+			var coff := Vector2.ZERO if rep == 0 else Vector2.from_angle(rng.randf_range(0.0, TAU)) * rng.randf_range(0.75, 2.35)
 			var crise := -(normal.x * coff.x + normal.z * coff.y) / maxf(normal.y, 0.26)
 			var cpos := ground + Vector3(coff.x, clampf(crise, -1.6, 1.6), coff.y)
 			if cpos.y < water_level + 0.20:
 				continue
-			var width := rng.randf_range(1.55, 3.15) if low_shore else rng.randf_range(1.05, 2.15)
+			var width := rng.randf_range(1.80, 3.45) if low_shore else rng.randf_range(1.10, 2.25)
 			var up_dir := normal.lerp(Vector3.UP, 0.35).normalized()
 			var ref_x := Vector3.RIGHT if absf(up_dir.dot(Vector3.RIGHT)) < 0.9 else Vector3.FORWARD
 			var tan_z := ref_x.cross(up_dir).normalized()
 			var tan_x := up_dir.cross(tan_z).normalized()
 			var slope_basis := Basis(tan_x, up_dir, tan_z) * Basis(Vector3.UP, rng.randf_range(0.0, TAU))
 			var basis := slope_basis.scaled(
-				Vector3(width * 1.15, rng.randf_range(1.25, 2.25) * 0.72, width)
+				Vector3(width * 1.18, rng.randf_range(0.95, 1.80) * 0.62, width)
 			)
 			shrub_mm.set_instance_transform(
-				shrub_placed, Transform3D(basis, cpos - up_dir * 0.16)
+				shrub_placed, Transform3D(basis, cpos - up_dir * 0.14)
 			)
+			# _shrub_mesh already bakes deep green SHRUB_LEAF vertex colors, so
+			# keep instance tints bright (0.78..1.15) for sunlit coastal olive,
+			# golden moss and warm heather-rose blooms instead of crushing black.
 			var tint: Color
-			if rng.randf() < 0.16 and low_shore:
-				# Subtle muted Nordic heather-rose/plum blooming patches.
-				tint = Color(0.56, 0.36, 0.44)
+			if rng.randf() < 0.18 and low_shore:
+				tint = Color(1.16, 0.72, 0.80)
 			elif crag or low_shore:
-				tint = Color(0.36, 0.48, 0.22).lerp(Color(0.52, 0.58, 0.28), rng.randf())
+				tint = Color(0.76, 0.90, 0.56).lerp(Color(1.06, 1.02, 0.62), rng.randf())
 			else:
-				tint = Color(0.46, 0.54, 0.30)
-			shrub_mm.set_instance_color(shrub_placed, tint * rng.randf_range(0.78, 1.08))
+				tint = Color(0.80, 0.92, 0.60)
+			shrub_mm.set_instance_color(shrub_placed, tint * rng.randf_range(0.84, 1.08))
 			shrub_placed += 1
 
 		if crag and cobble_placed < cobble_mm.instance_count:
@@ -3824,20 +3827,24 @@ func _scatter_bohus_heath(
 			var drop := -Vector2(normal.x, normal.z).dot(downhill) / maxf(normal.y, 0.26)
 			var rubble_spot := ground + Vector3(downhill.x, drop, downhill.y)
 			cobble_placed = _place_base_cobble(cobble_mm, cobble_placed, rubble_spot, rng)
-		var tuft_reps := 4 if (crag and low_shore) else 2
+		var tuft_reps := 6 if (crag and low_shore) else 2
 		for _companion in range(tuft_reps):
 			if tuft_placed >= tuft_target:
 				break
-			var offset := Vector2.from_angle(rng.randf_range(0.0, TAU)) * rng.randf_range(0.45, 2.15)
+			var offset := Vector2.from_angle(rng.randf_range(0.0, TAU)) * rng.randf_range(0.35, 2.35)
 			var rise := -(normal.x * offset.x + normal.z * offset.y) / maxf(normal.y, 0.26)
 			var tuft_spot := ground + Vector3(offset.x, clampf(rise, -1.6, 1.6) - 0.08, offset.y)
 			if tuft_spot.y < water_level + 0.25:
 				continue
-			var tuft_scale := rng.randf_range(0.85, 1.65) if low_shore else rng.randf_range(0.55, 1.10)
+			var tuft_scale := rng.randf_range(1.15, 2.15) if low_shore else rng.randf_range(0.60, 1.15)
 			tuft_mm.set_instance_transform(
-				tuft_placed, _transform_at(tuft_spot, tuft_scale, rng, 0.14)
+				tuft_placed, _transform_at(tuft_spot, tuft_scale, rng, 0.16)
 			)
-			tuft_mm.set_instance_color(tuft_placed, _tuft_jittered_hue(_tuft_patch_hue(rng), rng))
+			var tuft_col := _tuft_jittered_hue(_tuft_patch_hue(rng), rng)
+			if low_shore:
+				# Warm sunlit golden-olive coastal meadow blades across the lower crag.
+				tuft_col = tuft_col.lerp(Color(0.42, 0.44, 0.16), rng.randf_range(0.18, 0.46))
+			tuft_mm.set_instance_color(tuft_placed, tuft_col)
 			tuft_placed += 1
 	shore_mm.visible_instance_count = shore_placed
 	cobble_mm.visible_instance_count = cobble_placed

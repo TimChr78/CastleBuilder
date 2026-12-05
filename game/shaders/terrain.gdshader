@@ -747,23 +747,30 @@ void fragment() {
 	// 5.5 and GPT 6.2 Sol both flagged that apron as a bare grey-brown scar.
 	// Phase 34A: broaden the band down to near-flat slopes so Bohus's gently
 	// tilted south-east rubble apron above the jetty greens over too.
-	float crag_band = smoothstep(0.02, 0.14, slope) * (1.0 - smoothstep(0.72, 0.80, slope));
+	float crag_band = smoothstep(0.02, 0.14, slope) * (1.0 - smoothstep(0.76, 0.86, slope));
 	// Organic noisy transition above the waterline so there is no ruler-straight band.
 	float shore_jitter = (fbm2(wp.xz * 0.28 + vec2(3.1, 7.9)) - 0.5) * 1.1;
-	crag_band *= smoothstep(shore_height + 0.5 + shore_jitter, shore_height + 2.0 + shore_jitter, wp.y);
+	crag_band *= smoothstep(shore_height + 0.35 + shore_jitter, shore_height + 1.85 + shore_jitter, wp.y);
 	if (crag_band > 0.001) {
 		float crag_weave = fbm2(wp.xz * 0.18 + vec2(4.1, 8.7));
 		float crag_soil = fbm2(wp.xz * 0.48 + vec2(9.7, 3.4));
 		float crag_grit = fbm2(wp.xz * 1.90 + vec2(2.3, 11.4));
 		float crag_field = crag_weave * 0.62 + crag_soil * 0.38;
-		float crag_patch = smoothstep(0.22, 0.58, crag_field) * crag_band * max(bedrock_mask, scree_mask * 0.85);
-		// Deep forest moss & dark earthy peat-heather matching Nordic crag references.
-		vec3 crag_moss = grass_lush.rgb * 0.44 * season_grass_tint;
-		vec3 crag_earth = vec3(0.085, 0.064, 0.040) * (0.78 + 0.44 * crag_grit);
-		vec3 crag_turf = mix(crag_moss, crag_earth, smoothstep(0.28, 0.74, crag_soil));
-		crag_turf *= 0.80 + 0.36 * crag_grit;
-		crag_turf = mix(crag_turf, vec3(0.14, 0.11, 0.05), autumn_warmth * 0.60);
-		float crag_cover = smoothstep(0.12, 0.46, crag_patch) * 0.78;
+		float crag_patch = smoothstep(0.14, 0.52, crag_field) * crag_band * max(bedrock_mask, scree_mask * 0.90);
+		// Sunlit Nordic coastal moss, golden-olive heath grass & dark peaty earth
+		// matching the lush lower-crag carpet in the Bohus river reference.
+		vec3 crag_moss = mix(
+			grass_lush.rgb * 0.64,
+			grass_dry.rgb * vec3(0.86, 0.82, 0.62),
+			smoothstep(0.32, 0.76, crag_weave)
+		) * season_grass_tint;
+		vec3 crag_heather = vec3(0.16, 0.11, 0.10) * (0.82 + 0.36 * crag_grit);
+		vec3 crag_earth = vec3(0.095, 0.080, 0.052) * (0.78 + 0.44 * crag_grit);
+		vec3 crag_turf = mix(crag_moss, crag_earth, smoothstep(0.34, 0.78, crag_soil) * 0.72);
+		crag_turf = mix(crag_turf, crag_heather, smoothstep(0.62, 0.88, crag_soil) * 0.35);
+		crag_turf *= 0.84 + 0.34 * crag_grit;
+		crag_turf = mix(crag_turf, vec3(0.16, 0.12, 0.055), autumn_warmth * 0.60);
+		float crag_cover = smoothstep(0.08, 0.42, crag_patch) * 0.86;
 		albedo = mix(albedo, crag_turf, clamp(crag_cover, 0.0, 1.0));
 	}
 
