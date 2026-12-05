@@ -603,6 +603,7 @@ func _process(delta: float) -> void:
 ## Rebuild all castle life from the current element list. Safe to call on
 ## every scene edit; all previous nodes are freed first.
 var _site_id: String = ""
+var _shared_masonry_material: Material
 var _terracotta_roof_material: Material
 var _terracotta_cone_material: Material
 var _trakai_brick_material: StandardMaterial3D
@@ -731,6 +732,7 @@ func rebuild(
 	else:
 		_add_trakai_gate_portal(towers)
 		_add_trakai_curtain_roofs(elements)
+		_add_trakai_windows(elements, keeps)
 
 	_apply_visibility()
 
@@ -1522,10 +1524,10 @@ func _build_ribbed_cap(
 			Vector2(0.0, 1.0),
 		]
 	else:
+		# Single continuous base-to-apex cone segment: zero horizontal UV step
+		# seams across conical clay-tile or standing-seam copper roofs.
 		profile = [
 			Vector2(1.0, 0.0),
-			Vector2(0.72, 0.30),
-			Vector2(0.42, 0.62),
 			Vector2(0.0, 1.0),
 		]
 	for segment in range(segments):
@@ -3986,10 +3988,10 @@ func _cap_radius_factor(t: float, dome: bool) -> float:
 			Vector2(0.0, 1.0),
 		]
 	else:
+		# Single continuous base-to-apex cone segment: zero horizontal UV step
+		# seams across conical clay-tile or standing-seam copper roofs.
 		profile = [
 			Vector2(1.0, 0.0),
-			Vector2(0.72, 0.30),
-			Vector2(0.42, 0.62),
 			Vector2(0.0, 1.0),
 		]
 	var clamped := clampf(t, 0.0, 1.0)
@@ -5732,6 +5734,7 @@ func _ensure_trakai_materials() -> void:
 				smat.set_shader_parameter("normal_tex", load(tdir + "normal.png"))
 				smat.set_shader_parameter("roughness_tex", load(tdir + "roughness.png"))
 				smat.set_shader_parameter("ao_tex", load(tdir + "ao.png"))
+				smat.set_shader_parameter("height_tex", load(tdir + "height.png"))
 				smat.set_shader_parameter("radial_cone", false)
 				_terracotta_roof_material = smat
 				var cmat := smat.duplicate() as ShaderMaterial
@@ -5744,10 +5747,13 @@ func _ensure_trakai_materials() -> void:
 			mat.metallic = 0.0
 			_terracotta_roof_material = mat
 	if _trakai_brick_material == null:
+		# Match masonry_simple's warm weathered red castle brick tone & scale
+		# closely so the Donjon brick gables blend seamlessly into the tower.
 		var bmat := StandardMaterial3D.new()
-		bmat.albedo_color = Color(1.06, 0.88, 0.78)
-		bmat.roughness = 0.88
+		bmat.albedo_color = Color(1.16, 0.94, 0.82)
+		bmat.roughness = 0.86
 		bmat.metallic = 0.0
+		bmat.metallic_specular = 0.32
 		bmat.cull_mode = BaseMaterial3D.CULL_DISABLED
 		bmat.uv1_triplanar = true
 		bmat.uv1_world_triplanar = true
@@ -5758,13 +5764,9 @@ func _ensure_trakai_materials() -> void:
 		if ResourceLoader.exists(bdir + "normal.png"):
 			bmat.normal_enabled = true
 			bmat.normal_texture = load(bdir + "normal.png") as Texture2D
-			bmat.normal_scale = 1.6
+			bmat.normal_scale = 1.15
 		if ResourceLoader.exists(bdir + "roughness.png"):
 			bmat.roughness_texture = load(bdir + "roughness.png") as Texture2D
-		if ResourceLoader.exists(bdir + "ao.png"):
-			bmat.ao_enabled = true
-			bmat.ao_texture = load(bdir + "ao.png") as Texture2D
-			bmat.ao_light_affect = 0.65
 		_trakai_brick_material = bmat
 	if _trakai_wood_material == null:
 		var wmat := StandardMaterial3D.new()
@@ -5867,9 +5869,14 @@ func _add_trakai_donjon_roof(keep: Dictionary, index: int, terrain_mesh: ArrayMe
 	add_child(root)
 	_roof_nodes.append(root)
 
-	var roof_h := 9.2
-	var half_w := width * 0.5 + 0.55
-	var half_d := depth * 0.5 + 0.45
+	var roof_h := 8.4
+	var half_w := width * 0.5 + 0.42
+	# Tuck the terracotta roof slopes cleanly INSIDE the raised brick gable walls
+	# on the South/North ends (matching real Trakai's brick-framed Donjon gables).
+	var half_d := depth * 0.5 - 0.08
+	var brick_mat: Material = (
+		_shared_masonry_material if _shared_masonry_material != null else _trakai_brick_material
+	)
 
 	# Two steep terracotta clay-tile gable roof slopes running N-S (ridge along Z).
 	var st := SurfaceTool.new()
@@ -5880,48 +5887,95 @@ func _add_trakai_donjon_roof(keep: Dictionary, index: int, terrain_mesh: ArrayMe
 	var p_ne := Vector3(half_w, 0.0, -half_d)
 	var p_rs := Vector3(0.0, roof_h, half_d)
 	var p_rn := Vector3(0.0, roof_h, -half_d)
-	# West slope (outward normal -X, +Y)
-	st.add_vertex(p_sw); st.add_vertex(p_nw); st.add_vertex(p_rn)
-	st.add_vertex(p_sw); st.add_vertex(p_rn); st.add_vertex(p_rs)
-	# East slope (outward normal +X, +Y)
-	st.add_vertex(p_ne); st.add_vertex(p_se); st.add_vertex(p_rs)
-	st.add_vertex(p_ne); st.add_vertex(p_rs); st.add_vertex(p_rn)
-	st.generate_normals()
+	var n_west := Vector3(-roof_h, half_w, 0.0).normalized()
+	var n_east := Vector3(roof_h, half_w, 0.0).normalized()
+	# West slope
+	st.set_normal(n_west); st.add_vertex(p_nw)
+	st.set_normal(n_west); st.add_vertex(p_sw)
+	st.set_normal(n_west); st.add_vertex(p_rs)
+	st.set_normal(n_west); st.add_vertex(p_nw)
+	st.set_normal(n_west); st.add_vertex(p_rs)
+	st.set_normal(n_west); st.add_vertex(p_rn)
+	# East slope
+	st.set_normal(n_east); st.add_vertex(p_se)
+	st.set_normal(n_east); st.add_vertex(p_ne)
+	st.set_normal(n_east); st.add_vertex(p_rn)
+	st.set_normal(n_east); st.add_vertex(p_se)
+	st.set_normal(n_east); st.add_vertex(p_rn)
+	st.set_normal(n_east); st.add_vertex(p_rs)
 	_add_mesh_instance(root, st.commit(), _terracotta_roof_material, Vector3.ZERO, "GableSlopes", true)
 
-	# Triangular Gothic red-brick gable end walls (South & North, outward normals).
-	var gst := SurfaceTool.new()
-	gst.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var gw := width * 0.5 + 0.05
-	var gd := depth * 0.5 + 0.05
-	# South gable (+Z outward)
-	gst.add_vertex(Vector3(gw, 0.0, gd))
-	gst.add_vertex(Vector3(-gw, 0.0, gd))
-	gst.add_vertex(Vector3(0.0, roof_h - 0.12, gd))
-	# North gable (-Z outward)
-	gst.add_vertex(Vector3(-gw, 0.0, -gd))
-	gst.add_vertex(Vector3(gw, 0.0, -gd))
-	gst.add_vertex(Vector3(0.0, roof_h - 0.12, -gd))
-	gst.generate_normals()
-	_add_mesh_instance(root, gst.commit(), _trakai_brick_material, Vector3.ZERO, "BrickGables", true)
+	# Solid thick Gothic brick gable walls (South & North) using the EXACT same
+	# masonry shader as the Donjon walls below, with explicit outward normals
+	# and a 0.55 m parapet thickness rising slightly above the clay tiles.
+	var gw := width * 0.5 + 0.04
+	var gd := depth * 0.5 + 0.04
+	var gable_h := roof_h + 0.35
+	var gable_thick := 0.55
+	for side_z: float in [-1.0, 1.0]:
+		var z_out := side_z * gd
+		var z_in := side_z * (gd - gable_thick)
+		var n_out := Vector3(0.0, 0.0, side_z)
+		var n_in := Vector3(0.0, 0.0, -side_z)
+		var gst := SurfaceTool.new()
+		gst.begin(Mesh.PRIMITIVE_TRIANGLES)
+		# Outer triangle face (Godot clockwise front-face winding + outward normal!)
+		var a := Vector3(-gw, 0.0, z_out)
+		var b := Vector3(gw, 0.0, z_out)
+		var c := Vector3(0.0, gable_h, z_out)
+		if side_z > 0.0:
+			gst.set_normal(n_out); gst.add_vertex(a)
+			gst.set_normal(n_out); gst.add_vertex(c)
+			gst.set_normal(n_out); gst.add_vertex(b)
+		else:
+			gst.set_normal(n_out); gst.add_vertex(b)
+			gst.set_normal(n_out); gst.add_vertex(c)
+			gst.set_normal(n_out); gst.add_vertex(a)
+		# Inner triangle face (clockwise facing inward)
+		var ai := Vector3(-gw, 0.0, z_in)
+		var bi := Vector3(gw, 0.0, z_in)
+		var ci := Vector3(0.0, gable_h, z_in)
+		if side_z > 0.0:
+			gst.set_normal(n_in); gst.add_vertex(bi)
+			gst.set_normal(n_in); gst.add_vertex(ci)
+			gst.set_normal(n_in); gst.add_vertex(ai)
+		else:
+			gst.set_normal(n_in); gst.add_vertex(ai)
+			gst.set_normal(n_in); gst.add_vertex(ci)
+			gst.set_normal(n_in); gst.add_vertex(bi)
+		# Sloped brick coping edges (left & right rakes of the gable parapet)
+		var n_left := Vector3(-gable_h, gw, 0.0).normalized()
+		var n_right := Vector3(gable_h, gw, 0.0).normalized()
+		for quad in [[a, c, ci, ai, n_left], [c, b, bi, ci, n_right]]:
+			var q0: Vector3 = quad[0]; var q1: Vector3 = quad[1]
+			var q2: Vector3 = quad[2]; var q3: Vector3 = quad[3]
+			var qn: Vector3 = quad[4]
+			gst.set_normal(qn); gst.add_vertex(q0)
+			gst.set_normal(qn); gst.add_vertex(q1)
+			gst.set_normal(qn); gst.add_vertex(q2)
+			gst.set_normal(qn); gst.add_vertex(q0)
+			gst.set_normal(qn); gst.add_vertex(q2)
+			gst.set_normal(qn); gst.add_vertex(q3)
+		_add_mesh_instance(root, gst.commit(), brick_mat, Vector3.ZERO, "BrickGable", true)
+
+		# Three small dark ventilation slits at the base of the central blind arches
+		# (matching the real Trakai Donjon gable photo).
+		var slit_mat := StandardMaterial3D.new()
+		slit_mat.albedo_color = Color(0.035, 0.03, 0.028)
+		slit_mat.roughness = 0.95
+		for sx: float in [-1.4, 0.0, 1.4]:
+			var slit := BoxMesh.new()
+			slit.size = Vector3(0.24, 0.78, 0.14)
+			_add_mesh_instance(
+				root, slit, slit_mat,
+				Vector3(sx, 2.35, z_out + side_z * 0.02),
+				"GableSlit", false
+			)
 
 	# Solid brick parapet skirt covering keep-core merlons around the eaves.
 	var skirt := BoxMesh.new()
-	skirt.size = Vector3(width + 0.12, 1.30, depth + 0.12)
-	_add_mesh_instance(root, skirt, _trakai_brick_material, Vector3(0.0, 0.55, 0.0), "ParapetSkirt", true)
-
-	# Subtle recessed-style blind-arch Gothic brick pilasters on both gable faces.
-	for side_z: float in [-1.0, 1.0]:
-		for px: float in [-2.6, -1.3, 0.0, 1.3, 2.6]:
-			var frac := 1.0 - absf(px) / (gw + 0.05)
-			var pil_h := maxf((roof_h - 0.95) * frac, 1.0)
-			var pil := BoxMesh.new()
-			pil.size = Vector3(0.28, pil_h, 0.18)
-			_add_mesh_instance(
-				root, pil, _trakai_brick_material,
-				Vector3(px, pil_h * 0.5 + 0.25, side_z * (gd + 0.08)),
-				"GablePilaster", true
-			)
+	skirt.size = Vector3(width + 0.08, 1.30, depth + 0.08)
+	_add_mesh_instance(root, skirt, brick_mat, Vector3(0.0, 0.55, 0.0), "ParapetSkirt", true)
 
 	# Ridge beam + dual wrought-iron finials at both gable peaks.
 	var ridge := CylinderMesh.new()
@@ -5995,6 +6049,123 @@ func _add_trakai_gate_portal(towers: Array) -> void:
 			)
 
 
+## Recessed Baltic Brick Gothic arched windows for Trakai's Ducal Palace wings,
+## towering Donjon, and Foreburg casemates (dark recessed leaded glass + sill).
+func _add_trakai_windows(elements: Array, keeps: Array) -> void:
+	_ensure_trakai_materials()
+	var root := Node3D.new()
+	root.name = "TrakaiGothicWindows"
+	add_child(root)
+	_detail_nodes.append(root)
+
+	var glass_mat := StandardMaterial3D.new()
+	glass_mat.albedo_color = Color(0.035, 0.042, 0.055)
+	glass_mat.roughness = 0.28
+	glass_mat.metallic_specular = 0.55
+	var frame_mat: Material = _timber_dark_material if _timber_dark_material != null else _iron_material
+	var sill_mat: Material = _trakai_brick_material if _trakai_brick_material != null else _stone_material
+
+	# 1) Ducal Donjon: 3 upper storeys of Gothic arched windows on all 4 faces.
+	for k in keeps:
+		var centre: Vector2 = k["centre"]
+		var base_y := float(k.get("base_y", 2.6))
+		var width := float(k.get("width", 9.4))
+		var depth := float(k.get("depth", 9.6))
+		var half_w := width * 0.5
+		var half_d := depth * 0.5
+		for storey_y: float in [11.5, 16.5, 21.2]:
+			for off_x: float in [-2.1, 0.0, 2.1]:
+				# South & North faces
+				for sz: float in [-1.0, 1.0]:
+					_place_trakai_arched_window(
+						root,
+						Vector3(centre.x + off_x, base_y + storey_y, centre.y + sz * (half_d - 0.14)),
+						0.0 if sz > 0.0 else PI,
+						0.92, 1.85, glass_mat, frame_mat, sill_mat
+					)
+				# East & West faces
+				for sx: float in [-1.0, 1.0]:
+					_place_trakai_arched_window(
+						root,
+						Vector3(centre.x + sx * (half_w - 0.14), base_y + storey_y, centre.y + off_x),
+						PI * 0.5 if sx > 0.0 else -PI * 0.5,
+						0.92, 1.85, glass_mat, frame_mat, sill_mat
+					)
+
+	# 2) Ducal Palace wings & Foreburg casemates (Range elements).
+	for el in elements:
+		if not (el is Dictionary) or str(el.get("kind", "")) != "range":
+			continue
+		var centre: Vector2 = _element_centre(el)
+		var base_y := float(el.get("base_y", el.get("y", 2.0)))
+		var length := float(el.get("length", 12.0))
+		var width := float(el.get("width", 6.0))
+		var wall_h := float(el.get("wall_height", 8.0))
+		var yaw := deg_to_rad(float(el.get("orientation_deg", 0.0)))
+		var dir_len := Vector2(cos(yaw), -sin(yaw))
+		var dir_wid := Vector2(sin(yaw), cos(yaw))
+		var half_w := width * 0.5
+		var count := clampi(int(length / 4.2), 2, 5)
+		var storeys: Array[float] = [4.6, 9.2] if wall_h >= 11.0 else [3.8]
+		for sy in storeys:
+			for i in range(count):
+				var frac := (float(i) + 0.5) / float(count) - 0.5
+				var along := frac * (length - 2.6)
+				for side: float in [-1.0, 1.0]:
+					var pos2 := centre + dir_len * along + dir_wid * (side * (half_w + 0.04))
+					var wyaw := atan2(dir_wid.x * side, dir_wid.y * side)
+					_place_trakai_arched_window(
+						root,
+						Vector3(pos2.x, base_y + sy, pos2.y),
+						wyaw,
+						1.05, 2.05 if wall_h >= 11.0 else 1.55,
+						glass_mat, frame_mat, sill_mat
+					)
+
+
+func _place_trakai_arched_window(
+	root: Node3D,
+	pos: Vector3,
+	yaw: float,
+	w: float,
+	h: float,
+	glass_mat: Material,
+	frame_mat: Material,
+	sill_mat: Material
+) -> void:
+	var holder := Node3D.new()
+	holder.position = pos
+	holder.rotation.y = yaw
+	root.add_child(holder)
+
+	var body_h := h * 0.72
+	var glass := BoxMesh.new()
+	glass.size = Vector3(w, body_h, 0.14)
+	_add_mesh_instance(holder, glass, glass_mat, Vector3(0.0, 0.0, 0.0), "Pane", false)
+
+	var arch := CylinderMesh.new()
+	arch.top_radius = w * 0.5
+	arch.bottom_radius = w * 0.5
+	arch.height = 0.14
+	arch.radial_segments = 12
+	arch.rings = 1
+	var an := _add_mesh_instance(holder, arch, glass_mat, Vector3(0.0, body_h * 0.5, 0.0), "Arch", false)
+	an.rotation.x = PI * 0.5
+
+	# Dark oak/iron vertical mullion + transom cross.
+	var mullion := BoxMesh.new()
+	mullion.size = Vector3(0.07, h * 0.92, 0.18)
+	_add_mesh_instance(holder, mullion, frame_mat, Vector3(0.0, body_h * 0.12, 0.02), "Mullion", false)
+	var transom := BoxMesh.new()
+	transom.size = Vector3(w * 0.96, 0.07, 0.18)
+	_add_mesh_instance(holder, transom, frame_mat, Vector3(0.0, 0.08, 0.02), "Transom", false)
+
+	# Projecting brick windowsill.
+	var sill := BoxMesh.new()
+	sill.size = Vector3(w + 0.24, 0.16, 0.28)
+	_add_mesh_instance(holder, sill, sill_mat, Vector3(0.0, -body_h * 0.5 - 0.08, 0.06), "Sill", true)
+
+
 func _add_trakai_curtain_roofs(elements: Array) -> void:
 	_ensure_trakai_materials()
 	var root := Node3D.new()
@@ -6015,6 +6186,10 @@ func _add_trakai_curtain_roofs(elements: Array) -> void:
 		if length < 3.0:
 			continue
 		var mid := (s + e) * 0.5
+		# Skip the West Foreburg Curtain because the West Casemate Wing already
+		# integrates directly with it as one continuous pitched roof (no double ridge).
+		if mid.x < -20.0 and mid.y > -2.0 and mid.y < 30.0:
+			continue
 		var base_y := maxf(float(el.get("start_y", 1.8)), float(el.get("end_y", 1.8)))
 		var roof := PrismMesh.new()
 		roof.size = Vector3(2.9, 1.35, length + 0.4)

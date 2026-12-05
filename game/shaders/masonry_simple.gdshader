@@ -159,12 +159,35 @@ void fragment() {
 		// Poly Haven `castle_brick_02_red` above, and `clay_roof_tiles_02` on
 		// sloped Range roofs (Ducal Palace wings & Foreburg casemates).
 		vec2 brick_uv = uv * 1.45;
-		// Direct hardware-mipmapped sampling avoids stochastic-cell dark-mortar
-		// band seams on large flat Donjon and Ducal Palace brick facades.
-		vec3 brick_alb = texture(brick_albedo_tex, brick_uv).rgb;
-		vec3 brick_nrm = texture(brick_normal_tex, brick_uv).rgb * 2.0 - 1.0;
-		float brick_rgh = texture(brick_roughness_tex, brick_uv).r;
-		float brick_ao = texture(brick_ao_tex, brick_uv).r;
+		// Smooth dual-tap offset blend (no mirroring or hard cell seams) breaks
+		// up repeating brick grid patterns across tall flat Donjon & Palace walls.
+		float brick_mix = smoothstep(
+			0.22,
+			0.78,
+			vnoise(v_world_pos.xz * 0.14 + vec2(v_world_pos.y * 0.16, 4.3)) * 0.65
+			+ vnoise(v_world_pos.xz * 0.34 + vec2(-v_world_pos.y * 0.28, 9.1)) * 0.35
+		);
+		vec2 brick_uv2 = brick_uv + vec2(0.53, 0.37);
+		vec3 brick_alb = mix(
+			texture(brick_albedo_tex, brick_uv).rgb,
+			texture(brick_albedo_tex, brick_uv2).rgb,
+			brick_mix
+		);
+		vec3 brick_nrm = normalize(mix(
+			texture(brick_normal_tex, brick_uv).rgb * 2.0 - 1.0,
+			texture(brick_normal_tex, brick_uv2).rgb * 2.0 - 1.0,
+			brick_mix
+		));
+		float brick_rgh = mix(
+			texture(brick_roughness_tex, brick_uv).r,
+			texture(brick_roughness_tex, brick_uv2).r,
+			brick_mix
+		);
+		float brick_ao = mix(
+			texture(brick_ao_tex, brick_uv).r,
+			texture(brick_ao_tex, brick_uv2).r,
+			brick_mix
+		);
 
 		float seam_noise = (vnoise(v_world_pos.xz * 0.24 + vec2(3.7, 9.1)) - 0.5) * 1.9
 			+ (vnoise(v_world_pos.xz * 0.85) - 0.5) * 0.65;
@@ -182,16 +205,35 @@ void fragment() {
 		float clinker = vnoise(v_world_pos.xz * 0.45 + vec2(v_world_pos.y * 0.35, 2.1));
 		gothic_brick *= mix(0.94, 1.06, clinker);
 
-		// Sloped clay-tile roofs on keep-core Range meshes (Ducal Palace & casemates).
+		// Sloped clay-tile roofs on keep-core Range meshes (Ducal Palace & casemates)
+		// with smooth dual-tap breakup so long roof slopes never show repeating grids.
 		float roof_slope = smoothstep(0.32, 0.52, wn.y) * smoothstep(6.2, 7.6, v_world_pos.y);
 		if (roof_slope > 0.01) {
 			vec3 r_horiz = normalize(vec3(-wn.z, 0.0, wn.x) + vec3(1e-5, 0.0, 0.0));
 			float r_sin = max(sqrt(max(1.0 - wn.y * wn.y, 0.0)), 0.35);
-			vec2 r_uv = vec2(dot(v_world_pos.xz, r_horiz.xz), -v_world_pos.y / r_sin) * 0.46;
-			vec3 r_alb = texture(roof_tile_albedo_tex, r_uv).rgb * vec3(1.06, 0.86, 0.72);
-			vec3 r_nrm = texture(roof_tile_normal_tex, r_uv).rgb * 2.0 - 1.0;
-			float r_rgh = texture(roof_tile_roughness_tex, r_uv).r;
-			float r_ao = texture(roof_tile_ao_tex, r_uv).r;
+			vec2 r_uv = vec2(dot(v_world_pos.xz, r_horiz.xz), -v_world_pos.y / r_sin) * 0.44;
+			float r_mix = smoothstep(0.25, 0.75, vnoise(v_world_pos.xz * 0.16 + vec2(5.1, 2.9)));
+			vec2 r_uv2 = r_uv + vec2(0.47, 0.31);
+			vec3 r_alb = mix(
+				texture(roof_tile_albedo_tex, r_uv).rgb,
+				texture(roof_tile_albedo_tex, r_uv2).rgb,
+				r_mix
+			) * vec3(1.04, 0.84, 0.70);
+			vec3 r_nrm = normalize(mix(
+				texture(roof_tile_normal_tex, r_uv).rgb * 2.0 - 1.0,
+				texture(roof_tile_normal_tex, r_uv2).rgb * 2.0 - 1.0,
+				r_mix
+			));
+			float r_rgh = mix(
+				texture(roof_tile_roughness_tex, r_uv).r,
+				texture(roof_tile_roughness_tex, r_uv2).r,
+				r_mix
+			);
+			float r_ao = mix(
+				texture(roof_tile_ao_tex, r_uv).r,
+				texture(roof_tile_ao_tex, r_uv2).r,
+				r_mix
+			);
 			gothic_brick = mix(gothic_brick, r_alb, roof_slope);
 			brick_nrm = normalize(mix(brick_nrm, r_nrm, roof_slope));
 			brick_rgh = mix(brick_rgh, r_rgh, roof_slope);

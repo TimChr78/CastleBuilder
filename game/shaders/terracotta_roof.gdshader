@@ -3,19 +3,20 @@ render_mode blend_mix, depth_draw_opaque, cull_disabled, diffuse_burley, specula
 
 // Trakai Island Castle CC0 PBR terracotta clay-tile roof shader.
 // Samples Poly Haven's photogrammetry-scanned `clay_roof_tiles_02` (albedo,
-// normal, roughness, AO) with distortion-free object-space UVs (clean radial
-// wrap on conical towers, straight eaves-aligned projection on hipped/gabled
-// roofs) and an orthonormal world-space tangent basis.
+// normal, roughness, AO, height) with seamless UVs, screen-space cotangent
+// normal basis, and close-range parallax height relief for crisp 3D tile steps.
 
 uniform sampler2D albedo_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D roughness_tex : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D ao_tex : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D height_tex : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
 
 uniform vec3 tile_tint : source_color = vec3(1.04, 0.84, 0.70);
 uniform float tile_scale : hint_range(0.1, 2.0) = 0.44;
-uniform float normal_strength : hint_range(0.0, 3.0) = 1.35;
-uniform float ao_strength : hint_range(0.0, 1.0) = 0.70;
+uniform float normal_strength : hint_range(0.0, 3.0) = 1.95;
+uniform float parallax_depth : hint_range(0.0, 0.08) = 0.030;
+uniform float ao_strength : hint_range(0.0, 1.0) = 0.78;
 uniform bool radial_cone = false;
 
 varying vec3 v_world_pos;
@@ -47,14 +48,11 @@ void vertex() {
 
 void fragment() {
 	vec3 wn = normalize(v_world_normal);
-	vec3 t_world = normalize(vec3(-wn.z, 0.0, wn.x) + vec3(1e-5, 0.0, 0.0));
-	vec3 b_world = normalize(cross(wn, t_world));
 
 	vec2 uv;
 	if (radial_cone) {
-		// Use the lathed cone mesh's native polar UV — crisp horizontal clay
-		// tile courses wrapping cleanly around the cone with zero branch seam.
-		uv = vec2(UV.x * 7.5, UV.y * 4.5);
+		// Continuous single-ring cone UV at calm pantile density (zero moire).
+		uv = vec2(UV.x * 5.5, UV.y * 3.8);
 	} else {
 		float sin_slope = max(sqrt(max(1.0 - wn.y * wn.y, 0.0)), 0.35);
 		float v_coord = (-v_local_pos.y / sin_slope) * tile_scale;
@@ -62,27 +60,72 @@ void fragment() {
 		uv = vec2(u_coord, v_coord);
 	}
 
-	vec3 alb = texture(albedo_tex, uv).rgb;
-	vec3 ts_nrm = texture(normal_tex, uv).rgb * 2.0 - 1.0;
-	float rgh = texture(roughness_tex, uv).r;
-	float tex_ao = texture(ao_tex, uv).r;
+	// Screen-space cotangent frame aligned strictly to UV derivatives.
+	vec3 dp1 = dFdx(v_world_pos);
+	vec3 dp2 = dFdy(v_world_pos);
+	vec2 duv1 = dFdx(uv);
+	vec2 duv2 = dFdy(uv);
+	vec3 dp2perp = cross(dp2, wn);
+	vec3 dp1perp = cross(wn, dp1);
+	vec3 t_raw = dp2perp * duv1.x + dp1perp * duv2.x;
+	vec3 b_raw = dp2perp * duv1.y + dp1perp * duv2.y;
+	float invmax = inversesqrt(max(dot(t_raw, t_raw), dot(b_raw, b_raw)) + 1e-8);
+	vec3 t_world = normalize(t_raw * invmax);
+	vec3 b_world = normalize(b_raw * invmax);
 
-	ts_nrm.xy *= normal_strength;
+	vec3 view_world = CAMERA_POSITION_WORLD - v_world_pos;
+	float cam_dist = length(view_world);
+	// Distance-fade normal/parallax relief so mid & far cones stay silky smooth
+	// with ZERO high-frequency pantile moire while close-ups stay crisp 3D.
+	float detail_fade = 1.0 - smoothstep(16.0, 52.0, cam_dist);
+	if (cam_dist < 24.0 && parallax_depth > 0.0001) {
+		vec3 vd = view_world / max(cam_dist, 0.001);
+		float ndotv = max(dot(vd, wn), 0.25);
+		vec2 p_dir = vec2(dot(vd, t_world), dot(vd, b_world)) / ndotv;
+		float fade = 1.0 - smoothstep(10.0, 24.0, cam_dist);
+		float h = texture(height_tex, uv).r;
+		uv -= p_dir * ((1.0 - h) * parallax_depth * fade);
+	}
+
+	// Smooth dual-tap breakup on non-cone roofs to eliminate repeating tile patches.
+	vec3 alb;
+	vec3 ts_nrm;
+	float rgh;
+	float tex_ao;
+	if (!radial_cone) {
+		float tile_mix = smoothstep(0.25, 0.75, vnoise(v_world_pos.xz * 0.16 + vec2(3.7, 7.1)));
+		vec2 uv2 = uv + vec2(0.47, 0.31);
+		alb = mix(texture(albedo_tex, uv).rgb, texture(albedo_tex, uv2).rgb, tile_mix);
+		ts_nrm = normalize(mix(
+			texture(normal_tex, uv).rgb * 2.0 - 1.0,
+			texture(normal_tex, uv2).rgb * 2.0 - 1.0,
+			tile_mix
+		));
+		rgh = mix(texture(roughness_tex, uv).r, texture(roughness_tex, uv2).r, tile_mix);
+		tex_ao = mix(texture(ao_tex, uv).r, texture(ao_tex, uv2).r, tile_mix);
+	} else {
+		alb = texture(albedo_tex, uv).rgb;
+		ts_nrm = texture(normal_tex, uv).rgb * 2.0 - 1.0;
+		rgh = texture(roughness_tex, uv).r;
+		tex_ao = texture(ao_tex, uv).r;
+	}
+
+	ts_nrm.xy *= mix(0.28, normal_strength, detail_fade);
 	ts_nrm = normalize(ts_nrm);
 	vec3 world_nrm = normalize(t_world * ts_nrm.x + b_world * ts_nrm.y + wn * ts_nrm.z);
 	NORMAL = normalize((VIEW_MATRIX * vec4(world_nrm, 0.0)).xyz);
 
 	// Warm weathered Lithuanian terracotta grading + subtle macro weathering.
 	alb *= tile_tint;
-	float macro = vnoise(v_world_pos.xz * 0.16 + vec2(v_world_pos.y * 0.14, 3.1));
-	alb *= mix(0.88, 1.10, macro);
-	float soot = smoothstep(0.62, 0.90, vnoise(v_world_pos.xz * 0.36 + vec2(8.4, v_world_pos.y * 0.24)));
-	alb = mix(alb, alb * vec3(0.58, 0.54, 0.50), soot * 0.28);
+	float macro = vnoise(v_world_pos.xz * 0.14 + vec2(v_world_pos.y * 0.12, 3.1));
+	alb *= mix(0.90, 1.08, macro);
+	float soot = smoothstep(0.62, 0.90, vnoise(v_world_pos.xz * 0.32 + vec2(8.4, v_world_pos.y * 0.22)));
+	alb = mix(alb, alb * vec3(0.62, 0.58, 0.54), soot * 0.24);
 
 	ALBEDO = alb;
-	ROUGHNESS = clamp(rgh * 0.55 + 0.38, 0.54, 0.94);
+	ROUGHNESS = clamp(rgh * 0.45 + 0.48 + (1.0 - detail_fade) * 0.12, 0.58, 0.95);
 	METALLIC = 0.0;
-	SPECULAR = 0.34;
-	AO = mix(1.0, tex_ao, ao_strength);
-	AO_LIGHT_AFFECT = 0.62;
+	SPECULAR = 0.22;
+	AO = mix(1.0, tex_ao, ao_strength * mix(0.35, 1.0, detail_fade));
+	AO_LIGHT_AFFECT = 0.55;
 }

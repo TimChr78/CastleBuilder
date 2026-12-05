@@ -166,7 +166,7 @@ var _commission_was_visible := false
 # after every camera update so the orbit camera can never flatten them.
 var _site_shadow_max_distance := 105.0
 var _site_shadow_blur := 0.35
-var _site_shadow_normal_bias := 1.35
+var _site_shadow_normal_bias := 2.0
 var _site_shadow_split_1 := 0.06
 var _site_shadow_split_2 := 0.18
 var _site_shadow_split_3 := 0.42
@@ -403,12 +403,12 @@ func _apply_site_look(site_id: String) -> void:
 	# depth bias + 2.05 normal offset was tuned for the coarser 4096 map and now
 	# over-compensates: 1.35 clears the wall/merlon acne while staying tight
 	# enough that the Headland's sloped terrain no longer smears tree shadows.
-	var shadow_bias := 0.05
+	var shadow_bias := 0.06
 	# Every site starts on the tight 185 m citadel rig with the steep splits and
 	# a tight 0.28 blur; the wide Headland view overrides the span below.
 	_site_shadow_max_distance = 220.0
 	_site_shadow_blur = 0.24
-	_site_shadow_normal_bias = 0.75
+	_site_shadow_normal_bias = 2.0
 	_site_shadow_split_1 = 0.08
 	_site_shadow_split_2 = 0.22
 	_site_shadow_split_3 = 0.50
@@ -832,8 +832,8 @@ func _setup_sun() -> void:
 	_sun.directional_shadow_blend_splits = true
 	_sun.directional_shadow_max_distance = 220.0
 	_sun.directional_shadow_fade_start = 0.80
-	_sun.shadow_bias = 0.025
-	_sun.shadow_normal_bias = 0.75
+	_sun.shadow_bias = 0.06
+	_sun.shadow_normal_bias = 2.0
 	_sun.shadow_blur = 0.24
 	# A 25 m pancake keeps tall keeps inside the shadow ortho volume without
 	# widening the cascade and losing depth precision.
@@ -1356,8 +1356,8 @@ func _enforce_shadow_rig() -> void:
 		_sun.directional_shadow_split_3 = _site_shadow_split_3
 	if not is_equal_approx(_sun.directional_shadow_fade_start, 0.80):
 		_sun.directional_shadow_fade_start = 0.80
-	if not is_equal_approx(_sun.shadow_bias, 0.025):
-		_sun.shadow_bias = 0.025
+	if not is_equal_approx(_sun.shadow_bias, 0.06):
+		_sun.shadow_bias = 0.06
 	if not is_equal_approx(_sun.shadow_normal_bias, _site_shadow_normal_bias):
 		_sun.shadow_normal_bias = _site_shadow_normal_bias
 	if not is_equal_approx(_sun.shadow_blur, _site_shadow_blur):
@@ -2583,6 +2583,7 @@ func _apply_scene(
 		# the stone walkways pick up real coursed-stone relief before rebuilding.
 		if _castle_life.has_method("set_textures"):
 			_castle_life.call("set_textures", _procedural_textures)
+		_castle_life.set("_shared_masonry_material", _masonry_material)
 		_castle_life.call(
 			"rebuild",
 			element_array,

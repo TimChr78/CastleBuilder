@@ -17,9 +17,9 @@
 shader_type spatial;
 render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
 
-// Gentle breeze. Set to 0.0 for reduced-motion captures.
-uniform float wind_strength : hint_range(0.0, 1.0) = 0.08;
-uniform float wind_speed : hint_range(0.0, 5.0) = 1.6;
+// Gentle breeze (damped with distance so TAA never shimmers on sub-pixel blades).
+uniform float wind_strength : hint_range(0.0, 1.0) = 0.025;
+uniform float wind_speed : hint_range(0.0, 5.0) = 0.9;
 // Smooth distance shrink: fully grown near, invisible past fade_far. The band
 // starts where the terrain turf LOD takes over, so blades dissolve into the
 // ground shader instead of popping out of the scatter radius.
@@ -265,9 +265,9 @@ void fragment() {
 
 	ALBEDO = clamp(albedo, vec3(0.0), vec3(1.0));
 
-	// Matte, drier roots and slightly waxy sunlit tips; snow roughens it again.
-	ROUGHNESS = mix(mix(0.88, 0.62, t), 0.88, snow_cover);
-	SPECULAR = 0.22;
+	// Matte, drier grass blades prevent high-frequency specular TAA shimmering.
+	ROUGHNESS = mix(mix(0.94, 0.82, t), 0.90, snow_cover);
+	SPECULAR = 0.10;
 	METALLIC = 0.0;
 
 	// Subtle sunlit translucency through upper blade tips only.
