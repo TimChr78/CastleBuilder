@@ -301,10 +301,10 @@ void fragment() {
 				s_mix
 			);
 			float s_luma = dot(s_alb, vec3(0.299, 0.587, 0.114));
-			s_alb = mix(s_alb, vec3(s_luma), 0.35) * vec3(0.46, 0.52, 0.58);
+			s_alb = mix(s_alb, vec3(s_luma), 0.35) * vec3(0.22, 0.26, 0.33);
 			// Subtle green Nordic moss patina along weathered slate overlaps.
 			float s_moss = smoothstep(0.56, 0.82, vnoise(v_world_pos.xz * 0.28 + vec2(7.1, 3.3)));
-			s_alb = mix(s_alb, vec3(0.11, 0.15, 0.07), s_moss * 0.38 * (1.0 - snow_cover * 0.85));
+			s_alb = mix(s_alb, vec3(0.11, 0.15, 0.07), s_moss * 0.22 * (1.0 - snow_cover * 0.85));
 			if (snow_cover > 0.01) {
 				float s_sn = vnoise(v_world_pos.xz * 0.32 + vec2(6.1, 2.7)) * 0.65
 					+ vnoise(v_world_pos.xz * 1.05 + vec2(13.4, 5.2)) * 0.35;
@@ -373,8 +373,11 @@ void fragment() {
 	// and calm matte brick at aerial distance so walls never sparkle into grain.
 	float base_rgh = clamp(rgh * 0.38 + 0.62 + (1.0 - tex_ao) * 0.16, 0.64, 0.98);
 	ROUGHNESS = dual_brick_mode ? clamp(mix(0.88, base_rgh, detail_fade), 0.72, 0.98) : base_rgh;
+	float slate_gloss = slate_roof_mask * (1.0 - snow_cover * 0.9);
+	// Split slate is dense and smooth: glossier than the rough granite walls.
+	ROUGHNESS = mix(ROUGHNESS, clamp(base_rgh * 0.55 - 0.02, 0.38, 0.60), slate_gloss);
 	METALLIC = 0.0;
-	SPECULAR = dual_brick_mode ? mix(0.18, 0.28, detail_fade) : 0.42;
+	SPECULAR = mix(dual_brick_mode ? mix(0.18, 0.28, detail_fade) : 0.42, 0.20, slate_gloss);
 	AO = mix(1.0, mix(1.0, tex_ao, mix(0.35, 1.0, detail_fade)) * v_ao, ao_strength);
 	AO_LIGHT_AFFECT = 0.62;
 }
