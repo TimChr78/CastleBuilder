@@ -21,6 +21,10 @@ uniform sampler2D roof_tile_albedo_tex : source_color, filter_linear_mipmap_anis
 uniform sampler2D roof_tile_normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D roof_tile_roughness_tex : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D roof_tile_ao_tex : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D slate_roof_albedo_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D slate_roof_normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D slate_roof_roughness_tex : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D slate_roof_ao_tex : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform float brick_transition_y = 6.2;
 
 uniform vec3 stone_tint : source_color = vec3(0.72, 0.76, 0.82);
@@ -155,6 +159,7 @@ void fragment() {
 	float tex_ao = sample_notile(ao_tex, uv, ddx, ddy).r;
 
 	float dual_brick_mask_out = 0.0;
+	float slate_roof_mask = 0.0;
 	if (dual_brick_mode) {
 		// Trakai Island Castle dual-zone CC0 PBR Baltic Brick Gothic masonry:
 		// glacial fieldstone rubble below ~6.2 m transitioning crisply into
@@ -279,6 +284,54 @@ void fragment() {
 		rgh = mix(rgh, brick_rgh, brick_mask);
 		tex_ao = mix(tex_ao, brick_ao, brick_mask);
 		dual_brick_mask_out = brick_mask;
+	} else {
+		// Bohus & Nordic/Welsh inner courtyard Range roofs: pitched roof slopes
+		// (wn.y in ~0.42..0.88, excluding flat horizontal wall-walks & battered
+		// walls) use CC0 weathered dark Nordic roof slates instead of wall stone.
+		float s_slope = smoothstep(0.36, 0.50, wn.y) * (1.0 - smoothstep(0.86, 0.95, wn.y));
+		if (s_slope > 0.01) {
+			vec3 s_horiz = normalize(vec3(-wn.z, 0.0, wn.x) + vec3(1e-5, 0.0, 0.0));
+			float s_sin = max(sqrt(max(1.0 - wn.y * wn.y, 0.0)), 0.35);
+			vec2 s_uv = vec2(dot(v_world_pos.xz, s_horiz.xz), -v_world_pos.y / s_sin) * 0.46;
+			float s_mix = smoothstep(0.25, 0.75, vnoise(v_world_pos.xz * 0.18 + vec2(4.2, 6.9)));
+			vec2 s_uv2 = s_uv + vec2(0.49, 0.33);
+			vec3 s_alb = mix(
+				texture(slate_roof_albedo_tex, s_uv).rgb,
+				texture(slate_roof_albedo_tex, s_uv2).rgb,
+				s_mix
+			);
+			float s_luma = dot(s_alb, vec3(0.299, 0.587, 0.114));
+			s_alb = mix(s_alb, vec3(s_luma), 0.35) * vec3(0.46, 0.52, 0.58);
+			// Subtle green Nordic moss patina along weathered slate overlaps.
+			float s_moss = smoothstep(0.56, 0.82, vnoise(v_world_pos.xz * 0.28 + vec2(7.1, 3.3)));
+			s_alb = mix(s_alb, vec3(0.11, 0.15, 0.07), s_moss * 0.38 * (1.0 - snow_cover * 0.85));
+			if (snow_cover > 0.01) {
+				float s_sn = vnoise(v_world_pos.xz * 0.32 + vec2(6.1, 2.7)) * 0.65
+					+ vnoise(v_world_pos.xz * 1.05 + vec2(13.4, 5.2)) * 0.35;
+				float s_snow_mask = smoothstep(0.24, 0.66, s_sn * 0.75 + wn.y * 0.55) * snow_cover;
+				s_alb = mix(s_alb, mix(vec3(0.86, 0.91, 0.97), vec3(0.95, 0.97, 1.00), s_sn), s_snow_mask * 0.88);
+			}
+			vec3 s_nrm = normalize(mix(
+				texture(slate_roof_normal_tex, s_uv).rgb * 2.0 - 1.0,
+				texture(slate_roof_normal_tex, s_uv2).rgb * 2.0 - 1.0,
+				s_mix
+			));
+			float s_rgh = mix(
+				texture(slate_roof_roughness_tex, s_uv).r,
+				texture(slate_roof_roughness_tex, s_uv2).r,
+				s_mix
+			);
+			float s_ao = mix(
+				texture(slate_roof_ao_tex, s_uv).r,
+				texture(slate_roof_ao_tex, s_uv2).r,
+				s_mix
+			);
+			alb = mix(alb, s_alb, s_slope);
+			ts_nrm = normalize(mix(ts_nrm, s_nrm, s_slope));
+			rgh = mix(rgh, s_rgh, s_slope);
+			tex_ao = mix(tex_ao, s_ao, s_slope);
+			slate_roof_mask = s_slope;
+		}
 	}
 
 	// Transform tangent-space normal into world space, then Godot view space.
@@ -292,11 +345,12 @@ void fragment() {
 	vec3 world_nrm = normalize(t_world * ts_nrm.x + b_world * ts_nrm.y + wn * ts_nrm.z);
 	NORMAL = normalize((VIEW_MATRIX * vec4(world_nrm, 0.0)).xyz);
 
-	// Cool weathered Nordic slate grading (skipped in dual_brick_mode where
-	// fieldstone and Baltic Gothic brick carry their own calibrated tones).
+	// Cool weathered Nordic slate grading (skipped in dual_brick_mode and on
+	// slate_roof_mask where the roofs carry their own calibrated slate tone).
 	if (!dual_brick_mode) {
 		float luma = dot(alb, vec3(0.299, 0.587, 0.114));
-		alb = mix(alb, vec3(luma), desaturate) * stone_tint;
+		vec3 graded_stone = mix(alb, vec3(luma), desaturate) * stone_tint;
+		alb = mix(graded_stone, alb, slate_roof_mask);
 	}
 
 	// Large-scale world-space weathering patches (6..16 m).

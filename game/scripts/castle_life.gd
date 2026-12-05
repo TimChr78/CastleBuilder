@@ -1203,10 +1203,15 @@ func _add_konsten_basin(terrain_mesh: ArrayMesh = null) -> void:
 	# stone — never a bright flat blue glass slab flush with the wall top.
 	var water_material := ShaderMaterial.new()
 	water_material.shader = WATER_SHADER
-	water_material.set_shader_parameter("shallow_color", Color(0.06, 0.18, 0.23))
-	water_material.set_shader_parameter("deep_color", Color(0.03, 0.09, 0.14))
-	water_material.set_shader_parameter("ripple_strength", 0.34)
-	water_material.set_shader_parameter("secondary_ripple_strength", 0.22)
+	# Use the dielectric sky-reflection split (`trakai_lake`) so even sunken
+	# inside the shadowed granite coping walls, Konsten reads as clear, deep
+	# Nordic slate-blue rainwater reflecting the sky instead of a black void.
+	water_material.set_shader_parameter("trakai_lake", true)
+	water_material.set_shader_parameter("summer_water", true)
+	water_material.set_shader_parameter("shallow_color", Color(0.12, 0.28, 0.36))
+	water_material.set_shader_parameter("deep_color", Color(0.05, 0.14, 0.22))
+	water_material.set_shader_parameter("ripple_strength", 0.28)
+	water_material.set_shader_parameter("secondary_ripple_strength", 0.16)
 	water_material.set_shader_parameter("ripple_scale", 0.26)
 	water_material.set_shader_parameter("ripple_speed", 0.28)
 	# Lively sun glints on the basin surface, matching the river's sparkle so
@@ -1218,7 +1223,7 @@ func _add_konsten_basin(terrain_mesh: ArrayMesh = null) -> void:
 	# Tight shore foam band: a stone cistern has a thin lapping line at the
 	# coping, not a foaming surf ring.
 	water_material.set_shader_parameter("foam_distance", 0.18)
-	water_material.set_shader_parameter("sky_color", Color(0.58, 0.68, 0.78))
+	water_material.set_shader_parameter("sky_color", Color(0.68, 0.78, 0.88))
 	# Partially translucent so the wet slate bed below reads through the water,
 	# while the surface still hides the basin interior as a dark void.
 	water_material.set_shader_parameter("min_alpha", 0.65)
@@ -3678,7 +3683,15 @@ func _add_window_assembly(
 
 	var is_embrasure := bool(kit.get("embrasure", false))
 	var glass: Material = _window_lit_material if lit else _window_dark_material
-	var surround: Material = _coping_material if is_embrasure else (_timber_material if _style_id == "nordic_granite" else _limestone_material)
+	_ensure_bohus_coping_material()
+	var stone_surround: Material = (
+		_bohus_coping_material if _bohus_coping_material != null else _coping_material
+	)
+	var surround: Material = (
+		stone_surround
+		if (is_embrasure or _style_id == "nordic_granite")
+		else _limestone_material
+	)
 	if surround == null:
 		surround = _coping_material
 	if surround == null:
@@ -3731,11 +3744,15 @@ func _add_window_assembly(
 			root, kit["cross"], _timber_dark_material, Vector3(0.0, 0.0, 0.055), "Mullions", false
 		)
 	if shutters:
+		_ensure_trakai_materials()
+		var shutter_mat: Material = (
+			_trakai_wood_material if _trakai_wood_material != null else _timber_material
+		)
 		for side in [-1.0, 1.0]:
 			var panel := _add_mesh_instance(
 				root,
 				kit["shutter"],
-				_timber_material,
+				shutter_mat,
 				Vector3(side * 0.56, 0.0, 0.07),
 				"Shutter",
 				true
@@ -3765,18 +3782,12 @@ func _build_window_frame_mesh() -> ArrayMesh:
 	_append_box(st, Vector3(0.315, 0.0, -0.09), Vector3(0.05, 1.20, 0.30))
 	_append_box(st, Vector3(0.0, 0.58, -0.09), Vector3(0.68, 0.05, 0.30))
 	_append_box(st, Vector3(0.0, -0.58, -0.09), Vector3(0.68, 0.05, 0.30))
-	# Semicircular arch of five dressed voussoirs over the pane head (-0.24..+0.08).
-	for i in range(5):
-		var a := PI * float(i) / 4.0
-		_append_box(
-			st,
-			Vector3(cos(a) * 0.40, 0.55 + sin(a) * 0.36, -0.08),
-			Vector3(0.22, 0.20, 0.32),
-			a - PI * 0.5
-		)
-	# Projecting lintel hood above the arch: 0.14 m proud, 0.38 m deep.
-	_append_box(st, Vector3(0.0, 1.04, -0.05), Vector3(1.00, 0.16, 0.38))
-	_append_box(st, Vector3(0.0, 1.135, -0.08), Vector3(0.90, 0.04, 0.30))
+	# Solid dressed-stone lintel architrave directly above the jambs (clean
+	# continuous Nordic/Renaissance stone lintel — no floating rotated cubes).
+	_append_box(st, Vector3(0.0, 0.72, -0.07), Vector3(0.94, 0.22, 0.34))
+	# Projecting stone drip hood & cornice cap above the lintel.
+	_append_box(st, Vector3(0.0, 0.87, -0.04), Vector3(1.04, 0.10, 0.40))
+	_append_box(st, Vector3(0.0, 0.94, -0.07), Vector3(0.96, 0.05, 0.34))
 	st.generate_tangents()
 	return st.commit()
 

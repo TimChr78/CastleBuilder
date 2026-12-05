@@ -315,6 +315,11 @@ func _make_standard_masonry_material() -> ShaderMaterial:
 	mat.set_shader_parameter("roof_tile_normal_tex", _load_pbr_texture(tile_dir + "normal.png"))
 	mat.set_shader_parameter("roof_tile_roughness_tex", _load_pbr_texture(tile_dir + "roughness.png"))
 	mat.set_shader_parameter("roof_tile_ao_tex", _load_pbr_texture(tile_dir + "ao.png"))
+	var slate_dir := "res://assets/textures/pbr/cc0_roof_slates_03/"
+	mat.set_shader_parameter("slate_roof_albedo_tex", _load_pbr_texture(slate_dir + "albedo.jpg"))
+	mat.set_shader_parameter("slate_roof_normal_tex", _load_pbr_texture(slate_dir + "normal.png"))
+	mat.set_shader_parameter("slate_roof_roughness_tex", _load_pbr_texture(slate_dir + "roughness.png"))
+	mat.set_shader_parameter("slate_roof_ao_tex", _load_pbr_texture(slate_dir + "ao.png"))
 	mat.set_shader_parameter("brick_transition_y", 6.2)
 	mat.set_shader_parameter("stone_tint", Color(0.64, 0.70, 0.78))
 	mat.set_shader_parameter("desaturate", 0.34)
