@@ -635,23 +635,28 @@ void fragment() {
 			prev_v = sample_v;
 		}
 	}
-	sky_refl = mix(sky_refl, ssr_col * 0.92, ssr_hit * 0.88 * (1.0 - ice_mask));
+	// Darken SSR reflections of the crag/fortress on Bohus summer river so
+	// shadowed water under the island reads as deep near-black reflective ink,
+	// while open-sky water (no SSR hit) reflects crisp silver-blue Nordic sky.
+	float ssr_gain = summer_river ? 0.58 : 0.92;
+	sky_refl = mix(sky_refl, ssr_col * ssr_gain, ssr_hit * 0.92 * (1.0 - ice_mask));
 	if (bohus_river) {
-		float river_bank = smoothstep(0.0, 6.4, d_noisy);
-		sky_refl *= mix(0.26, 1.0, river_bank);
+		float river_bank = smoothstep(0.0, 8.5, d_noisy);
+		sky_refl *= mix(0.14, 1.0, river_bank);
 	}
 	if (summer_river) {
+		float open_sky_mask = 1.0 - ssr_hit * 0.85;
 		float reflection_luma = dot(sky_refl, vec3(0.2126, 0.7152, 0.0722));
-		sky_refl = mix(sky_refl, reflection_luma * vec3(0.90, 1.00, 1.09), 0.30);
+		sky_refl = mix(sky_refl, reflection_luma * vec3(0.88, 1.02, 1.16), 0.36);
+		sky_refl *= mix(0.86, 1.24, open_sky_mask * smoothstep(0.12, 0.68, fres));
 	}
 
-	// Deep teal troughs survive at steep view angles because Fresnel is tiny
-	// there; grazing pixels become a bright sky/cloud mirror.
-	// Phase 39A: a confirmed SSR hit pulls the reflection mix up toward a true
-	// mirror, so the inverted castle, copper domes, cliffs and sunlit trees read
-	// unmistakably in the dark Nordic river instead of a faint tint.
-	float refl_mix = mix(fres, max(fres, mix(0.46, 0.32, summer_lake)), ssr_hit * (1.0 - ice_mask));
-	vec3 col = mix(water, sky_refl, refl_mix);
+	// Deep dark troughs survive at steep view angles and on back-sloped ripple
+	// faces; grazing wave facets flash crisp sky/cloud mirror reflections.
+	float facet_tilt = clamp(1.0 - max(dot(n, view_dir), 0.0), 0.0, 1.0);
+	float wave_fres = clamp(mix(fres, pow(facet_tilt, 3.6), 0.42), 0.0, 1.0);
+	float refl_mix = mix(wave_fres, max(wave_fres, mix(0.54, 0.36, summer_lake)), ssr_hit * (1.0 - ice_mask));
+	vec3 col = mix(water * (summer_river ? 0.45 : 1.0), sky_refl, refl_mix);
 
 	// Keep the Winter body dark while retaining grazing sky and scene reflections.
 	vec3 winter_base = vec3(0.014, 0.026, 0.048);
@@ -681,20 +686,12 @@ void fragment() {
 	col += crest_tint * (crest * sun_face * (1.0 - fres) * 0.20);
 	vec3 halfway = normalize(sun + view_dir);
 	float glint = pow(max(dot(n, halfway), 0.0), sun_glint_power);
+	float sharp_sparkle = pow(max(dot(n, halfway), 0.0), 140.0) * 0.52;
 	float sparkle = 0.60 + 0.35 * smoothstep(-0.15, 0.65, s0);
-	glint *= sun_glint_strength * sparkle * (0.35 + 0.65 * fres);
-	// Hard-clamp the specular streak: the east river arm was blowing out to a
-	// chrome-white band in Plan view. 0.22 keeps a calm painterly sparkle with
-	// no diagonal rain-like glare streaks.
-	// Phase 37A: the chrome-streak clamp is lifted slightly (0.22 -> 0.30) for a
-	// richer golden sparkle on the open coastal sea, still short of the old
-	// blow-out that turned the east river arm into a white band.
-	glint = clamp(glint, 0.0, 0.30);
-	// Phase 42B: overhead views keep ~28% of the glint instead of nearly zero,
-	// so Plan Summer's river shows scattered bright micro-glints on the
-	// wind-rippled surface. The 0.30 clamp still prevents any chrome streak.
+	glint = glint * sun_glint_strength * sparkle * (0.35 + 0.65 * fres) + sharp_sparkle * (0.40 + 0.60 * fres);
+	glint = clamp(glint, 0.0, 0.48);
 	float top_down = smoothstep(0.28, 0.68, abs(view_dir.y));
-	glint *= (1.0 - top_down * 0.72);
+	glint *= (1.0 - top_down * 0.62);
 	col += sun_color.rgb * glint;
 
 	// Thin, broken shoreline foam. The band is narrow and heavily masked by the
@@ -787,13 +784,13 @@ void fragment() {
 	// reflection reads as crisp dark mirror water at every distance. The old
 	// 0.20..0.36 body plus the near-0.85 overhead push was turning the near river
 	// into a pale diffuse periwinkle sheet under direct sun.
-	ROUGHNESS = mix(0.03, 0.08, depth_t);
-	ROUGHNESS = mix(ROUGHNESS, 0.03, clamp(glint, 0.0, 0.70));
-	ROUGHNESS = mix(ROUGHNESS, mix(0.04, 0.13, wind_mod), open_water * 0.90);
-	ROUGHNESS = mix(ROUGHNESS, 0.14, top_down * 0.30);
+	ROUGHNESS = mix(0.02, 0.06, depth_t);
+	ROUGHNESS = mix(ROUGHNESS, 0.02, clamp(glint, 0.0, 0.70));
+	ROUGHNESS = mix(ROUGHNESS, mix(0.03, 0.09, wind_mod), open_water * 0.90);
+	ROUGHNESS = mix(ROUGHNESS, 0.12, top_down * 0.30);
 	ROUGHNESS = mix(ROUGHNESS, 0.06, winter_factor);
 	ROUGHNESS = mix(ROUGHNESS, bohus_river ? 0.46 : mix(0.78, 0.62, brash_share), ice_mask);
-	SPECULAR = mix(0.58, 0.24, top_down);
+	SPECULAR = mix(0.68, 0.30, top_down);
 	SPECULAR = mix(SPECULAR, mix(0.14, 0.25, brash_share), ice_mask);
 	METALLIC = 0.0;
 	ALPHA = clamp(mix(mix(0.78, 0.92, summer_lake), 1.0, smoothstep(0.0, 0.35, max(depth_t, fres * 0.50))) + foam * 0.12, 0.0, 1.0);
