@@ -153,10 +153,11 @@ void fragment() {
 	float rgh = sample_notile(roughness_tex, uv, ddx, ddy).r;
 	float tex_ao = sample_notile(ao_tex, uv, ddx, ddy).r;
 
+	float dual_brick_mask_out = 0.0;
 	if (dual_brick_mode) {
 		// Trakai Island Castle dual-zone CC0 PBR Baltic Brick Gothic masonry:
-		// glacial fieldstone rubble below ~6.2 m transitioning organically into
-		// Poly Haven `castle_brick_02_red` above, and `clay_roof_tiles_02` on
+		// glacial fieldstone rubble below ~6.2 m transitioning crisply into
+		// warm sunlit Baltic red brick above, and `clay_roof_tiles_02` on
 		// sloped Range roofs (Ducal Palace wings & Foreburg casemates).
 		vec2 brick_uv = uv * 1.45;
 		// Smooth dual-tap offset blend (no mirroring or hard cell seams) breaks
@@ -189,21 +190,38 @@ void fragment() {
 			brick_mix
 		);
 
-		float seam_noise = (vnoise(v_world_pos.xz * 0.24 + vec2(3.7, 9.1)) - 0.5) * 1.9
-			+ (vnoise(v_world_pos.xz * 0.85) - 0.5) * 0.65;
+		// South Gatehouse tower is red brick down to its low stone plinth;
+		// curtains and artillery towers carry tall glacial fieldstone bases.
+		float in_gatehouse = smoothstep(-6.8, -6.1, v_world_pos.x)
+			* (1.0 - smoothstep(2.1, 2.8, v_world_pos.x))
+			* smoothstep(26.2, 26.9, v_world_pos.z)
+			* (1.0 - smoothstep(35.1, 35.8, v_world_pos.z));
+		float local_trans_y = mix(brick_transition_y, 2.55, in_gatehouse);
+		float seam_noise = (vnoise(v_world_pos.xz * 0.26 + vec2(3.7, 9.1)) - 0.5) * 0.95
+			+ (vnoise(v_world_pos.xz * 0.90) - 0.5) * 0.35;
 		float brick_mask = smoothstep(
-			brick_transition_y - 0.45,
-			brick_transition_y + 0.55,
+			local_trans_y - 0.24,
+			local_trans_y + 0.28,
 			v_world_pos.y + seam_noise
 		);
 
-		// Warm grey-brown glacial moraine fieldstone on the lower walls.
+		// Crisp pale-grey/buff glacial moraine fieldstone boulders on the lower
+		// walls with high-contrast dark mortar crevices.
 		float stone_luma = dot(alb, vec3(0.299, 0.587, 0.114));
-		vec3 fieldstone = mix(alb, vec3(stone_luma), 0.28) * vec3(0.84, 0.78, 0.72);
-		// Authentic weathered red castle brick (Poly Haven CC0 scan).
-		vec3 gothic_brick = brick_alb * vec3(1.06, 0.88, 0.78);
-		float clinker = vnoise(v_world_pos.xz * 0.45 + vec2(v_world_pos.y * 0.35, 2.1));
+		vec3 fieldstone = mix(alb, vec3(stone_luma), 0.44) * vec3(1.26, 1.22, 1.15);
+		float boulder_contrast = mix(0.68, 1.16, smoothstep(0.18, 0.82, tex_ao));
+		fieldstone *= boulder_contrast;
+
+		// Bright, warm sunlit Baltic Brick Gothic terracotta-red brickwork
+		// (lifts dark scan shadows so brick glows warm orange-red instead of brown).
+		vec3 brick_lifted = pow(max(brick_alb, vec3(0.001)), vec3(0.82));
+		vec3 gothic_brick = brick_lifted * vec3(1.24, 0.92, 0.72);
+		float brick_luma = dot(gothic_brick, vec3(0.299, 0.587, 0.114));
+		gothic_brick = mix(vec3(brick_luma), gothic_brick, 1.14);
+		float clinker = vnoise(v_world_pos.xz * 0.38 + vec2(v_world_pos.y * 0.30, 2.1));
 		gothic_brick *= mix(0.94, 1.06, clinker);
+		// Keep brick AO gentle so mortar stays crisp without blackening the wall.
+		brick_ao = mix(0.76, 1.0, brick_ao);
 
 		// Sloped clay-tile roofs on keep-core Range meshes (Ducal Palace & casemates)
 		// with smooth dual-tap breakup so long roof slopes never show repeating grids.
@@ -245,6 +263,7 @@ void fragment() {
 		ts_nrm = normalize(mix(ts_nrm, brick_nrm, brick_mask));
 		rgh = mix(rgh, brick_rgh, brick_mask);
 		tex_ao = mix(tex_ao, brick_ao, brick_mask);
+		dual_brick_mask_out = brick_mask;
 	}
 
 	// Transform tangent-space normal into world space, then Godot view space.
@@ -268,9 +287,12 @@ void fragment() {
 	alb *= 1.0 + macro * (dual_brick_mode ? macro_variation * 0.42 : macro_variation);
 
 	// Subtle damp moss tucked into deep mortar joints and weathered pockets.
+	// In dual_brick_mode, confine moss to the damp lower fieldstone base so
+	// red Gothic brickwork stays clean and warm.
 	float moss_patch = smoothstep(0.42, 0.78, vnoise(v_world_pos.xz * 0.42 + vec2(v_world_pos.y * 0.28, 3.7)));
 	float joint_moss = smoothstep(0.32, 0.72, 1.0 - tex_ao) * moss_patch;
-	alb = mix(alb, vec3(0.055, 0.085, 0.035), joint_moss * 0.55);
+	float moss_weight = dual_brick_mode ? (1.0 - dual_brick_mask_out) * 0.28 : 0.55;
+	alb = mix(alb, vec3(0.055, 0.085, 0.035), joint_moss * moss_weight);
 
 	ALBEDO = alb;
 	// Dry mineral micro-sheen on protruding slate faces; dead matte in mortar.
