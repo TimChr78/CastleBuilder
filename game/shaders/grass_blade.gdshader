@@ -179,45 +179,44 @@ void fragment() {
 	float comm_a = fbm2(wp * 0.04 + vec2(11.3, 5.7));
 	float comm_b = fbm2(wp * 0.11 + vec2(3.1, 19.4));
 	float comm_c = fbm2(wp * 0.26 + vec2(27.7, 8.2));
-	// Grounded meadow ramp (~30% less saturated than the old lime ramp): dark
-	// earthy moss-litter root -> muted olive-meadow mid-blade -> warm sunlit
-	// dry-olive tip. Root blends straight into soil and litter.
+	// Grounded Nordic meadow ramp: dark earthy moss-litter root -> rich deep
+	// damp-meadow mid-blade -> soft olive-green tip (not neon yellow-lime).
 	vec3 albedo = mix(
-		vec3(0.06, 0.085, 0.035),
-		vec3(0.14, 0.21, 0.075),
+		vec3(0.045, 0.072, 0.030),
+		vec3(0.10, 0.17, 0.062),
 		smoothstep(0.0, 0.55, t)
 	);
-	albedo = mix(albedo, vec3(0.27, 0.33, 0.14), smoothstep(0.42, 1.0, t));
+	albedo = mix(albedo, vec3(0.18, 0.25, 0.10), smoothstep(0.42, 1.0, t));
 
 	// Restored lush 4-community wild coastal heath palette (Phase 44A/47):
 	// keeps broad drifts visible at distance while preserving deep emerald-moss
-	// hollows, russet-purple heather pockets, and rich per-blade golden stems.
+	// hollows, russet-purple heather pockets, and subtle per-blade golden stems.
 	comm_a = mix(0.5, comm_a, 1.0 - far_mix * 0.55);
 	comm_b = mix(0.5, comm_b, 1.0 - far_mix * 0.85);
 	comm_c = mix(0.5, comm_c, 1.0 - far_mix);
 	float heath_field = comm_a * 0.50 + comm_b * 0.32 + comm_c * 0.18;
 	// 1) Dry golden-straw / bentgrass drifts: sun-baked seed-head patches.
-	float straw_drift = smoothstep(0.42, 0.62, heath_field);
+	float straw_drift = smoothstep(0.44, 0.68, heath_field);
 	// 3) Deep damp emerald-moss hollows: the cool complement of the drifts.
-	float damp_hollow = 1.0 - smoothstep(0.42, 0.62, heath_field);
+	float damp_hollow = 1.0 - smoothstep(0.40, 0.62, heath_field);
 	// 2) Warm russet-purple heather & bracken pockets, driven by the mid and
 	// fine octaves so they cut through both the drifts and the hollows.
 	float russet_field = comm_b * 0.62 + comm_c * 0.38;
-	float russet_patch = smoothstep(0.42, 0.62, russet_field);
+	float russet_patch = smoothstep(0.45, 0.68, russet_field);
 
-	albedo = mix(albedo, vec3(0.38, 0.30, 0.13), straw_drift * 0.82);
-	albedo = mix(albedo, vec3(0.24, 0.14, 0.09), russet_patch * 0.70);
-	albedo = mix(albedo, vec3(0.09, 0.17, 0.06), damp_hollow * 0.62);
+	albedo = mix(albedo, vec3(0.28, 0.24, 0.11), straw_drift * 0.48);
+	albedo = mix(albedo, vec3(0.19, 0.12, 0.08), russet_patch * 0.45);
+	albedo = mix(albedo, vec3(0.07, 0.14, 0.05), damp_hollow * 0.65);
 
-	// 4) Per-blade dry stem / seed-head variation: ~25% of individual blades
+	// 4) Per-blade dry stem / seed-head variation: ~18% of individual blades
 	// shift toward warm straw-gold so close-up grass has rich blade-to-blade
-	// variety. Legacy meshes without custom data get a stable hash instead.
+	// variety without yellowing the whole lawn.
 	float hue = v_hue > 0.001 ? v_hue : hash12(floor(wp * 23.0));
-	float straw_blade = step(0.75, hue);
+	float straw_blade = step(0.82, hue);
 	albedo = mix(
 		albedo,
-		mix(vec3(0.30, 0.25, 0.12), vec3(0.42, 0.34, 0.16), smoothstep(0.15, 0.90, t)),
-		straw_blade * 0.85
+		mix(vec3(0.24, 0.21, 0.10), vec3(0.32, 0.28, 0.13), smoothstep(0.15, 0.90, t)),
+		straw_blade * 0.65
 	);
 
 	// Authored COLOR nudges the biome shade without flattening it. Only the

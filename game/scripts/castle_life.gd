@@ -2542,9 +2542,9 @@ func _hang_wall_banner(
 	_detail_nodes.append(root)
 
 	var bar := CylinderMesh.new()
-	bar.top_radius = 0.035
-	bar.bottom_radius = 0.035
-	bar.height = 1.16
+	bar.top_radius = 0.032
+	bar.bottom_radius = 0.032
+	bar.height = 1.06
 	bar.radial_segments = 6
 	bar.rings = 1
 	var bar_instance := _add_mesh_instance(
@@ -2553,32 +2553,101 @@ func _hang_wall_banner(
 	bar_instance.rotation.z = PI * 0.5
 	for side: float in [-1.0, 1.0]:
 		var finial := SphereMesh.new()
-		finial.radius = 0.055
-		finial.height = 0.11
+		finial.radius = 0.048
+		finial.height = 0.096
 		finial.radial_segments = 6
 		finial.rings = 3
 		_add_mesh_instance(
-			root, finial, _gold_material,
-			Vector3(side * 0.58, 0.04, 0.03), "Finial", false
+			root, finial, _iron_material,
+			Vector3(side * 0.53, 0.04, 0.03), "Finial", false
 		)
 
-	var cloth := _build_cloth(0.92, 1.72, primary, secondary, accent)
+	var cloth_mesh := _build_weathered_wall_banner_mesh(
+		0.88, 1.76, primary, secondary, accent, index
+	)
 	var cloth_instance := MeshInstance3D.new()
 	cloth_instance.name = "Cloth"
-	cloth_instance.mesh = cloth["mesh"]
+	cloth_instance.mesh = cloth_mesh
 	cloth_instance.material_override = _cloth_material
-	cloth_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	cloth_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	cloth_instance.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
-	# Cloth hangs downward from its top edge; centre it on the crossbar.
-	cloth_instance.position = Vector3(-0.46, -0.04, 0.02)
+	cloth_instance.position = Vector3(0.0, -0.02, 0.03)
 	root.add_child(cloth_instance)
 
-	var lozenge := BoxMesh.new()
-	lozenge.size = Vector3(0.20, 0.20, 0.03)
-	var lozenge_instance := _add_mesh_instance(
-		root, lozenge, _gold_material, Vector3(0.0, -0.86, 0.055), "Emblem", false
-	)
-	lozenge_instance.rotation.z = PI * 0.25
+
+## Weathered medieval swallowtail wall banner with soft vertical drapery folds,
+## subtle fabric weave darkening, and forked lower hem (replaces flat rectangle).
+func _build_weathered_wall_banner_mesh(
+	width: float,
+	height: float,
+	primary: Color,
+	secondary: Color,
+	accent: Color,
+	seed_index: int
+) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var cols := 8
+	var rows := 10
+	var notch_depth := height * 0.22
+	# Mute & deepen the heraldic colors so the hanging wool/linen reads like
+	# sun-faded medieval royal-blue and ochre cloth under direct afternoon sun.
+	var p_col := primary.lerp(Color(0.14, 0.22, 0.34), 0.45) * 0.52
+	var s_col := secondary.lerp(Color(0.42, 0.32, 0.16), 0.45) * 0.56
+	var a_col := accent.lerp(Color(0.46, 0.35, 0.16), 0.40) * 0.58
+	var grid: Array[Array] = []
+	var colors: Array[Array] = []
+	for iy in range(rows + 1):
+		var v := float(iy) / float(rows)
+		var row_pts: Array[Vector3] = []
+		var row_cols: Array[Color] = []
+		for ix in range(cols + 1):
+			var u := float(ix) / float(cols)
+			var u_centered := u - 0.5
+			# Subtle downward taper + forked swallowtail V-cut at the bottom hem.
+			var taper := lerpf(1.0, 0.92, v)
+			var x := u_centered * width * taper
+			var center_prox := clampf(1.0 - absf(u_centered) * 2.0, 0.0, 1.0)
+			var local_len := height - notch_depth * center_prox
+			var y := -v * local_len
+			# Vertical drapery folds that deepen smoothly from the crossbar down.
+			var phase := float(seed_index) * 1.37
+			var fold := (
+				sin(u * PI * 3.0 + phase) * 0.036
+				+ cos(u * PI * 5.0 - phase * 0.7) * 0.016
+			) * smoothstep(0.0, 0.35, v)
+			var sag := sin(v * PI) * 0.022
+			var z := fold + sag
+			row_pts.append(Vector3(x, y, z))
+
+			# Two-tone vertical/quarterly medieval division with weathered edges.
+			var base_col := p_col if (u < 0.50) else s_col
+			if absf(u_centered) < 0.07 or (v > 0.34 and v < 0.44):
+				base_col = base_col.lerp(a_col, 0.45)
+			var fold_shade := 0.86 + 0.16 * clampf(fold / 0.045, -1.0, 1.0)
+			var hem_weather := lerpf(0.96, 0.78, v * v)
+			var weave := 0.94 + 0.06 * sin(u * 42.0 + v * 58.0)
+			row_cols.append(base_col * fold_shade * hem_weather * weave)
+		grid.append(row_pts)
+		colors.append(row_cols)
+	for iy in range(rows):
+		for ix in range(cols):
+			var p00: Vector3 = grid[iy][ix]
+			var p10: Vector3 = grid[iy][ix + 1]
+			var p01: Vector3 = grid[iy + 1][ix]
+			var p11: Vector3 = grid[iy + 1][ix + 1]
+			var c00: Color = colors[iy][ix]
+			var c10: Color = colors[iy][ix + 1]
+			var c01: Color = colors[iy + 1][ix]
+			var c11: Color = colors[iy + 1][ix + 1]
+			st.set_color(c00); st.add_vertex(p00)
+			st.set_color(c10); st.add_vertex(p10)
+			st.set_color(c11); st.add_vertex(p11)
+			st.set_color(c00); st.add_vertex(p00)
+			st.set_color(c11); st.add_vertex(p11)
+			st.set_color(c01); st.add_vertex(p01)
+	st.generate_normals()
+	return st.commit()
 
 
 # ---------------------------------------------------------------------------
