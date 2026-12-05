@@ -6263,6 +6263,114 @@ func _add_trakai_courtyard_galleries(
 		roof_mat,
 		"EastPalaceGallery"
 	)
+	_add_trakai_courtyard_life(root, foreburg_base_y, timber_mat, roof_mat)
+
+
+## Foreburg medieval courtyard life (roofed stone well, supply barrels/crates,
+## timber benches) and two moored wooden lake skiffs beside the Lake Galve jetties.
+func _add_trakai_courtyard_life(
+	root: Node3D,
+	foreburg_base_y: float,
+	timber_mat: Material,
+	roof_mat: Material
+) -> void:
+	var stone_mat: Material = _stone_material if _stone_material != null else timber_mat
+	var iron_mat: Material = _iron_material if _iron_material != null else timber_mat
+
+	# 1) Roofed stone courtyard well in the Foreburg yard.
+	var well := Node3D.new()
+	well.name = "TrakaiCourtyardWell"
+	well.position = Vector3(-6.2, foreburg_base_y, 13.8)
+	root.add_child(well)
+	var curb := CylinderMesh.new()
+	curb.top_radius = 1.05
+	curb.bottom_radius = 1.15
+	curb.height = 0.92
+	curb.radial_segments = 14
+	_add_mesh_instance(well, curb, stone_mat, Vector3(0.0, 0.46, 0.0), "Curb", true)
+	var hole := CylinderMesh.new()
+	hole.top_radius = 0.78
+	hole.bottom_radius = 0.78
+	hole.height = 0.06
+	hole.radial_segments = 12
+	_add_mesh_instance(well, hole, iron_mat, Vector3(0.0, 0.90, 0.0), "WaterDark", false)
+	var post := BoxMesh.new()
+	post.size = Vector3(0.16, 2.25, 0.16)
+	for sx: float in [-0.95, 0.95]:
+		_add_mesh_instance(well, post, timber_mat, Vector3(sx, 1.85, 0.0), "Post", true)
+	var axle := CylinderMesh.new()
+	axle.top_radius = 0.08
+	axle.bottom_radius = 0.08
+	axle.height = 2.05
+	axle.radial_segments = 8
+	var ax_n := _add_mesh_instance(well, axle, timber_mat, Vector3(0.0, 1.55, 0.0), "Windlass", false)
+	ax_n.rotation.z = PI * 0.5
+	var slope := BoxMesh.new()
+	slope.size = Vector3(2.45, 0.12, 1.48)
+	for sz: float in [-1.0, 1.0]:
+		var sn := _add_mesh_instance(
+			well, slope, roof_mat, Vector3(0.0, 3.22, sz * 0.52), "WellRoof", true
+		)
+		sn.rotation.x = sz * 0.62
+
+	# 2) Supply barrel & crate clusters tucked along the Foreburg casemates.
+	var barrel_mesh := CylinderMesh.new()
+	barrel_mesh.top_radius = 0.34
+	barrel_mesh.bottom_radius = 0.34
+	barrel_mesh.height = 0.88
+	barrel_mesh.radial_segments = 10
+	var crate_mesh := BoxMesh.new()
+	crate_mesh.size = Vector3(0.85, 0.72, 0.85)
+	var barrel_spots: Array[Vector3] = [
+		Vector3(-14.2, foreburg_base_y + 0.44, 10.5),
+		Vector3(-13.4, foreburg_base_y + 0.44, 11.1),
+		Vector3(-14.0, foreburg_base_y + 0.44, 11.8),
+		Vector3(-10.5, foreburg_base_y + 0.44, 22.8),
+		Vector3(-9.7, foreburg_base_y + 0.44, 23.1),
+		Vector3(6.8, foreburg_base_y + 0.44, 22.6),
+		Vector3(7.6, foreburg_base_y + 0.44, 23.0),
+	]
+	for idx in range(barrel_spots.size()):
+		_add_mesh_instance(
+			root, barrel_mesh, timber_mat, barrel_spots[idx], "ForeburgBarrel_%d" % idx, true
+		)
+	var crate_spots: Array[Vector3] = [
+		Vector3(-14.4, foreburg_base_y + 0.36, 17.2),
+		Vector3(-13.6, foreburg_base_y + 0.36, 18.1),
+		Vector3(5.8, foreburg_base_y + 0.36, 23.0),
+	]
+	for idx in range(crate_spots.size()):
+		var cn := _add_mesh_instance(
+			root, crate_mesh, timber_mat, crate_spots[idx], "ForeburgCrate_%d" % idx, true
+		)
+		cn.rotation.y = 0.35 * float(idx + 1)
+
+	# 3) Two moored wooden Lake Galvė rowing skiffs beside the approach jetties.
+	var skiff_specs := [
+		{"pos": Vector3(-13.2, 0.14, 42.6), "yaw": 0.42},
+		{"pos": Vector3(8.6, 0.14, 46.8), "yaw": -0.58},
+	]
+	for idx in range(skiff_specs.size()):
+		var spec: Dictionary = skiff_specs[idx]
+		var boat := Node3D.new()
+		boat.name = "TrakaiLakeSkiff_%d" % idx
+		boat.position = spec["pos"]
+		boat.rotation.y = float(spec["yaw"])
+		root.add_child(boat)
+		var hull := BoxMesh.new()
+		hull.size = Vector3(1.25, 0.36, 3.6)
+		_add_mesh_instance(boat, hull, timber_mat, Vector3(0.0, 0.0, 0.0), "Hull", true)
+		var bow := PrismMesh.new()
+		bow.size = Vector3(1.25, 0.85, 0.36)
+		for sz: float in [-1.0, 1.0]:
+			var bn := _add_mesh_instance(
+				boat, bow, timber_mat, Vector3(0.0, 0.0, sz * 2.22), "End", true
+			)
+			bn.rotation.x = PI * 0.5 * sz
+		var thwart := BoxMesh.new()
+		thwart.size = Vector3(1.18, 0.08, 0.28)
+		for oz: float in [-0.75, 0.65]:
+			_add_mesh_instance(boat, thwart, timber_mat, Vector3(0.0, 0.20, oz), "Bench", false)
 
 
 func _build_trakai_gallery_run(

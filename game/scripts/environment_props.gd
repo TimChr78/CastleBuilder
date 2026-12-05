@@ -2978,23 +2978,24 @@ func _build_grass_exclusion_zones(elements: Array, site_id: String = "") -> Arra
 				})
 	if site_id == "trakai_island":
 		# Keep Trakai's packed-gravel Foreburg courtyard, bridgehead apron, and
-		# inner Ducal Palace yard free of 3D grass blades.
+		# inner Ducal Palace yard free of 3D grass blades without spilling
+		# outside the SW curtain wall.
 		zones.append({
 			"type": "segment",
-			"a": Vector2(-12.0, 2.0),
-			"b": Vector2(-10.0, 26.0),
-			"r": 14.5,
+			"a": Vector2(-10.5, 2.0),
+			"b": Vector2(-8.0, 25.5),
+			"r": 11.8,
 		})
 		zones.append({
 			"type": "segment",
 			"a": Vector2(0.0, 5.0),
-			"b": Vector2(8.0, 26.0),
-			"r": 10.5,
+			"b": Vector2(7.5, 25.5),
+			"r": 9.8,
 		})
 		zones.append({
 			"type": "circle",
 			"c": Vector2(-2.0, 35.2),
-			"r": 7.6,
+			"r": 5.8,
 		})
 		zones.append({
 			"type": "segment",
@@ -5446,6 +5447,8 @@ func _horizon_terrain_height(
 	var far_ridge := smoothstep(0.58, 0.96, t) * (18.0 + 26.0 * ridge)
 	hill += far_ridge
 	var height := lerpf(water_level + 4.6, hill, rise)
+	if site_id == "trakai_island":
+		return _trakai_lake_galve_height(x, z, ridge, t, water_level)
 	if site_id == "bohus_bagaholmen":
 		height = _carve_bohus_rivers(x, z, height, water_level)
 		# Organic island-clearing mask. A circular inner ring cut a rounded-
@@ -5461,6 +5464,45 @@ func _horizon_terrain_height(
 			var shore := smoothstep(clearing, clearing + 16.0, dist_island)
 			height = lerpf(water_level - 4.5, height, shore)
 	return height
+
+
+## Vast Lake Galvė basin for Trakai Island Castle: wide open lake stretching
+## 400–820 m north, east, and west with scattered wooded glacial islands, while
+## the Trakai town mainland shore begins south of the wooden footbridge.
+func _trakai_lake_galve_height(
+	x: float, z: float, ridge: float, t: float, water_level: float
+) -> float:
+	# Gentle Lithuanian glacial moraine shores (no steep Nordic mountains).
+	var shore_hill := water_level + 3.8 + 16.0 * ridge + 12.0 * smoothstep(0.35, 1.0, t)
+	# Asymmetric lake basin matching the real Lake Galvė satellite geometry:
+	# - North (z < 0): vast open lake out to ~760 m
+	# - East/West: wide channels out to ~420-480 m
+	# - South (z > 0): Trakai mainland peninsula starts around z ~ 125-155 m
+	var shore_wobble := (ridge - 0.5) * 95.0
+	var rad_x := 460.0 + shore_wobble
+	var rad_z := (760.0 + shore_wobble * 1.2) if z < 0.0 else (140.0 + shore_wobble * 0.35)
+	var basin_d := Vector2(x / maxf(rad_x, 80.0), z / maxf(rad_z, 80.0)).length()
+	var lake_bed := water_level - 4.8
+	var mainland_t := smoothstep(0.92, 1.18, basin_d)
+	var h := lerpf(lake_bed, shore_hill, mainland_t)
+
+	# Scattered wooded glacial islands in Lake Galvė (matching the satellite map).
+	var islands := [
+		Vector3(-175.0, -165.0, 36.0),
+		Vector3(-275.0, -310.0, 50.0),
+		Vector3(-240.0, -470.0, 58.0),
+		Vector3(150.0, -215.0, 34.0),
+		Vector3(310.0, -150.0, 46.0),
+		Vector3(-200.0, -55.0, 30.0),
+	]
+	for isl: Vector3 in islands:
+		var d := Vector2(x - isl.x, z - isl.y).length()
+		var r := isl.z + (ridge - 0.5) * 14.0
+		if d < r * 1.45:
+			var mask := 1.0 - smoothstep(r * 0.45, r * 1.35, d)
+			var isl_h := water_level + 3.2 + 4.5 * ridge
+			h = maxf(h, lerpf(lake_bed, isl_h, mask))
+	return h
 
 
 ## Carve ONE wide, super-smooth Bagaholmen river valley into the ring instead

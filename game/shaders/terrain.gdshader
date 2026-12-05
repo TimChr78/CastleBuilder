@@ -1065,19 +1065,26 @@ void fragment() {
 		trakai_gravel_mask = clamp(max(max(in_foreburg, in_apron), in_inner) + edge_jitter * 0.5, 0.0, 1.0);
 		trakai_gravel_mask = smoothstep(0.18, 0.72, trakai_gravel_mask) * (1.0 - snow_mask * 0.85);
 		if (trakai_gravel_mask > 0.001) {
-			float gravel_macro = fbm2(wp.xz * 0.16 + vec2(5.1, 2.9));
-			float gravel_med = fbm2(wp.xz * 1.15 + vec2(11.3, 7.4));
-			float gravel_fine = fbm2(wp.xz * 6.8 + vec2(2.4, 15.6));
-			// Subtle lighter central walkway from South Gatehouse (-2, 31) to
-			// moat drawbridge (-2, -4).
-			float walk_dist = abs(wp.x + 2.0);
-			float walkway = (1.0 - smoothstep(1.8, 4.4, walk_dist)) * in_foreburg;
-			vec3 gravel_dark = vec3(0.24, 0.22, 0.19);
-			vec3 gravel_mid = vec3(0.35, 0.32, 0.27);
-			vec3 gravel_light = vec3(0.44, 0.40, 0.34);
-			vec3 gravel_col = mix(gravel_dark, gravel_mid, smoothstep(0.25, 0.75, gravel_macro * 0.65 + gravel_med * 0.35));
-			gravel_col = mix(gravel_col, gravel_light, walkway * 0.55 + smoothstep(0.58, 0.82, gravel_fine) * 0.25);
-			gravel_col *= 0.88 + 0.24 * gravel_fine;
+			float gravel_macro = fbm2(wp.xz * 0.14 + vec2(5.1, 2.9));
+			float gravel_med = fbm2(wp.xz * 0.85 + vec2(11.3, 7.4));
+			float gravel_cobble = fbm2(wp.xz * 3.4 + vec2(7.1, 3.8));
+			float gravel_fine = fbm2(wp.xz * 9.5 + vec2(2.4, 15.6));
+			// Subtle worn flagstone/gravel path from South Gatehouse (-2, 31)
+			// to the moat drawbridge (-2, -4), plus a branch toward the West
+			// Casemate gallery.
+			float walk_dist = abs(wp.x + 2.0 + sin(wp.z * 0.08) * 1.1);
+			float walkway = (1.0 - smoothstep(1.6, 4.2, walk_dist)) * in_foreburg;
+			// Darker damp cobble-earth near the perimeter walls.
+			float edge_damp = 1.0 - smoothstep(0.18, 0.72, trakai_gravel_mask);
+			vec3 gravel_dark = vec3(0.13, 0.12, 0.10);
+			vec3 gravel_mid = vec3(0.21, 0.19, 0.16);
+			vec3 gravel_light = vec3(0.28, 0.25, 0.21);
+			float patch_t = smoothstep(0.22, 0.78, gravel_macro * 0.58 + gravel_med * 0.42);
+			vec3 gravel_col = mix(gravel_dark, gravel_mid, patch_t);
+			gravel_col = mix(gravel_col, gravel_light, walkway * 0.48 + smoothstep(0.55, 0.80, gravel_cobble) * 0.28);
+			// Cobble & gravel micro-contrast so the yard never reads as a flat grey slab.
+			float pebble_var = 0.76 + 0.46 * (gravel_cobble * 0.55 + gravel_fine * 0.45);
+			gravel_col *= pebble_var * mix(1.0, 0.78, edge_damp);
 			albedo = mix(albedo, gravel_col, trakai_gravel_mask * 0.94);
 		}
 	}
