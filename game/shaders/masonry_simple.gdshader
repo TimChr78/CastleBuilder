@@ -212,12 +212,12 @@ void fragment() {
 		float boulder_contrast = mix(0.68, 1.16, smoothstep(0.18, 0.82, tex_ao));
 		fieldstone *= boulder_contrast;
 
-		// Bright, warm sunlit Baltic Brick Gothic terracotta-red brickwork
-		// (lifts dark scan shadows so brick glows warm orange-red instead of brown).
-		vec3 brick_lifted = pow(max(brick_alb, vec3(0.001)), vec3(0.82));
-		vec3 gothic_brick = brick_lifted * vec3(1.24, 0.92, 0.72);
+		// Rich, warm sunlit Baltic Brick Gothic terracotta-red brickwork
+		// (deep burnt orange-red in sun, never muddy brown or pale peach).
+		vec3 brick_lifted = pow(max(brick_alb, vec3(0.001)), vec3(0.88));
+		vec3 gothic_brick = brick_lifted * vec3(1.16, 0.78, 0.56);
 		float brick_luma = dot(gothic_brick, vec3(0.299, 0.587, 0.114));
-		gothic_brick = mix(vec3(brick_luma), gothic_brick, 1.14);
+		gothic_brick = mix(vec3(brick_luma), gothic_brick, 1.18);
 		float clinker = vnoise(v_world_pos.xz * 0.38 + vec2(v_world_pos.y * 0.30, 2.1));
 		gothic_brick *= mix(0.94, 1.06, clinker);
 		// Keep brick AO gentle so mortar stays crisp without blackening the wall.
@@ -229,14 +229,22 @@ void fragment() {
 		if (roof_slope > 0.01) {
 			vec3 r_horiz = normalize(vec3(-wn.z, 0.0, wn.x) + vec3(1e-5, 0.0, 0.0));
 			float r_sin = max(sqrt(max(1.0 - wn.y * wn.y, 0.0)), 0.35);
-			vec2 r_uv = vec2(dot(v_world_pos.xz, r_horiz.xz), -v_world_pos.y / r_sin) * 0.44;
+			vec2 r_uv = vec2(dot(v_world_pos.xz, r_horiz.xz), -v_world_pos.y / r_sin) * 0.52;
 			float r_mix = smoothstep(0.25, 0.75, vnoise(v_world_pos.xz * 0.16 + vec2(5.1, 2.9)));
 			vec2 r_uv2 = r_uv + vec2(0.47, 0.31);
 			vec3 r_alb = mix(
 				texture(roof_tile_albedo_tex, r_uv).rgb,
 				texture(roof_tile_albedo_tex, r_uv2).rgb,
 				r_mix
-			) * vec3(1.04, 0.84, 0.70);
+			) * vec3(0.92, 0.64, 0.46);
+			// Organic olive-green moss/lichen weathering streaks on sloped
+			// casemate & Ducal Palace terracotta roofs (matches 02_foreburg_courtyard).
+			float r_moss_n = vnoise(v_world_pos.xz * 0.20 + vec2(3.4, 7.8)) * 0.60
+				+ vnoise(v_world_pos.xz * 0.62 + vec2(9.1, 1.7)) * 0.40;
+			float r_moss = smoothstep(0.54, 0.80, r_moss_n);
+			r_alb = mix(r_alb, vec3(0.18, 0.22, 0.08), r_moss * 0.46);
+			float r_soot = smoothstep(0.56, 0.86, vnoise(v_world_pos.xz * 0.28 + vec2(12.3, 4.5)));
+			r_alb = mix(r_alb, r_alb * vec3(0.62, 0.58, 0.52), r_soot * 0.24);
 			vec3 r_nrm = normalize(mix(
 				texture(roof_tile_normal_tex, r_uv).rgb * 2.0 - 1.0,
 				texture(roof_tile_normal_tex, r_uv2).rgb * 2.0 - 1.0,

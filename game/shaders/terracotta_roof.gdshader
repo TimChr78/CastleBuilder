@@ -12,11 +12,11 @@ uniform sampler2D roughness_tex : hint_default_white, filter_linear_mipmap_aniso
 uniform sampler2D ao_tex : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D height_tex : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
 
-uniform vec3 tile_tint : source_color = vec3(1.04, 0.84, 0.70);
-uniform float tile_scale : hint_range(0.1, 2.0) = 0.44;
-uniform float normal_strength : hint_range(0.0, 3.0) = 1.95;
-uniform float parallax_depth : hint_range(0.0, 0.08) = 0.030;
-uniform float ao_strength : hint_range(0.0, 1.0) = 0.78;
+uniform vec3 tile_tint : source_color = vec3(0.92, 0.64, 0.46);
+uniform float tile_scale : hint_range(0.1, 2.0) = 0.52;
+uniform float normal_strength : hint_range(0.0, 3.0) = 1.45;
+uniform float parallax_depth : hint_range(0.0, 0.08) = 0.022;
+uniform float ao_strength : hint_range(0.0, 1.0) = 0.72;
 uniform bool radial_cone = false;
 
 varying vec3 v_world_pos;
@@ -51,8 +51,8 @@ void fragment() {
 
 	vec2 uv;
 	if (radial_cone) {
-		// Continuous single-ring cone UV at calm pantile density (zero moire).
-		uv = vec2(UV.x * 5.5, UV.y * 3.8);
+		// Continuous single-ring cone UV at fine medieval pantile density.
+		uv = vec2(UV.x * 8.2, UV.y * 5.2);
 	} else {
 		float sin_slope = max(sqrt(max(1.0 - wn.y * wn.y, 0.0)), 0.35);
 		float v_coord = (-v_local_pos.y / sin_slope) * tile_scale;
@@ -115,12 +115,21 @@ void fragment() {
 	vec3 world_nrm = normalize(t_world * ts_nrm.x + b_world * ts_nrm.y + wn * ts_nrm.z);
 	NORMAL = normalize((VIEW_MATRIX * vec4(world_nrm, 0.0)).xyz);
 
-	// Warm weathered Lithuanian terracotta grading + subtle macro weathering.
+	// Rich weathered Lithuanian burnt-sienna terracotta + eave darkening + subtle moss patina.
 	alb *= tile_tint;
 	float macro = vnoise(v_world_pos.xz * 0.14 + vec2(v_world_pos.y * 0.12, 3.1));
-	alb *= mix(0.90, 1.08, macro);
-	float soot = smoothstep(0.62, 0.90, vnoise(v_world_pos.xz * 0.32 + vec2(8.4, v_world_pos.y * 0.22)));
-	alb = mix(alb, alb * vec3(0.62, 0.58, 0.54), soot * 0.24);
+	alb *= mix(0.88, 1.08, macro);
+	if (radial_cone) {
+		// Subtle darker weathering right along the lower cone eave rim.
+		float eave_shade = smoothstep(0.0, 0.24, UV.y);
+		alb *= mix(0.76, 1.0, eave_shade);
+	}
+	float soot = smoothstep(0.58, 0.88, vnoise(v_world_pos.xz * 0.30 + vec2(8.4, v_world_pos.y * 0.22)));
+	alb = mix(alb, alb * vec3(0.58, 0.54, 0.50), soot * 0.28);
+	float moss_n = vnoise(v_world_pos.xz * 0.22 + vec2(4.1, 9.7)) * 0.65
+		+ vnoise(v_world_pos.xz * 0.68 + vec2(11.3, 2.5)) * 0.35;
+	float moss_mask = smoothstep(0.60, 0.84, moss_n) * (radial_cone ? 0.22 : 0.42);
+	alb = mix(alb, vec3(0.18, 0.22, 0.08), moss_mask);
 
 	ALBEDO = alb;
 	ROUGHNESS = clamp(rgh * 0.45 + 0.48 + (1.0 - detail_fade) * 0.12, 0.58, 0.95);
