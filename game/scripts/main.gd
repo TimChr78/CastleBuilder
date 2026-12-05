@@ -304,11 +304,17 @@ func _make_standard_masonry_material() -> ShaderMaterial:
 	mat.set_shader_parameter("roughness_tex", _load_pbr_texture(base + "roughness.png"))
 	mat.set_shader_parameter("ao_tex", _load_pbr_texture(base + "ao.png"))
 	mat.set_shader_parameter("height_tex", _load_pbr_texture(base + "height.png"))
-	var pbr_dir := "res://assets/textures/pbr/"
+	var brick_dir := "res://assets/textures/pbr/cc0_castle_brick_02_red/"
+	var tile_dir := "res://assets/textures/pbr/cc0_clay_roof_tiles_02/"
 	mat.set_shader_parameter("dual_brick_mode", false)
-	mat.set_shader_parameter("brick_albedo_tex", _load_pbr_texture(pbr_dir + "brick_baltic_albedo.png"))
-	mat.set_shader_parameter("brick_normal_tex", _load_pbr_texture(pbr_dir + "brick_baltic_normal.png"))
-	mat.set_shader_parameter("brick_roughness_tex", _load_pbr_texture(pbr_dir + "brick_baltic_roughness.png"))
+	mat.set_shader_parameter("brick_albedo_tex", _load_pbr_texture(brick_dir + "albedo.png"))
+	mat.set_shader_parameter("brick_normal_tex", _load_pbr_texture(brick_dir + "normal.png"))
+	mat.set_shader_parameter("brick_roughness_tex", _load_pbr_texture(brick_dir + "roughness.png"))
+	mat.set_shader_parameter("brick_ao_tex", _load_pbr_texture(brick_dir + "ao.png"))
+	mat.set_shader_parameter("roof_tile_albedo_tex", _load_pbr_texture(tile_dir + "albedo.png"))
+	mat.set_shader_parameter("roof_tile_normal_tex", _load_pbr_texture(tile_dir + "normal.png"))
+	mat.set_shader_parameter("roof_tile_roughness_tex", _load_pbr_texture(tile_dir + "roughness.png"))
+	mat.set_shader_parameter("roof_tile_ao_tex", _load_pbr_texture(tile_dir + "ao.png"))
 	mat.set_shader_parameter("brick_transition_y", 6.2)
 	mat.set_shader_parameter("stone_tint", Color(0.64, 0.70, 0.78))
 	mat.set_shader_parameter("desaturate", 0.34)

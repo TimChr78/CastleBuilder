@@ -604,7 +604,9 @@ func _process(delta: float) -> void:
 ## every scene edit; all previous nodes are freed first.
 var _site_id: String = ""
 var _terracotta_roof_material: Material
+var _terracotta_cone_material: Material
 var _trakai_brick_material: StandardMaterial3D
+var _trakai_wood_material: StandardMaterial3D
 
 
 func rebuild(
@@ -1567,21 +1569,16 @@ func _build_ribbed_cap(
 			)
 			var v00 := Vector3(cos(a0) * r0, y0, sin(a0) * r0)
 			var v01 := Vector3(cos(a1) * r0, y0, sin(a1) * r0)
+			var u0 := float(segment) / float(segments)
+			var u1 := float(segment + 1) / float(segments)
+			var v_low := 1.0 - p0.y
+			var v_high := 1.0 - p1.y
 			if r1 <= 1e-4:
 				var apex := Vector3(0.0, y1, 0.0)
 				var color_apex := _rib_vertex_color(rib_tint, 1.0)
-				_add_smooth_tri(
-					st,
-					v00,
-					v01,
-					apex,
-					n00,
-					n01,
-					Vector3.UP,
-					color_low,
-					color_low,
-					color_apex
-				)
+				st.set_uv(Vector2(u0, v_low)); st.set_color(color_low); st.set_normal(n00); st.add_vertex(v00)
+				st.set_uv(Vector2(u1, v_low)); st.set_color(color_low); st.set_normal(n01); st.add_vertex(v01)
+				st.set_uv(Vector2((u0 + u1) * 0.5, 0.0)); st.set_color(color_apex); st.set_normal(Vector3.UP); st.add_vertex(apex)
 			else:
 				var n10 := _cap_vertex_normal(
 					profile, ring + 1, a0, base_radius, height, dome
@@ -1591,12 +1588,12 @@ func _build_ribbed_cap(
 				)
 				var v10 := Vector3(cos(a0) * r1, y1, sin(a0) * r1)
 				var v11 := Vector3(cos(a1) * r1, y1, sin(a1) * r1)
-				_add_smooth_tri(
-					st, v00, v01, v11, n00, n01, n11, color_low, color_low, color_high
-				)
-				_add_smooth_tri(
-					st, v00, v11, v10, n00, n11, n10, color_low, color_high, color_high
-				)
+				st.set_uv(Vector2(u0, v_low)); st.set_color(color_low); st.set_normal(n00); st.add_vertex(v00)
+				st.set_uv(Vector2(u1, v_low)); st.set_color(color_low); st.set_normal(n01); st.add_vertex(v01)
+				st.set_uv(Vector2(u1, v_high)); st.set_color(color_high); st.set_normal(n11); st.add_vertex(v11)
+				st.set_uv(Vector2(u0, v_low)); st.set_color(color_low); st.set_normal(n00); st.add_vertex(v00)
+				st.set_uv(Vector2(u1, v_high)); st.set_color(color_high); st.set_normal(n11); st.add_vertex(v11)
+				st.set_uv(Vector2(u0, v_high)); st.set_color(color_high); st.set_normal(n10); st.add_vertex(v10)
 	return st.commit()
 
 
@@ -5730,7 +5727,16 @@ func _ensure_trakai_materials() -> void:
 			if sh != null:
 				var smat := ShaderMaterial.new()
 				smat.shader = sh
+				var tdir := "res://assets/textures/pbr/cc0_clay_roof_tiles_02/"
+				smat.set_shader_parameter("albedo_tex", load(tdir + "albedo.png"))
+				smat.set_shader_parameter("normal_tex", load(tdir + "normal.png"))
+				smat.set_shader_parameter("roughness_tex", load(tdir + "roughness.png"))
+				smat.set_shader_parameter("ao_tex", load(tdir + "ao.png"))
+				smat.set_shader_parameter("radial_cone", false)
 				_terracotta_roof_material = smat
+				var cmat := smat.duplicate() as ShaderMaterial
+				cmat.set_shader_parameter("radial_cone", true)
+				_terracotta_cone_material = cmat
 		if _terracotta_roof_material == null:
 			var mat := StandardMaterial3D.new()
 			mat.albedo_color = Color(0.62, 0.22, 0.095)
@@ -5739,24 +5745,50 @@ func _ensure_trakai_materials() -> void:
 			_terracotta_roof_material = mat
 	if _trakai_brick_material == null:
 		var bmat := StandardMaterial3D.new()
-		bmat.albedo_color = Color(0.86, 0.56, 0.42)
+		bmat.albedo_color = Color(1.06, 0.88, 0.78)
 		bmat.roughness = 0.88
 		bmat.metallic = 0.0
 		bmat.cull_mode = BaseMaterial3D.CULL_DISABLED
 		bmat.uv1_triplanar = true
 		bmat.uv1_world_triplanar = true
-		bmat.uv1_scale = Vector3(0.52, 0.52, 0.52)
-		if ResourceLoader.exists("res://assets/textures/pbr/brick_baltic_albedo.png"):
-			var alb := load("res://assets/textures/pbr/brick_baltic_albedo.png") as Texture2D
-			if alb != null:
-				bmat.albedo_texture = alb
-		if ResourceLoader.exists("res://assets/textures/pbr/brick_baltic_normal.png"):
-			var nrm := load("res://assets/textures/pbr/brick_baltic_normal.png") as Texture2D
-			if nrm != null:
-				bmat.normal_enabled = true
-				bmat.normal_texture = nrm
-				bmat.normal_scale = 1.25
+		bmat.uv1_scale = Vector3(0.35, 0.35, 0.35)
+		var bdir := "res://assets/textures/pbr/cc0_castle_brick_02_red/"
+		if ResourceLoader.exists(bdir + "albedo.png"):
+			bmat.albedo_texture = load(bdir + "albedo.png") as Texture2D
+		if ResourceLoader.exists(bdir + "normal.png"):
+			bmat.normal_enabled = true
+			bmat.normal_texture = load(bdir + "normal.png") as Texture2D
+			bmat.normal_scale = 1.6
+		if ResourceLoader.exists(bdir + "roughness.png"):
+			bmat.roughness_texture = load(bdir + "roughness.png") as Texture2D
+		if ResourceLoader.exists(bdir + "ao.png"):
+			bmat.ao_enabled = true
+			bmat.ao_texture = load(bdir + "ao.png") as Texture2D
+			bmat.ao_light_affect = 0.65
 		_trakai_brick_material = bmat
+	if _trakai_wood_material == null:
+		var wmat := StandardMaterial3D.new()
+		wmat.albedo_color = Color(0.76, 0.72, 0.66)
+		wmat.roughness = 0.94
+		wmat.metallic = 0.0
+		wmat.metallic_specular = 0.18
+		wmat.uv1_triplanar = true
+		wmat.uv1_world_triplanar = true
+		wmat.uv1_scale = Vector3(0.32, 0.32, 0.32)
+		var wdir := "res://assets/textures/pbr/cc0_weathered_brown_planks/"
+		if ResourceLoader.exists(wdir + "albedo.png"):
+			wmat.albedo_texture = load(wdir + "albedo.png") as Texture2D
+		if ResourceLoader.exists(wdir + "normal.png"):
+			wmat.normal_enabled = true
+			wmat.normal_texture = load(wdir + "normal.png") as Texture2D
+			wmat.normal_scale = 0.75
+		if ResourceLoader.exists(wdir + "roughness.png"):
+			wmat.roughness_texture = load(wdir + "roughness.png") as Texture2D
+		if ResourceLoader.exists(wdir + "ao.png"):
+			wmat.ao_enabled = true
+			wmat.ao_texture = load(wdir + "ao.png") as Texture2D
+			wmat.ao_light_affect = 0.62
+		_trakai_wood_material = wmat
 
 
 func _add_trakai_tower_roof(tower: Dictionary, index: int) -> float:
@@ -5792,7 +5824,8 @@ func _add_trakai_tower_roof(tower: Dictionary, index: int) -> float:
 		var cap_radius := radius + 0.58
 		cap_height = maxf(radius * 1.52, 5.2)
 		var shell := _build_ribbed_cap(cap_radius, cap_height, 32, false)
-		_add_mesh_instance(root, shell, _terracotta_roof_material, Vector3.ZERO, "ConeRoof", true)
+		var cone_mat: Material = _terracotta_cone_material if _terracotta_cone_material != null else _terracotta_roof_material
+		_add_mesh_instance(root, shell, cone_mat, Vector3.ZERO, "ConeRoof", true)
 		var eaves := CylinderMesh.new()
 		eaves.top_radius = cap_radius
 		eaves.bottom_radius = radius - 0.1
@@ -5994,12 +6027,13 @@ func _add_trakai_curtain_roofs(elements: Array) -> void:
 
 
 func _add_trakai_bridges() -> void:
+	_ensure_trakai_materials()
 	var root := Node3D.new()
 	root.name = "TrakaiBridges"
 	add_child(root)
 	_detail_nodes.append(root)
-	var deck_mat := _timber_material if _timber_material != null else _timber_dark_material
-	var post_mat := _timber_dark_material if _timber_dark_material != null else deck_mat
+	var deck_mat: Material = _trakai_wood_material if _trakai_wood_material != null else _timber_material
+	var post_mat: Material = _trakai_wood_material if _trakai_wood_material != null else _timber_dark_material
 
 	# 1) Iconic Lake Galvė wooden approach footbridge (South Gatehouse -> South shore).
 	_build_trakai_wooden_bridge(root, -2.0, 35.0, 99.0, 1.92, 3.4, deck_mat, post_mat)

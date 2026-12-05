@@ -640,6 +640,36 @@
       "url": "https://polyhaven.com/a/rock_face_03",
       "shipped": true,
       "ai_generated": false
+    },
+    {
+      "path": "game/assets/textures/pbr/cc0_castle_brick_02_red",
+      "kind": "pbr_texture_set",
+      "source": "Poly Haven CC0 photogrammetry scan: castle_brick_02_red (albedo, normal, roughness, ao, height) for Trakai Island Castle Baltic Gothic brickwork.",
+      "author": "Poly Haven",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/castle_brick_02_red",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/textures/pbr/cc0_clay_roof_tiles_02",
+      "kind": "pbr_texture_set",
+      "source": "Poly Haven CC0 photogrammetry scan: clay_roof_tiles_02 (albedo, normal, roughness, ao, height) for Trakai Island Castle terracotta clay-tile roofs.",
+      "author": "Poly Haven",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/clay_roof_tiles_02",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/textures/pbr/cc0_weathered_brown_planks",
+      "kind": "pbr_texture_set",
+      "source": "Poly Haven CC0 photogrammetry scan: weathered_brown_planks (albedo, normal, roughness, ao, height) for Trakai Island Castle Lake Galve wooden footbridge and jetties.",
+      "author": "Poly Haven",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/weathered_brown_planks",
+      "shipped": true,
+      "ai_generated": false
     }
   ]
 }
