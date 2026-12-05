@@ -655,10 +655,11 @@ func _setup_environment() -> void:
 	environment.ambient_light_energy = 0.24
 	environment.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 
-	# Step 1 (Gray Clay Lighting Test): AgX tone mapping with wide filmic shoulder.
+	# AgX tone mapping with wide filmic shoulder and sunlit Nordic clarity.
+	environment.background_energy_multiplier = 1.22
 	environment.tonemap_mode = Environment.TONE_MAPPER_AGX
-	environment.tonemap_exposure = 0.96
-	environment.tonemap_white = 6.0
+	environment.tonemap_exposure = 1.04
+	environment.tonemap_white = 6.5
 
 	# Subtle cinematic glow on sunlit highlights.
 	environment.glow_enabled = true
@@ -704,24 +705,24 @@ func _setup_environment() -> void:
 	environment.fog_enabled = true
 	environment.fog_mode = Environment.FOG_MODE_DEPTH
 	environment.fog_light_color = horizon
-	environment.fog_light_energy = 1.00
-	environment.fog_sun_scatter = 0.48
-	environment.fog_depth_begin = 95.0
-	environment.fog_depth_end = 520.0
-	environment.fog_depth_curve = 0.78
+	environment.fog_light_energy = 1.08
+	environment.fog_sun_scatter = 0.52
+	environment.fog_depth_begin = 135.0
+	environment.fog_depth_end = 760.0
+	environment.fog_depth_curve = 0.85
 	environment.fog_sky_affect = 0.0
 
 	environment.volumetric_fog_enabled = true
-	environment.volumetric_fog_density = 0.0024
-	environment.volumetric_fog_albedo = Color(0.96, 0.91, 0.83)
-	environment.volumetric_fog_anisotropy = 0.72
-	environment.volumetric_fog_length = 280.0
+	environment.volumetric_fog_density = 0.0017
+	environment.volumetric_fog_albedo = Color(0.98, 0.96, 0.92)
+	environment.volumetric_fog_anisotropy = 0.76
+	environment.volumetric_fog_length = 300.0
 	environment.volumetric_fog_detail_spread = 2.0
-	environment.volumetric_fog_ambient_inject = 0.16
-	environment.volumetric_fog_sky_affect = 0.18
+	environment.volumetric_fog_ambient_inject = 0.14
+	environment.volumetric_fog_sky_affect = 0.12
 
-	environment.adjustment_contrast = 1.04
-	environment.adjustment_saturation = 0.96
+	environment.adjustment_contrast = 1.06
+	environment.adjustment_saturation = 0.98
 	_apply_season_color_lut()
 
 	var world_environment := WorldEnvironment.new()
@@ -888,7 +889,7 @@ func _apply_sun_time(hour: float) -> void:
 		_active_site_id == "bohus_bagaholmen"
 		or _active_site_id == "coastal_headland"
 	):
-		_sun.light_energy = 2.55 if _active_site_id == "bohus_bagaholmen" else lerpf(1.65, 1.75, midday)
+		_sun.light_energy = 3.15 if _active_site_id == "bohus_bagaholmen" else lerpf(1.85, 2.05, midday)
 	else:
 		_sun.light_energy = lerpf(2.45, 2.75, midday)
 
@@ -982,9 +983,11 @@ func _apply_sun_time(hour: float) -> void:
 		# 320..920 m curve pushes the haze back so the far woodland and
 		# layered ridge stay crisp while the citadel is never fogged at all.
 		var fog_color := horizon
+		if _visual_season == "summer" and _active_site_id == "bohus_bagaholmen":
+			fog_color = horizon.lerp(Color(0.76, 0.84, 0.92), 0.35)
 		var fog_density := 0.01
-		var fog_depth_begin := 95.0
-		var fog_depth_end := 520.0
+		var fog_depth_begin := 135.0
+		var fog_depth_end := 760.0
 		# Phase 27B: the Headland's 5 km sea sat behind a 320..920 m depth
 		# wall, so everything past 920 m was 100 % opaque fog and the ocean
 		# ended in a flat grey veil. Push the haze out to 950..4800 m and tint
@@ -1004,10 +1007,10 @@ func _apply_sun_time(hour: float) -> void:
 			fog_depth_begin = 430.0
 			fog_depth_end = 1550.0
 		_environment.fog_light_color = fog_color
-		_environment.fog_light_energy = 1.0 if hdr_sky else 0.95
+		_environment.fog_light_energy = 1.08 if hdr_sky else 0.98
 		# Phase 35B: a little sun scatter makes the horizon haze glow warmly
 		# toward the sun instead of reading as a flat grey-blue wall.
-		_environment.fog_sun_scatter = 0.48
+		_environment.fog_sun_scatter = 0.52
 		_environment.fog_depth_begin = fog_depth_begin
 		# Phase 15A: winter's snow-bleached horizon needs roughly 35% less
 		# aerial haze, otherwise the snow-blanketed Nordic hills melt into the
@@ -1017,7 +1020,7 @@ func _apply_sun_time(hour: float) -> void:
 		var winter_fog_scale := 0.68 if _visual_season == "winter" else 1.0
 		_environment.fog_depth_end = fog_depth_end / winter_fog_scale
 		_environment.fog_density = fog_density * winter_fog_scale
-		_environment.fog_depth_curve = 0.78
+		_environment.fog_depth_curve = 0.85
 		# Phase 27B: depth fog must never paint a band on the sky, so sky
 		# affect is zero on every site (the Headland's old 0.25 smeared a pale
 		# veil across the upper sky above the sea).
@@ -3328,9 +3331,9 @@ func _update_dof_distances(dist: float) -> void:
 		_camera_attributes.dof_blur_far_enabled = enable
 		_camera_attributes.dof_blur_near_enabled = false
 		if enable:
-			_camera_attributes.dof_blur_amount = lerpf(0.015, 0.042, builder_t)
-			_camera_attributes.dof_blur_far_distance = focus * 1.45
-			_camera_attributes.dof_blur_far_transition = focus * 0.90
+			_camera_attributes.dof_blur_amount = lerpf(0.006, 0.016, builder_t)
+			_camera_attributes.dof_blur_far_distance = focus * 1.75
+			_camera_attributes.dof_blur_far_transition = focus * 1.25
 
 
 func _on_photo_capture_requested() -> void:
