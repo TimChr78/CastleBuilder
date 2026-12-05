@@ -13,13 +13,13 @@ uniform sampler2D roughness_tex : hint_default_white, filter_linear_mipmap_aniso
 uniform sampler2D ao_tex : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D height_tex : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
 
-uniform vec3 stone_tint : source_color = vec3(0.64, 0.70, 0.78);
-uniform float desaturate : hint_range(0.0, 1.0) = 0.34;
+uniform vec3 stone_tint : source_color = vec3(0.72, 0.76, 0.82);
+uniform float desaturate : hint_range(0.0, 1.0) = 0.38;
 uniform float tile_scale : hint_range(0.05, 1.0) = 0.24;
-uniform float normal_strength : hint_range(0.0, 3.0) = 1.65;
-uniform float parallax_depth : hint_range(0.0, 0.08) = 0.028;
-uniform float ao_strength : hint_range(0.0, 1.0) = 0.65;
-uniform float macro_variation : hint_range(0.0, 0.4) = 0.22;
+uniform float normal_strength : hint_range(0.0, 3.0) = 1.95;
+uniform float parallax_depth : hint_range(0.0, 0.08) = 0.036;
+uniform float ao_strength : hint_range(0.0, 1.0) = 0.78;
+uniform float macro_variation : hint_range(0.0, 0.4) = 0.24;
 uniform float build_front : hint_range(0.0, 1.0) = 1.0;
 
 varying vec3 v_world_pos;
@@ -160,11 +160,16 @@ void fragment() {
 	float macro = (m1 * 0.65 + m2 * 0.35) * 2.0 - 1.0;
 	alb *= 1.0 + macro * macro_variation;
 
+	// Subtle damp moss tucked into deep mortar joints and weathered pockets.
+	float moss_patch = smoothstep(0.42, 0.78, vnoise(v_world_pos.xz * 0.42 + vec2(v_world_pos.y * 0.28, 3.7)));
+	float joint_moss = smoothstep(0.32, 0.72, 1.0 - tex_ao) * moss_patch;
+	alb = mix(alb, vec3(0.055, 0.085, 0.035), joint_moss * 0.55);
+
 	ALBEDO = alb;
-	// Matte weathered stone (no wet/plastic sheen under raking sunlight).
-	ROUGHNESS = clamp(rgh * 0.28 + 0.72, 0.74, 0.98);
+	// Dry mineral micro-sheen on protruding slate faces; dead matte in mortar.
+	ROUGHNESS = clamp(rgh * 0.38 + 0.62 + (1.0 - tex_ao) * 0.16, 0.64, 0.98);
 	METALLIC = 0.0;
-	SPECULAR = 0.35;
+	SPECULAR = 0.42;
 	AO = mix(1.0, tex_ao * v_ao, ao_strength);
-	AO_LIGHT_AFFECT = 0.50;
+	AO_LIGHT_AFFECT = 0.62;
 }
