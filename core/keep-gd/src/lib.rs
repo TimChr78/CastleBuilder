@@ -147,6 +147,18 @@ impl KeepBridge {
         self.session_scene()
     }
 
+    /// Build the Trakai Island Castle showcase on Lake Galvė.
+    #[func]
+    fn build_trakai(&mut self) -> VarDictionary {
+        self.style_id = "baltic_brick".to_string();
+        self.replace_session(Session::from_document(
+            "trakai_island",
+            SiteTerrain::for_site("trakai_island").expect("trakai_island is a curated site"),
+            keep_core::fixtures::trakai_fortress_document(),
+        ));
+        self.session_scene()
+    }
+
     /// Switch the active architectural style and re-assess the live document.
     #[func]
     fn set_style(&mut self, style_id: GString) -> VarDictionary {

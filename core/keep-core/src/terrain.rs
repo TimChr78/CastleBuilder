@@ -29,6 +29,8 @@ const LAKE_ISLAND_SITE_JSON: &str = include_str!("../../../sites/lake_island.jso
 /// The Bagaholmen crag at the fork of the Göta älv and Nordre älv, the site of
 /// Bohus Fortress.
 pub const BOHUS_BAGAHOLMEN_SITE_JSON: &str = include_str!("../../../sites/bohus_bagaholmen.json");
+/// Lake Galvė glacial island, the site of Trakai Island Castle in Lithuania.
+pub const TRAKAI_ISLAND_SITE_JSON: &str = include_str!("../../../sites/trakai_island.json");
 
 /// Public description of one curated site.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -47,6 +49,7 @@ enum SiteKind {
     CoastalHeadland,
     LakeIsland,
     BohusBagaholmen,
+    TrakaiIsland,
 }
 
 /// Mesh data for the terrain heightfield, in metres and Godot-friendly arrays.
@@ -102,6 +105,13 @@ impl SiteTerrain {
                 DEFAULT_CELL_MM,
                 DEFAULT_RESOLUTION,
             )),
+            "trakai_island" => Some(Self::with_grid_kind(
+                SiteKind::TrakaiIsland,
+                CASTLE_SEED ^ 0x0000_7A4A_1151_0000,
+                DEFAULT_ORIGIN_MM,
+                DEFAULT_CELL_MM,
+                DEFAULT_RESOLUTION,
+            )),
             _ => None,
         }
     }
@@ -113,6 +123,7 @@ impl SiteTerrain {
             COASTAL_HEADLAND_SITE_JSON,
             LAKE_ISLAND_SITE_JSON,
             BOHUS_BAGAHOLMEN_SITE_JSON,
+            TRAKAI_ISLAND_SITE_JSON,
         ]
         .into_iter()
         .map(|json| serde_json::from_str(json).expect("curated site metadata must parse cleanly"))
@@ -425,6 +436,7 @@ fn analytic_sample(kind: SiteKind, seed: u64, x_mm: i64, z_mm: i64) -> (i64, u8)
         SiteKind::CoastalHeadland => coastal_headland_sample(seed, x_mm, z_mm),
         SiteKind::LakeIsland => lake_island_sample(seed, x_mm, z_mm),
         SiteKind::BohusBagaholmen => bohus_bagaholmen_sample(seed, x_mm, z_mm),
+        SiteKind::TrakaiIsland => trakai_island_sample(seed, x_mm, z_mm),
     }
 }
 
@@ -698,6 +710,116 @@ fn bohus_bagaholmen_sample(seed: u64, x_mm: i64, z_mm: i64) -> (i64, u8) {
     (round(h) as i64, bedrock)
 }
 
+/// Low glacial moraine island in Lithuania's Lake Galvė, the site of Trakai
+/// Island Castle.
+///
+/// Water level sits at `0.0 m`. Two distinct island lobes rise out of the calm
+/// lakebed (`-4.2 m`), separated by a carved ~9 m internal defensive water moat
+/// along `z ∈ [-14, -6]`:
+/// - **Foreburg lobe (South/West):** flat `+1.80 m` glacial lawn seating the
+///   trapezoidal outer foreburg, its 3 corner round artillery towers, the South
+///   Gatehouse and a grassy lakeside apron.
+/// - **Ducal Palace lobe (North/East):** slightly raised `+2.60 m` plateau
+///   seating the 33 m Donjon, twin Ducal Palace wings and inner perimeter wall.
+/// - **Wooded satellite islets:** two low glacial islets in the lake to the
+///   east and northwest (matching the real Lake Galvė archipelago) plus a
+///   southern peninsula bridgehead where the long wooden footbridge lands.
+fn trakai_island_sample(seed: u64, x_mm: i64, z_mm: i64) -> (i64, u8) {
+    let x = x_mm as f64 / 1000.0;
+    let z = z_mm as f64 / 1000.0;
+
+    let shore_wobble = fbm2(seed ^ 0x0000_7A4A_0001, x * 0.72, z * 0.72) * 5.2
+        + fbm2(seed ^ 0x0000_7A4A_0002, x * 1.9, z * 1.9) * 1.6;
+
+    // 1) South/West Foreburg island lobe: covers the trapezoidal foreburg
+    //    ([-31..+21] x [-4..+31]) plus a generous grassy lakeside lawn apron.
+    let foreburg_poly: &[[f64; 2]] = &[
+        [-38.0, -4.0],
+        [15.0, -4.0],
+        [30.0, 29.0],
+        [24.0, 42.0],
+        [-2.0, 45.0],
+        [-33.0, 40.0],
+    ];
+    let fb_dist = if point_in_polygon(x, z, foreburg_poly) {
+        0.0
+    } else {
+        polygon_distance(x, z, foreburg_poly)
+    };
+    let foreburg_mask = smoothstep((9.5 + shore_wobble - fb_dist) / 10.5);
+
+    // 2) North/East Ducal Palace island lobe: raised slightly higher (+2.6 m)
+    //    across the internal moat at z ∈ [-48, -14].
+    let palace_poly: &[[f64; 2]] = &[[-20.0, -14.0], [24.0, -14.0], [26.0, -46.0], [-18.0, -48.0]];
+    let pal_dist = if point_in_polygon(x, z, palace_poly) {
+        0.0
+    } else {
+        polygon_distance(x, z, palace_poly)
+    };
+    let palace_mask = smoothstep((8.5 + shore_wobble * 0.85 - pal_dist) / 9.5);
+
+    // 3) Small southern wooded cape curving SE off the foreburg (visible in
+    //    aerial references IMG_0519 & IMG_0516).
+    let cape_dx = (x - 28.0) / 13.0;
+    let cape_dz = (z - 56.0) / 16.0;
+    let cape_r = sqrt(cape_dx * cape_dx + cape_dz * cape_dz);
+    let cape_mask = smoothstep((1.15 + shore_wobble * 0.04 - cape_r) / 0.55);
+
+    // 4) Wooded satellite islets in Lake Galvė:
+    //    - East islet (~66 m east, visible directly right of the palace in IMG_0519)
+    let east_dx = (x - 68.0) / 16.0;
+    let east_dz = (z + 10.0) / 22.0;
+    let east_islet = smoothstep(
+        (1.05 + shore_wobble * 0.03 - sqrt(east_dx * east_dx + east_dz * east_dz)) / 0.45,
+    );
+    //    - Northwest islet (visible behind the castle across the water)
+    let nw_dx = (x + 76.0) / 21.0;
+    let nw_dz = (z + 68.0) / 15.0;
+    let nw_islet =
+        smoothstep((1.05 + shore_wobble * 0.03 - sqrt(nw_dx * nw_dx + nw_dz * nw_dz)) / 0.45);
+
+    // 5) Southern bridgehead mainland shore (z >= +96 m) where the wooden
+    //    approach footbridge lands.
+    let south_shore = smoothstep((z - (96.0 + shore_wobble * 0.7)) / 10.0)
+        * smoothstep((44.0 - (x + 2.0).abs()) / 24.0);
+
+    // Combine land masses: palace sits at +2.6 m, foreburg at +1.8 m, islets
+    // and southern cape at +1.4..+1.7 m, lakebed at -4.2 m.
+    let lakebed_m: f64 = -4.2;
+    let mut height_m: f64 = lakebed_m;
+    height_m = height_m.max(lakebed_m + (1.80 - lakebed_m) * foreburg_mask);
+    height_m = height_m.max(lakebed_m + (2.60 - lakebed_m) * palace_mask);
+    height_m = height_m.max(lakebed_m + (1.45 - lakebed_m) * cape_mask);
+    height_m = height_m.max(lakebed_m + (1.50 - lakebed_m) * east_islet);
+    height_m = height_m.max(lakebed_m + (1.75 - lakebed_m) * nw_islet);
+    height_m = height_m.max(lakebed_m + (1.65 - lakebed_m) * south_shore);
+
+    // 6) Carve the internal defensive water moat (~9 m wide) along z ∈ [-14.2, -5.2]
+    //    between the Foreburg and the Ducal Palace so water clearly separates
+    //    both halves of the island.
+    let moat_z_band = smoothstep((z - (-15.0)) / 2.2) * (1.0 - smoothstep((z - (-5.2)) / 2.2));
+    let moat_x_band = smoothstep((x - (-42.0)) / 6.0) * (1.0 - smoothstep((x - 32.0) / 6.0));
+    let moat_cut = moat_z_band * moat_x_band;
+    if moat_cut > 0.001 {
+        let moat_floor = -2.2;
+        height_m = height_m * (1.0 - moat_cut) + moat_floor * moat_cut;
+    }
+
+    // Gentle glacial meadow undulation only outside the flat castle footprints.
+    let castle_flat = if fb_dist < 2.0 || pal_dist < 2.0 {
+        0.0
+    } else {
+        1.0
+    };
+    let ripple = fbm2(seed ^ 0x0000_7A4A_0003, x * 1.4, z * 1.4) * 0.22 * castle_flat;
+    height_m += ripple;
+
+    let height_mm = round(height_m * 1000.0) as i64;
+    // Low glacial moraine island: grassy earth, almost no exposed cliff bedrock.
+    let bedrock: u8 = if height_m < 0.25 { 24 } else { 8 };
+    (height_mm.clamp(MIN_HEIGHT_MM, MAX_HEIGHT_MM), bedrock)
+}
+
 /// Deterministic 2D value noise plus four-octave fractional Brownian motion,
 /// returning a value in `[-1.0, 1.0]`.
 ///
@@ -918,7 +1040,7 @@ mod tests {
     #[test]
     fn all_curated_sites_are_deterministic_and_finite() {
         let sites = SiteTerrain::list_sites();
-        assert_eq!(sites.len(), 4);
+        assert_eq!(sites.len(), 5);
         let ids: Vec<&str> = sites.iter().map(|site| site.id.as_str()).collect();
         assert_eq!(
             ids,
@@ -926,7 +1048,8 @@ mod tests {
                 "m0a_promontory",
                 "coastal_headland",
                 "lake_island",
-                "bohus_bagaholmen"
+                "bohus_bagaholmen",
+                "trakai_island",
             ]
         );
         for info in &sites {

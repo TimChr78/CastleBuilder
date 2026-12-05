@@ -533,8 +533,8 @@ func _check_m1(bridge: Object, failures: Array[String]) -> void:
 
 	# 2. Site listing and switching.
 	var sites: Variant = bridge.call("list_sites")
-	if not (sites is Array) or (sites as Array).size() != 4:
-		failures.append("list_sites() did not return four curated sites.")
+	if not (sites is Array) or (sites as Array).size() != 5:
+		failures.append("list_sites() did not return five curated sites.")
 	else:
 		for index in 4:
 			var site: Variant = (sites as Array)[index]
@@ -719,7 +719,7 @@ func _check_m1(bridge: Object, failures: Array[String]) -> void:
 
 	if failures.is_empty():
 		print(
-			"M1.2 bridge OK: blocks=%d chunks=%d sites=4 fix=ok"
+			"M1.2 bridge OK: blocks=%d chunks=%d sites=5 fix=ok"
 			% [int(m1.get("block_count", 0)), int(m1.get("chunk_count", 0))]
 		)
 

@@ -429,6 +429,24 @@ func _apply_site_look(site_id: String) -> void:
 			water_deep = Color(0.018, 0.042, 0.055)
 			water_foam = Color(0.68, 0.72, 0.72)
 			wet_base_y = 19.5
+		"trakai_island":
+			# Lake Galvė (Trakai, Lithuania): lush green glacial moraine lawn
+			# rising gently out of deep blue-teal lake water.
+			grass_lush = Color(0.19, 0.35, 0.14)
+			grass_dry = Color(0.31, 0.40, 0.17)
+			bedrock_color = Color(0.38, 0.37, 0.35)
+			scree_color = Color(0.28, 0.27, 0.23)
+			rock_tint = Color(0.92, 0.90, 0.86)
+			grass_slope_limit = 0.48
+			scree_slope = 0.62
+			bedrock_slope = 0.78
+			shore_height = 0.0
+			wet_band = 1.4
+			water_level = 0.0
+			water_shallow = Color(0.04, 0.15, 0.20)
+			water_deep = Color(0.012, 0.058, 0.115)
+			water_foam = Color(0.72, 0.78, 0.80)
+			wet_base_y = 1.8
 		"coastal_headland":
 			# Lush windswept coastal turf over weathered slate-grey sea cliffs.
 			grass_tint = Color(0.92, 1.04, 0.92)
@@ -2444,6 +2462,9 @@ func _rebuild(mode: String) -> void:
 		"bohus":
 			method = "build_bohus"
 			label = "Bohus Fortress"
+		"trakai":
+			method = "build_trakai"
+			label = "Trakai Island Castle"
 		"showcase":
 			method = "build_m0a_showcase"
 			label = "M0a Showcase"

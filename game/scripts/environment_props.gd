@@ -431,7 +431,7 @@ func rebuild(
 	)
 	# True 3D fractured granite slabs replace the stair-stepped heightfield rim
 	# around Bohus's crag, the coastal headland and the lake island.
-	if site_id in ["bohus_bagaholmen", "coastal_headland", "lake_island"]:
+	if site_id in ["bohus_bagaholmen", "coastal_headland", "lake_island", "trakai_island"]:
 		_scatter_cliff_outcrops(
 			verts, normals, _build_cliff_exclusion_zones(elements), site_id, water_level, cliff_rng
 		)

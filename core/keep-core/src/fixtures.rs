@@ -699,6 +699,252 @@ pub fn bohus_fortress_showcase() -> SceneData {
     build_scene(&document, &terrain)
 }
 
+/// The document behind the Trakai Island Castle showcase on Lake Galvė.
+///
+/// Follows the historical early-15th-century Lithuanian Brick Gothic plan:
+/// - **Outer Foreburg (south/west trapezoid):** three massive ~10.4 m round
+///   corner artillery towers (SW, SE, NW), a single bold square South Gatehouse
+///   tower aligned with the Lake Galvė approach bridge, thick outer curtain
+///   walls with upper-gallery loops, the long Western Casemate range, and twin
+///   southern courtyard casemates.
+/// - **Internal Water Moat:** separates the Foreburg (`+1.8 m`) from the raised
+///   Ducal Palace plateau (`+2.6 m`).
+/// - **Inner Ducal Palace (north/east):** the towering 9.4 × 9.6 m square
+///   Donjon (~33 m to roof ridge), flanked by twin parallel Ducal Palace wings
+///   around a narrow inner courtyard and wrapped by a low stone-and-brick
+///   palace enclosure wall.
+pub fn trakai_fortress_document() -> CastleDocument {
+    let mut doc = CastleDocument::new();
+
+    // ---- Outer Foreburg: 3 round corner artillery towers -----------------
+    let corner_towers = [
+        (1u64, "SW Artillery Tower", [-24_000i64, 31_000i64]),
+        (2, "SE Artillery Tower", [21_000, 31_000]),
+        (3, "NW Artillery Tower", [-31_000, -4_000]),
+    ];
+    for (id, name, centre) in corner_towers {
+        let mut tower = RoundTower::new(id, name, centre, 5_200, 14_500);
+        tower.thickness_mm = 2_000;
+        tower.batter_mm = 500;
+        tower.plinth_height_mm = 1_100;
+        tower.plinth_projection_mm = 300;
+        tower.course_height_mm = 300;
+        doc.add_tower(tower);
+    }
+
+    // Single square South Gatehouse tower centred on the approach bridge axis.
+    let mut gate_tower =
+        RoundTower::new(4, "South Gatehouse Tower", [-2_000, 31_000], 4_300, 15_500);
+    gate_tower.plan = TowerPlan::Square;
+    gate_tower.orientation_deg = 0;
+    gate_tower.thickness_mm = 1_800;
+    gate_tower.batter_mm = 350;
+    gate_tower.plinth_height_mm = 1_000;
+    gate_tower.plinth_projection_mm = 250;
+    gate_tower.course_height_mm = 300;
+    doc.add_tower(gate_tower);
+
+    // ---- Outer Foreburg: trapezoidal curtain walls -----------------------
+    let foreburg_walls = [
+        (
+            10u64,
+            "South-West Curtain",
+            [-24_000i64, 31_000i64],
+            [-2_000i64, 31_000i64],
+        ),
+        (11, "South-East Curtain", [-2_000, 31_000], [21_000, 31_000]),
+        (
+            12,
+            "West Foreburg Curtain",
+            [-31_000, -4_000],
+            [-24_000, 31_000],
+        ),
+        (
+            13,
+            "North-West Moat Curtain",
+            [-31_000, -4_000],
+            [-8_000, -4_000],
+        ),
+        (
+            14,
+            "East Foreburg South Curtain",
+            [21_000, 31_000],
+            [12_000, 10_000],
+        ),
+        (
+            15,
+            "East Foreburg North Curtain",
+            [12_000, 10_000],
+            [8_000, -4_000],
+        ),
+    ];
+    for (id, name, start, end) in foreburg_walls {
+        let mut wall = BatteredWall::new(id, name, start, end, 8_200, 2_300);
+        wall.batter_mm = 350;
+        wall.plinth_height_mm = 900;
+        wall.plinth_projection_mm = 250;
+        wall.course_height_mm = 300;
+        doc.add_wall(wall);
+    }
+
+    // Upper brick firing-gallery embrasures along the south approach curtains.
+    for (id, wall_id, name, t) in [
+        (40u64, 10u64, "SW gallery loop 1", 280i64),
+        (41, 10, "SW gallery loop 2", 520),
+        (42, 10, "SW gallery loop 3", 740),
+        (43, 11, "SE gallery loop 1", 260),
+        (44, 11, "SE gallery loop 2", 500),
+        (45, 11, "SE gallery loop 3", 740),
+    ] {
+        let mut opening = Opening::arrow_loop(id, wall_id, name, t, 5_600);
+        opening.splay_depth_mm = 2_300;
+        doc.add_opening(opening);
+    }
+
+    // ---- Foreburg Casemate Ranges ----------------------------------------
+    let mut west_casemate = Range::new(
+        30,
+        "West Casemate Wing",
+        RangeKind::Hall,
+        [-23_200, 13_500],
+        79,
+    );
+    west_casemate.length_mm = 27_000;
+    west_casemate.width_mm = 7_000;
+    west_casemate.wall_height_mm = 8_200;
+    west_casemate.roof_pitch_deg = 48;
+    doc.add_range(west_casemate);
+
+    let mut sw_casemate = Range::new(
+        31,
+        "South-West Casemate",
+        RangeKind::Kitchen,
+        [-13_500, 27_200],
+        0,
+    );
+    sw_casemate.length_mm = 12_500;
+    sw_casemate.width_mm = 5_000;
+    sw_casemate.wall_height_mm = 5_600;
+    sw_casemate.roof_pitch_deg = 42;
+    doc.add_range(sw_casemate);
+
+    let mut se_casemate = Range::new(
+        32,
+        "South-East Casemate",
+        RangeKind::Kitchen,
+        [9_500, 27_200],
+        0,
+    );
+    se_casemate.length_mm = 12_500;
+    se_casemate.width_mm = 5_000;
+    se_casemate.wall_height_mm = 5_600;
+    se_casemate.roof_pitch_deg = 42;
+    doc.add_range(se_casemate);
+
+    // ---- Inner Ducal Palace (across the internal water moat) -------------
+    // Towering 6-storey square Donjon (~9.4 x 9.6 m, ~33 m to roof ridge).
+    let mut donjon = Keep::new(20, "Ducal Donjon", [-2_000, -18_500], 0);
+    donjon.width_mm = 9_400;
+    donjon.depth_mm = 9_600;
+    donjon.height_mm = 24_500;
+    donjon.wall_thickness_mm = 2_900;
+    donjon.batter_mm = 350;
+    donjon.plinth_height_mm = 900;
+    doc.add_keep(donjon);
+
+    // Twin parallel Ducal Palace wings framing the narrow inner courtyard.
+    let mut west_palace = Range::new(
+        33,
+        "West Ducal Palace Wing",
+        RangeKind::Hall,
+        [-6_500, -30_500],
+        90,
+    );
+    west_palace.length_mm = 20_500;
+    west_palace.width_mm = 9_200;
+    west_palace.wall_height_mm = 13_500;
+    west_palace.roof_pitch_deg = 48;
+    doc.add_range(west_palace);
+
+    let mut east_palace = Range::new(
+        34,
+        "East Ducal Palace Wing",
+        RangeKind::Chapel,
+        [10_500, -30_500],
+        90,
+    );
+    east_palace.length_mm = 20_500;
+    east_palace.width_mm = 9_200;
+    east_palace.wall_height_mm = 13_500;
+    east_palace.roof_pitch_deg = 48;
+    doc.add_range(east_palace);
+
+    // North palace closing wall completing the inner courtyard.
+    let mut north_palace_wall = BatteredWall::new(
+        16,
+        "North Palace Wall",
+        [-6_500, -40_200],
+        [10_500, -40_200],
+        12_500,
+        2_500,
+    );
+    north_palace_wall.batter_mm = 250;
+    north_palace_wall.plinth_height_mm = 800;
+    north_palace_wall.course_height_mm = 300;
+    doc.add_wall(north_palace_wall);
+
+    // Low stone-and-brick perimeter wall wrapping the raised Ducal Palace islet.
+    let palace_enclosure = [
+        (
+            17u64,
+            "Palace Moat Wall West",
+            [-15_500i64, -15_500i64],
+            [-6_500i64, -15_500i64],
+        ),
+        (
+            18,
+            "Palace Moat Wall East",
+            [2_500, -15_500],
+            [19_500, -15_500],
+        ),
+        (
+            19,
+            "Palace East Enclosure",
+            [19_500, -15_500],
+            [19_500, -44_500],
+        ),
+        (
+            21,
+            "Palace North Enclosure",
+            [19_500, -44_500],
+            [-15_500, -44_500],
+        ),
+        (
+            22,
+            "Palace West Enclosure",
+            [-15_500, -44_500],
+            [-15_500, -15_500],
+        ),
+    ];
+    for (id, name, start, end) in palace_enclosure {
+        let mut wall = BatteredWall::new(id, name, start, end, 5_600, 1_600);
+        wall.batter_mm = 250;
+        wall.plinth_height_mm = 700;
+        wall.plinth_projection_mm = 200;
+        wall.course_height_mm = 300;
+        doc.add_wall(wall);
+    }
+
+    doc
+}
+
+/// Build the Trakai Island Castle showcase on Lake Galvė.
+pub fn trakai_fortress_showcase() -> SceneData {
+    let terrain = SiteTerrain::for_site("trakai_island").expect("trakai_island is a curated site");
+    let document = trakai_fortress_document();
+    build_scene(&document, &terrain)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1112,6 +1358,49 @@ mod tests {
         assert!(!scene.terrain_mesh.positions.is_empty());
 
         let other = bohus_fortress_showcase();
+        assert_eq!(scene.layout_hash, other.layout_hash);
+        assert_eq!(scene.block_count, other.block_count);
+        assert_eq!(scene.triangle_count, other.triangle_count);
+    }
+
+    #[test]
+    fn trakai_fortress_showcase_validates_and_builds() {
+        let document = trakai_fortress_document();
+        let terrain = SiteTerrain::for_site("trakai_island").unwrap();
+        let style = StylePack::find("baltic_brick").unwrap();
+
+        assert_eq!(document.keeps().count(), 1);
+        assert_eq!(document.ranges().count(), 5);
+        assert_eq!(document.opening_count(), 6);
+
+        // Internal defensive water moat separates foreburg (+1.8 m) and palace (+2.6 m).
+        assert!(terrain.height_mm(0, 15_000) > 1_000);
+        assert!(terrain.height_mm(0, -10_000) < -500);
+        assert!(terrain.height_mm(0, -28_000) > 1_800);
+
+        let report = validate_structure(&document, &terrain, &style);
+        assert!(
+            report.passed,
+            "Trakai fortress must pass structural checks: {:?}",
+            report.findings
+        );
+        assert_eq!(report.error_count(), 0, "findings: {:?}", report.findings);
+
+        let scene = trakai_fortress_showcase();
+        assert!(
+            scene.block_count > 8_000,
+            "scene had {} blocks",
+            scene.block_count
+        );
+        assert!(
+            scene.block_count < 45_000,
+            "scene had {} blocks",
+            scene.block_count
+        );
+        assert!(!scene.chunks.is_empty());
+        assert!(!scene.terrain_mesh.positions.is_empty());
+
+        let other = trakai_fortress_showcase();
         assert_eq!(scene.layout_hash, other.layout_hash);
         assert_eq!(scene.block_count, other.block_count);
         assert_eq!(scene.triangle_count, other.triangle_count);

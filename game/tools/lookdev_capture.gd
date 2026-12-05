@@ -69,6 +69,42 @@ const SHOTS := [
 ]
 
 
+const TRAKAI_SHOTS := [
+	{
+		"id": "01_bridge_approach",
+		"label": "Bridge Approach & South Gatehouse (Summer)",
+		"season": "summer",
+		"eye": Vector3(14.0, 6.2, 82.0),
+		"target": Vector3(-2.0, 11.0, 14.0),
+		"fov": 46.0,
+	},
+	{
+		"id": "02_foreburg_courtyard",
+		"label": "Foreburg Towers & Donjon (Summer)",
+		"season": "summer",
+		"eye": Vector3(-48.0, 20.0, 56.0),
+		"target": Vector3(-4.0, 12.0, 6.0),
+		"fov": 46.0,
+	},
+	{
+		"id": "03_aerial_overview",
+		"label": "Lake Galvė Aerial Overview (Summer)",
+		"season": "summer",
+		"eye": Vector3(58.0, 54.0, 88.0),
+		"target": Vector3(-2.0, 8.0, 0.0),
+		"fov": 45.0,
+	},
+	{
+		"id": "04_lake_reeds",
+		"label": "Lakeside Silhouette & Reflections (Summer)",
+		"season": "summer",
+		"eye": Vector3(-62.0, 5.5, 76.0),
+		"target": Vector3(-2.0, 12.5, 4.0),
+		"fov": 44.0,
+	},
+]
+
+
 func _initialize() -> void:
 	call_deferred("_run")
 
@@ -76,6 +112,7 @@ func _initialize() -> void:
 func _parse_args() -> Dictionary:
 	var out_dir := "/tmp/keepwright_lookdev"
 	var label := ""
+	var preset := "bohus"
 	var gray_clay := false
 	var user_args := OS.get_cmdline_user_args()
 	var i := 0
@@ -87,12 +124,15 @@ func _parse_args() -> Dictionary:
 		elif arg == "--label" and i + 1 < user_args.size():
 			label = user_args[i + 1]
 			i += 2
+		elif arg == "--preset" and i + 1 < user_args.size():
+			preset = user_args[i + 1]
+			i += 2
 		elif arg == "--gray-clay":
 			gray_clay = true
 			i += 1
 		else:
 			i += 1
-	return {"out_dir": out_dir, "label": label, "gray_clay": gray_clay}
+	return {"out_dir": out_dir, "label": label, "preset": preset, "gray_clay": gray_clay}
 
 
 func _is_foliage_card_node(node: Node) -> bool:
@@ -169,6 +209,7 @@ func _run() -> void:
 	var opts := _parse_args()
 	var out_dir: String = opts["out_dir"]
 	var run_label: String = opts["label"]
+	var preset: String = opts["preset"]
 	var gray_clay: bool = opts["gray_clay"]
 
 	var err := DirAccess.make_dir_recursive_absolute(out_dir)
@@ -186,9 +227,13 @@ func _run() -> void:
 	var main := packed.instantiate()
 	root.add_child(main)
 
-	# Let Bohus Fortress build, scatter props, and compile pipelines.
+	# Let the default showcase build, then switch preset if requested.
 	for _i in range(12):
 		await RenderingServer.frame_post_draw
+	if preset == "trakai" and main.has_method("_rebuild"):
+		main.call("_rebuild", "trakai")
+		for _i in range(12):
+			await RenderingServer.frame_post_draw
 
 	_hide_ui(main)
 	if gray_clay:
@@ -211,7 +256,8 @@ func _run() -> void:
 	var vp_size := vp.get_visible_rect().size if vp != null else Vector2(1280, 720)
 	var shot_records: Array = []
 
-	for shot in SHOTS:
+	var active_shots: Array = TRAKAI_SHOTS if preset == "trakai" else SHOTS
+	for shot in active_shots:
 		var shot_id: String = shot["id"]
 		var shot_label: String = shot["label"]
 		var season: String = shot["season"]

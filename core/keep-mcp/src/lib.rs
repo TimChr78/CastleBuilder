@@ -2549,7 +2549,7 @@ mod tests {
         assert_eq!(site["site"]["id"], "m0a_promontory");
         assert_eq!(site["site"]["name"], "River Promontory");
         let available = site["available_sites"].as_array().unwrap();
-        assert_eq!(available.len(), 4);
+        assert_eq!(available.len(), 5);
         let ids: Vec<&str> = available
             .iter()
             .map(|site| site["id"].as_str().unwrap())
@@ -2560,7 +2560,8 @@ mod tests {
                 "m0a_promontory",
                 "coastal_headland",
                 "lake_island",
-                "bohus_bagaholmen"
+                "bohus_bagaholmen",
+                "trakai_island",
             ]
         );
 

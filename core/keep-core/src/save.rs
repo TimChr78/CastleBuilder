@@ -37,6 +37,7 @@ pub const KNOWN_SITE_IDS: &[&str] = &[
     "coastal_headland",
     "lake_island",
     "bohus_bagaholmen",
+    "trakai_island",
 ];
 
 /// The JSON shape of `castle.keep.json`.
@@ -714,7 +715,7 @@ mod tests {
 
     #[test]
     fn all_three_curated_sites_round_trip_through_save() {
-        assert_eq!(KNOWN_SITE_IDS.len(), 4);
+        assert_eq!(KNOWN_SITE_IDS.len(), 5);
         for site_id in KNOWN_SITE_IDS {
             let terrain = SiteTerrain::for_site(site_id).expect("known site");
             let session = Session::from_document(*site_id, terrain, CastleDocument::new());

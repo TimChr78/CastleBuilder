@@ -1,0 +1,11 @@
+{
+  "id": "trakai_island",
+  "name": "Lake Galvė — Trakai Island Castle",
+  "description": "A low glacial moraine island in Lithuania's Lake Galvė, split by an internal defensive water moat between a trapezoidal brick-and-fieldstone foreburg and a raised ducal palace islet, approached by a long wooden footbridge and framed by wooded satellite islets.",
+  "latitude_deg": 54.652,
+  "landforms": [
+    "glacial_lake_island",
+    "internal_moat",
+    "wooded_islets"
+  ]
+}

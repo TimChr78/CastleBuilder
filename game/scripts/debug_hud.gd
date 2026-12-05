@@ -68,6 +68,7 @@ const SLATE_BORDER := Color(0.36, 0.44, 0.52, 0.58)
 
 const CASTLE_ENTRIES := [
 	["bohus", "Bohus Fortress"],
+	["trakai", "Trakai Castle"],
 	["m1", "M1 Edwardian"],
 	["m2", "M2 Baltic"],
 	["showcase", "M0a"],
@@ -81,6 +82,7 @@ const STYLE_ENTRIES := [
 ]
 const SITE_ENTRIES := [
 	["bohus_bagaholmen", "Bagaholmen"],
+	["trakai_island", "Trakai (Lake Galvė)"],
 	["m0a_promontory", "Promontory"],
 	["coastal_headland", "Headland"],
 	["lake_island", "Lake Island"],
