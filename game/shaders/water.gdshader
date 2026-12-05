@@ -201,7 +201,11 @@ void fragment() {
 	// overhead Plan Summer river and the near Headland sea keep crisp wavelets
 	// and micro-glints instead of flattening into a milky sheet. Still faded
 	// before it can alias into moire.
-	float chop_fade = 1.0 - smoothstep(48.0, 160.0, cam_dist);
+	float chop_fade = 1.0 - smoothstep(
+		bohus_river ? 75.0 : 48.0,
+		bohus_river ? 220.0 : 160.0,
+		cam_dist
+	);
 	float swell_fade = 1.0 - smoothstep(220.0, 700.0, cam_dist);
 	// Broad open-ocean swell: a very low-frequency octave that gives the
 	// Headland sea rolling swells, dark blue troughs and sunlit glints far into
@@ -252,8 +256,8 @@ void fragment() {
 	float med_gain = 1.0 + smoothstep(24.0, 240.0, cam_dist) * 0.55;
 	float summer = summer_water ? 1.0 : 0.0;
 	// The river keeps crisp wind chop & wavelets catching sunlit glints.
-	float chop_gain = bohus_river ? 2.15 : 1.0 + 0.42 * summer;
-	float wavelet_gain = bohus_river ? 1.85 : 1.0 + 0.32 * summer;
+	float chop_gain = bohus_river ? 2.65 : 1.0 + 0.42 * summer;
+	float wavelet_gain = bohus_river ? 2.15 : 1.0 + 0.32 * summer;
 	n = normalize(n + swell * swell_fade + chop * chop_fade * chop_gain
 		+ ocean * ocean_fade + med_swell * med_fade * med_gain * wavelet_gain);
 
@@ -486,6 +490,9 @@ void fragment() {
 	vec3 sky_refl;
 	if (use_sky_panorama) {
 		vec3 ray = world_to_sky * refl;
+		// Keep steep wavelet reflections above the HDRI ground hemisphere so
+		// wave troughs reflect sky/clouds rather than muddy brown horizon dirt.
+		ray = normalize(vec3(ray.x, max(ray.y, 0.04), ray.z));
 		vec2 uv = vec2(fract(atan(ray.x, -ray.z) / TAU), acos(clamp(ray.y, -1.0, 1.0)) / PI);
 		sky_refl = texture(sky_panorama, uv).rgb;
 	} else {
@@ -638,25 +645,36 @@ void fragment() {
 	// Darken SSR reflections of the crag/fortress on Bohus summer river so
 	// shadowed water under the island reads as deep near-black reflective ink,
 	// while open-sky water (no SSR hit) reflects crisp silver-blue Nordic sky.
-	float ssr_gain = summer_river ? 0.58 : 0.92;
+	float ssr_gain = summer_river ? 0.44 : 0.92;
 	sky_refl = mix(sky_refl, ssr_col * ssr_gain, ssr_hit * 0.92 * (1.0 - ice_mask));
 	if (bohus_river) {
 		float river_bank = smoothstep(0.0, 8.5, d_noisy);
-		sky_refl *= mix(0.14, 1.0, river_bank);
+		sky_refl *= mix(0.12, 1.0, river_bank);
 	}
 	if (summer_river) {
-		float open_sky_mask = 1.0 - ssr_hit * 0.85;
+		float open_sky_mask = 1.0 - ssr_hit * 0.88;
 		float reflection_luma = dot(sky_refl, vec3(0.2126, 0.7152, 0.0722));
-		sky_refl = mix(sky_refl, reflection_luma * vec3(0.88, 1.02, 1.16), 0.36);
-		sky_refl *= mix(0.86, 1.24, open_sky_mask * smoothstep(0.12, 0.68, fres));
+		// Cool crisp silver-blue Nordic sky reflection on open water, matching
+		// the 1.48 HDR sky multiplier without muddying into brown-grey.
+		sky_refl = mix(sky_refl, reflection_luma * vec3(0.80, 0.98, 1.22), 0.44 * open_sky_mask);
+		sky_refl *= mix(0.82, 1.42, open_sky_mask * smoothstep(0.08, 0.62, fres));
 	}
 
 	// Deep dark troughs survive at steep view angles and on back-sloped ripple
 	// faces; grazing wave facets flash crisp sky/cloud mirror reflections.
 	float facet_tilt = clamp(1.0 - max(dot(n, view_dir), 0.0), 0.0, 1.0);
-	float wave_fres = clamp(mix(fres, pow(facet_tilt, 3.6), 0.42), 0.0, 1.0);
+	float wave_fres = clamp(
+		mix(fres, pow(facet_tilt, summer_river ? 2.8 : 3.6), summer_river ? 0.62 : 0.42),
+		0.0,
+		1.0
+	);
+	if (summer_river) {
+		// Sharp contrast between dark wind-trough backs and sky-flashing wave crests.
+		float crest_flash = smoothstep(0.08, 0.68, s0 * 0.65 + h0 * 0.35);
+		wave_fres = clamp(wave_fres * mix(0.42, 1.38, crest_flash), 0.0, 1.0);
+	}
 	float refl_mix = mix(wave_fres, max(wave_fres, mix(0.54, 0.36, summer_lake)), ssr_hit * (1.0 - ice_mask));
-	vec3 col = mix(water * (summer_river ? 0.45 : 1.0), sky_refl, refl_mix);
+	vec3 col = mix(water * (summer_river ? 0.24 : 1.0), sky_refl, refl_mix);
 
 	// Keep the Winter body dark while retaining grazing sky and scene reflections.
 	vec3 winter_base = vec3(0.014, 0.026, 0.048);
@@ -686,10 +704,10 @@ void fragment() {
 	col += crest_tint * (crest * sun_face * (1.0 - fres) * 0.20);
 	vec3 halfway = normalize(sun + view_dir);
 	float glint = pow(max(dot(n, halfway), 0.0), sun_glint_power);
-	float sharp_sparkle = pow(max(dot(n, halfway), 0.0), 140.0) * 0.52;
-	float sparkle = 0.60 + 0.35 * smoothstep(-0.15, 0.65, s0);
+	float sharp_sparkle = pow(max(dot(n, halfway), 0.0), 140.0) * (summer_river ? 0.88 : 0.52);
+	float sparkle = 0.60 + 0.38 * smoothstep(-0.12, 0.62, s0);
 	glint = glint * sun_glint_strength * sparkle * (0.35 + 0.65 * fres) + sharp_sparkle * (0.40 + 0.60 * fres);
-	glint = clamp(glint, 0.0, 0.48);
+	glint = clamp(glint, 0.0, summer_river ? 0.78 : 0.48);
 	float top_down = smoothstep(0.28, 0.68, abs(view_dir.y));
 	glint *= (1.0 - top_down * 0.62);
 	col += sun_color.rgb * glint;
@@ -779,7 +797,16 @@ void fragment() {
 	// horizon haze well before the plane's far edge.
 	float horizon_mist = smoothstep(260.0, 1200.0, cam_dist);
 	horizon_mist = pow(horizon_mist, 1.15);
-	ALBEDO = col * (1.0 - horizon_mist * 0.92);
+	if (summer_river) {
+		// Physically split dielectric river water: ALBEDO holds only the deep
+		// dark body + foam so the warm afternoon sun never turns open-sky
+		// reflections muddy brown-tan, while EMISSION carries the already-lit
+		// Fresnel sky/cloud + SSR reflections and crisp wavelet sun glints.
+		vec3 river_body = mix(water * 0.18, foam_color.rgb * 0.85, foam * 0.36);
+		ALBEDO = river_body * (1.0 - horizon_mist * 0.92);
+	} else {
+		ALBEDO = col * (1.0 - horizon_mist * 0.92);
+	}
 	// Phase 38B: open-water roughness stays low (0.05..0.11) so the sky/SSR
 	// reflection reads as crisp dark mirror water at every distance. The old
 	// 0.20..0.36 body plus the near-0.85 overhead push was turning the near river
@@ -790,14 +817,19 @@ void fragment() {
 	ROUGHNESS = mix(ROUGHNESS, 0.12, top_down * 0.30);
 	ROUGHNESS = mix(ROUGHNESS, 0.06, winter_factor);
 	ROUGHNESS = mix(ROUGHNESS, bohus_river ? 0.46 : mix(0.78, 0.62, brash_share), ice_mask);
-	SPECULAR = mix(0.68, 0.30, top_down);
+	SPECULAR = mix(summer_river ? 0.85 : 0.68, 0.30, top_down);
 	SPECULAR = mix(SPECULAR, mix(0.14, 0.25, brash_share), ice_mask);
 	METALLIC = 0.0;
 	ALPHA = clamp(mix(mix(0.78, 0.92, summer_lake), 1.0, smoothstep(0.0, 0.35, max(depth_t, fres * 0.50))) + foam * 0.12, 0.0, 1.0);
 	ALPHA = mix(ALPHA, 1.0, ice_mask);
 	// Restrained emissive body floor (0.07) so shaded river water & ripple
 	// troughs stay deep dark mirror-slate while far horizon still dissolves cleanly.
-	EMISSION = mix(col * mix(0.07, 0.05, horizon), sky_color.rgb * 0.94, horizon_mist * 0.92);
+	if (summer_river) {
+		vec3 river_refl_emit = sky_refl * refl_mix * 0.68 + sun_color.rgb * glint * 0.55;
+		EMISSION = mix(river_refl_emit, sky_color.rgb * 0.94, horizon_mist * 0.92);
+	} else {
+		EMISSION = mix(col * mix(0.07, 0.05, horizon), sky_color.rgb * 0.94, horizon_mist * 0.92);
+	}
 	if (bohus_river) {
 		// Cool fill stays blue under warm direct winter sunlight.
 		EMISSION += vec3(0.04, 0.08, 0.14) * ice_mask * (1.0 - horizon_mist);
