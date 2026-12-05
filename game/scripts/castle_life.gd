@@ -5995,8 +5995,8 @@ func _add_trakai_donjon_roof(keep: Dictionary, index: int, terrain_mesh: ArrayMe
 			gst.set_normal(qn); gst.add_vertex(q3)
 		_add_mesh_instance(root, gst.commit(), brick_mat, Vector3.ZERO, "BrickGable", true)
 
-		# Three small dark ventilation slits at the base of the central blind arches
-		# (matching the real Trakai Donjon gable photo).
+		# Three small dark ventilation slits + projecting Gothic blind-arcade
+		# brick pilasters framing the 3 lancet niches on the Donjon gable.
 		var slit_mat := StandardMaterial3D.new()
 		slit_mat.albedo_color = Color(0.035, 0.03, 0.028)
 		slit_mat.roughness = 0.95
@@ -6008,6 +6008,30 @@ func _add_trakai_donjon_roof(keep: Dictionary, index: int, terrain_mesh: ArrayMe
 				Vector3(sx, 2.35, z_out + side_z * 0.02),
 				"GableSlit", false
 			)
+		var pilaster_specs := [
+			[-2.15, 3.2],
+			[-0.72, 4.9],
+			[0.72, 4.9],
+			[2.15, 3.2],
+		]
+		for pspec in pilaster_specs:
+			var px := float(pspec[0])
+			var ph := float(pspec[1])
+			var pil := BoxMesh.new()
+			pil.size = Vector3(0.26, ph, 0.18)
+			_add_mesh_instance(
+				root, pil, brick_mat,
+				Vector3(px, 1.15 + ph * 0.5, z_out + side_z * 0.06),
+				"GablePilaster", true
+			)
+		# Horizontal brick cornice band at the base of the gable parapet.
+		var cornice := BoxMesh.new()
+		cornice.size = Vector3(width + 0.18, 0.20, 0.22)
+		_add_mesh_instance(
+			root, cornice, brick_mat,
+			Vector3(0.0, 1.12, z_out + side_z * 0.07),
+			"GableCornice", true
+		)
 
 	# Solid brick parapet skirt covering keep-core merlons around the eaves.
 	var skirt := BoxMesh.new()
@@ -6076,13 +6100,14 @@ func _add_trakai_gate_portal(towers: Array) -> void:
 				"PortalArch", false
 			)
 			atn.rotation.x = PI * 0.5
-			# Upper Gothic window above the gate arch.
-			var win := BoxMesh.new()
-			win.size = Vector3(1.15, 2.1, 0.25)
-			_add_mesh_instance(
-				root, win, dark_mat,
-				Vector3(0.0, 8.8, side_z * (radius + 0.02)),
-				"UpperWindow", false
+			# Upper Gothic arched window with mullion, transom, and brick sill.
+			var frame_mat: Material = _timber_dark_material if _timber_dark_material != null else _iron_material
+			var sill_mat: Material = _trakai_brick_material if _trakai_brick_material != null else _stone_material
+			_place_trakai_arched_window(
+				root,
+				Vector3(0.0, 8.75, side_z * (radius + 0.05)),
+				0.0 if side_z > 0.0 else PI,
+				0.96, 2.25, dark_mat, frame_mat, sill_mat
 			)
 
 
