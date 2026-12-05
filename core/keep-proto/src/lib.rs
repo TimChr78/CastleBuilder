@@ -3049,7 +3049,7 @@ mod tests {
         };
         let value = serde_json::to_value(&get_site).unwrap();
         assert_eq!(value["site"]["id"], "m0a_promontory");
-        assert_eq!(value["available_sites"].as_array().unwrap().len(), 4);
+        assert_eq!(value["available_sites"].as_array().unwrap().len(), 5);
         assert_eq!(
             serde_json::from_value::<GetSiteResponse>(value).unwrap(),
             get_site

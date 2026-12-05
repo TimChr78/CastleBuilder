@@ -2845,10 +2845,9 @@ fn layout_range(
         if y1 <= y0 {
             break;
         }
-        // Widen each stepped gable course slightly (+280 mm) so its outer
-        // corner tucks cleanly inside the pitched roof slab thickness instead
-        // of leaving triangular daylight pinholes along the eaves/slope.
-        let run_half = ((((ridge_y - y1) as f64 / pitch_tan) as i64) + 280).clamp(0, half_w);
+        // Keep each stepped gable course cleanly tucked beneath the pitched
+        // roof slab thickness so gable blocks never poke through the roof slope.
+        let run_half = ((((ridge_y - y1) as f64 / pitch_tan) as i64) + 60).clamp(0, half_w);
         if run_half < 300 {
             break;
         }
@@ -2927,7 +2926,7 @@ fn layout_range(
     // (in plan *and* elevation) are dropped. A curtain abutting the eave trims
     // the outer courses and leaves the rest of the roof intact instead of
     // deleting the whole slope.
-    let roof_thickness = 180i64;
+    let roof_thickness = 260i64;
     let strip = 850i64;
     const SLOPE_SEGMENTS: i64 = 7;
     let roof_tint = match range.kind {

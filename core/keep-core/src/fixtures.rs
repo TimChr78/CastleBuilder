@@ -474,14 +474,13 @@ pub fn bohus_fortress_document() -> CastleDocument {
     }
 
     // ---- Inner citadel: royal wing and courtyard buildings ---------------
-    // The long west royal range, crossed at exactly 90° by the chapel wing to
-    // form the unmistakable cruciform red roof of the 1771 bird's-eye plan. The
-    // cross-arm is deliberately long and slender so it reads as a bold `+` from
-    // above: the 21 m spine and 15.5 m cross-arm protrude more than five metres
-    // beyond the spine on both sides. The cross-wing sits clear of both Fars Hatt
-    // and Mors Mössa.
-    let mut west_hall = Range::new(30, "West Royal Wing", RangeKind::Hall, [-17_500, 8_000], 69);
-    west_hall.length_mm = 21_000;
+    // Tucked cleanly inside the inner citadel curtain walls (zero wall-through-
+    // roof clipping): West Royal Wing hugs the inner face of the West Curtain,
+    // crossed by the Chapel Wing projecting into the courtyard; South Garrison
+    // hugs the inner face of the South Curtain; East Great Hall hugs the inner
+    // face of the East Curtain.
+    let mut west_hall = Range::new(30, "West Royal Wing", RangeKind::Hall, [-11_200, 7_500], 69);
+    west_hall.length_mm = 17_500;
     west_hall.width_mm = 4_200;
     west_hall.wall_height_mm = 9_600;
     west_hall.roof_pitch_deg = 46;
@@ -491,41 +490,39 @@ pub fn bohus_fortress_document() -> CastleDocument {
         31,
         "Cross-Wing Chapel",
         RangeKind::Chapel,
-        [-16_500, 5_500],
+        [-11_200, 6_400],
         -21,
     );
-    west_cross.length_mm = 15_500;
+    west_cross.length_mm = 11_000;
     west_cross.width_mm = 4_200;
     west_cross.wall_height_mm = 9_600;
     west_cross.roof_pitch_deg = 46;
     doc.add_range(west_cross);
 
-    // South wing along the inner south curtain, clear of Mors Mössa and the SE
-    // drum so the open courtyard stays readable from above.
+    // South wing tucked inside the inner south curtain, clear of Mors Mössa.
     let mut south_kitchen = Range::new(
         32,
         "South Garrison / Kitchen Wing",
         RangeKind::Kitchen,
-        [-13_500, 21_500],
+        [-12_800, 17_200],
         6,
     );
-    south_kitchen.length_mm = 10_500;
+    south_kitchen.length_mm = 10_000;
     south_kitchen.width_mm = 4_200;
     south_kitchen.wall_height_mm = 8_400;
     south_kitchen.roof_pitch_deg = 42;
     doc.add_range(south_kitchen);
 
-    // The East Great Hall runs along the inner east curtain, well clear of the
-    // cruciform west wing so the courtyard and the `+` crossing stay open.
+    // East Great Hall tucked cleanly inside the inner east curtain.
     let mut east_hall = Range::new(
         33,
         "East Great Hall / Arsenal",
         RangeKind::Hall,
-        [3_500, 12_500],
+        [-1_800, 10_600],
         58,
     );
-    east_hall.length_mm = 14_500;
-    east_hall.width_mm = 4_800;
+    east_hall.length_mm = 12_500;
+    east_hall.width_mm = 4_600;
     east_hall.wall_height_mm = 9_200;
     east_hall.roof_pitch_deg = 44;
     doc.add_range(east_hall);

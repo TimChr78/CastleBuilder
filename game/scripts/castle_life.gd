@@ -1246,12 +1246,16 @@ func _add_konsten_basin(terrain_mesh: ArrayMesh = null) -> void:
 	_cistern_water_mat = water_material
 
 	# Substantial weathered granite coping: a 0.75 m wide kerb all round the
-	# basin whose outer face runs from the ground up to the rim top, so it reads
-	# unmistakably as a solid stone-walled water reservoir and not a painted
-	# rectangle on the grass. Dark weathered cool-grey Bohus granite that matches
-	# the curtain walls, never the old pale beige kerb stone.
+	# basin whose outer foundation skirt extends 4.5 m down into the sloping
+	# crag so no downhill corner can ever float above the grass.
+	_ensure_bohus_coping_material()
+	var basin_wall_material: Material = (
+		_shared_masonry_material
+		if _shared_masonry_material != null
+		else (_bohus_coping_material if _bohus_coping_material != null else _coping_material)
+	)
 	var rim := 0.75
-	var kerb_height := rim_height + seat_lift
+	var kerb_height := rim_height + seat_lift + 4.5
 	var kerb_centre_y := rim_height - kerb_height * 0.5
 	var long_kerb := BoxMesh.new()
 	long_kerb.size = Vector3(size.x + rim * 2.0, kerb_height, rim)
@@ -1260,28 +1264,22 @@ func _add_konsten_basin(terrain_mesh: ArrayMesh = null) -> void:
 	var half_y := size.y * 0.5 + rim * 0.5
 	var half_x := size.x * 0.5 + rim * 0.5
 	_add_mesh_instance(
-		root, long_kerb, _coping_material, Vector3(0.0, kerb_centre_y, -half_y), "CopingN", true
+		root, long_kerb, basin_wall_material, Vector3(0.0, kerb_centre_y, -half_y), "CopingN", true
 	)
 	_add_mesh_instance(
-		root, long_kerb, _coping_material, Vector3(0.0, kerb_centre_y, half_y), "CopingS", true
+		root, long_kerb, basin_wall_material, Vector3(0.0, kerb_centre_y, half_y), "CopingS", true
 	)
 	_add_mesh_instance(
-		root, short_kerb, _coping_material, Vector3(-half_x, kerb_centre_y, 0.0), "CopingW", true
+		root, short_kerb, basin_wall_material, Vector3(-half_x, kerb_centre_y, 0.0), "CopingW", true
 	)
 	_add_mesh_instance(
-		root, short_kerb, _coping_material, Vector3(half_x, kerb_centre_y, 0.0), "CopingE", true
+		root, short_kerb, basin_wall_material, Vector3(half_x, kerb_centre_y, 0.0), "CopingE", true
 	)
 
-	# Real basin walls, not a floating rim: four 1.8 m deep inner faces rise to
+	# Real basin walls, not a floating rim: four deep inner faces rise to
 	# the coping top and sink well below the water line, so stone encloses the
 	# water on all four sides and the surface visibly sits down inside the tank.
-	# Phase 24B: the inner-ward reservoir rim walls are now textured Nordic
-	# granite too, matching Bohus's copings instead of plain beige limestone.
-	_ensure_bohus_coping_material()
-	var basin_wall_material: Material = (
-		_bohus_coping_material if _bohus_coping_material != null else _coping_material
-	)
-	var wall_depth := 1.8
+	var wall_depth := 4.5
 	var wall_thickness := 0.6
 	var wall_y := rim_height - wall_depth * 0.5
 	var long_wall := BoxMesh.new()
