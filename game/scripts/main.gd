@@ -1057,10 +1057,14 @@ func _apply_sun_time(hour: float) -> void:
 			fog_color = horizon.lerp(Color(0.22, 0.34, 0.40), 0.56)
 			fog_depth_begin = 430.0
 			fog_depth_end = 1550.0
-		elif _active_site_id == "trakai_island" and _visual_season == "summer":
-			# Clear Lithuanian summer lake air so the 115 m aerial overview
-			# stays razor-sharp and high-contrast while distant shores soften gently.
-			fog_color = horizon.lerp(Color(0.56, 0.68, 0.78), 0.42)
+		elif _active_site_id == "trakai_island":
+			# Clear Lithuanian lake air across all seasons so the 115 m aerial
+			# overview stays razor-sharp while distant shores soften gently.
+			fog_color = (
+				horizon.lerp(Color(0.76, 0.84, 0.94), 0.55)
+				if _visual_season == "winter"
+				else horizon.lerp(Color(0.56, 0.68, 0.78), 0.42)
+			)
 			fog_depth_begin = 380.0
 			fog_depth_end = 1750.0
 			fog_density = 0.0014

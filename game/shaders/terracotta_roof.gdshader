@@ -18,6 +18,7 @@ uniform float normal_strength : hint_range(0.0, 3.0) = 1.45;
 uniform float parallax_depth : hint_range(0.0, 0.08) = 0.022;
 uniform float ao_strength : hint_range(0.0, 1.0) = 0.72;
 uniform bool radial_cone = false;
+uniform float snow_cover : hint_range(0.0, 1.0) = 0.0;
 
 varying vec3 v_world_pos;
 varying vec3 v_world_normal;
@@ -129,12 +130,29 @@ void fragment() {
 	float moss_n = vnoise(v_world_pos.xz * 0.22 + vec2(4.1, 9.7)) * 0.65
 		+ vnoise(v_world_pos.xz * 0.68 + vec2(11.3, 2.5)) * 0.35;
 	float moss_mask = smoothstep(0.60, 0.84, moss_n) * (radial_cone ? 0.22 : 0.42);
-	alb = mix(alb, vec3(0.18, 0.22, 0.08), moss_mask);
+	alb = mix(alb, vec3(0.18, 0.22, 0.08), moss_mask * (1.0 - snow_cover * 0.85));
+
+	// Winter snowdrifts dusting terracotta clay-tile roofs (thicker on eaves
+	// and gentler slopes, letting warm red tiles peek through steep faces).
+	float roof_snow = 0.0;
+	if (snow_cover > 0.01) {
+		float sn_n = vnoise(v_world_pos.xz * 0.35 + vec2(3.7, 8.1)) * 0.65
+			+ vnoise(v_world_pos.xz * 1.15 + vec2(11.2, 4.4)) * 0.35;
+		float slope_hold = smoothstep(0.24, 0.68, wn.y);
+		float cone_bias = radial_cone ? mix(0.88, 0.48, smoothstep(0.0, 0.85, UV.y)) : 0.78;
+		roof_snow = smoothstep(0.28, 0.68, sn_n * 0.65 + slope_hold * 0.45 + cone_bias * 0.30) * snow_cover;
+		vec3 snow_col = mix(vec3(0.86, 0.91, 0.97), vec3(0.95, 0.97, 1.00), sn_n);
+		alb = mix(alb, snow_col, roof_snow * 0.88);
+	}
 
 	ALBEDO = alb;
-	ROUGHNESS = clamp(rgh * 0.45 + 0.48 + (1.0 - detail_fade) * 0.12, 0.58, 0.95);
+	ROUGHNESS = mix(
+		clamp(rgh * 0.45 + 0.48 + (1.0 - detail_fade) * 0.12, 0.58, 0.95),
+		0.56,
+		roof_snow
+	);
 	METALLIC = 0.0;
-	SPECULAR = 0.22;
+	SPECULAR = mix(0.22, 0.38, roof_snow);
 	AO = mix(1.0, tex_ao, ao_strength * mix(0.35, 1.0, detail_fade));
 	AO_LIGHT_AFFECT = 0.55;
 }

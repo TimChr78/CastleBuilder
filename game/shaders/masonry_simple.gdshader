@@ -29,6 +29,7 @@ uniform float tile_scale : hint_range(0.05, 1.0) = 0.24;
 uniform float normal_strength : hint_range(0.0, 3.0) = 1.95;
 uniform float parallax_depth : hint_range(0.0, 0.08) = 0.036;
 uniform float ao_strength : hint_range(0.0, 1.0) = 0.78;
+uniform float snow_cover : hint_range(0.0, 1.0) = 0.0;
 uniform float macro_variation : hint_range(0.0, 0.4) = 0.24;
 uniform float build_front : hint_range(0.0, 1.0) = 1.0;
 
@@ -245,6 +246,12 @@ void fragment() {
 			r_alb = mix(r_alb, vec3(0.18, 0.22, 0.08), r_moss * 0.46);
 			float r_soot = smoothstep(0.56, 0.86, vnoise(v_world_pos.xz * 0.28 + vec2(12.3, 4.5)));
 			r_alb = mix(r_alb, r_alb * vec3(0.62, 0.58, 0.52), r_soot * 0.24);
+			if (snow_cover > 0.01) {
+				float r_sn = vnoise(v_world_pos.xz * 0.32 + vec2(6.1, 2.7)) * 0.65
+					+ vnoise(v_world_pos.xz * 1.05 + vec2(13.4, 5.2)) * 0.35;
+				float r_snow_mask = smoothstep(0.24, 0.66, r_sn * 0.75 + wn.y * 0.55) * snow_cover;
+				r_alb = mix(r_alb, mix(vec3(0.86, 0.91, 0.97), vec3(0.95, 0.97, 1.00), r_sn), r_snow_mask * 0.90);
+			}
 			vec3 r_nrm = normalize(mix(
 				texture(roof_tile_normal_tex, r_uv).rgb * 2.0 - 1.0,
 				texture(roof_tile_normal_tex, r_uv2).rgb * 2.0 - 1.0,

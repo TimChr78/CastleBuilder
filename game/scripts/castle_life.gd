@@ -765,7 +765,12 @@ func set_season(season_name: String) -> void:
 
 func _apply_roof_season() -> void:
 	var snow := 0.92 if _season == "winter" else 0.0
-	for material in [_copper_material, _slate_material]:
+	for material in [
+		_copper_material,
+		_slate_material,
+		_terracotta_roof_material,
+		_terracotta_cone_material,
+	]:
 		if material is ShaderMaterial:
 			(material as ShaderMaterial).set_shader_parameter("snow_cover", snow)
 	# Phase 38C: the cistern freezes and thaws with the same season signal.

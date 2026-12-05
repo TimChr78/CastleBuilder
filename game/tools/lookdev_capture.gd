@@ -102,6 +102,30 @@ const TRAKAI_SHOTS := [
 		"target": Vector3(-2.0, 12.5, 4.0),
 		"fov": 44.0,
 	},
+	{
+		"id": "05_season_autumn",
+		"label": "Lake Galvė Aerial Overview (Autumn)",
+		"season": "autumn",
+		"eye": Vector3(58.0, 54.0, 88.0),
+		"target": Vector3(-2.0, 8.0, 0.0),
+		"fov": 45.0,
+	},
+	{
+		"id": "06_season_winter",
+		"label": "Lake Galvė Aerial Overview (Winter)",
+		"season": "winter",
+		"eye": Vector3(58.0, 54.0, 88.0),
+		"target": Vector3(-2.0, 8.0, 0.0),
+		"fov": 45.0,
+	},
+	{
+		"id": "07_season_spring",
+		"label": "Lake Galvė Aerial Overview (Spring)",
+		"season": "spring",
+		"eye": Vector3(58.0, 54.0, 88.0),
+		"target": Vector3(-2.0, 8.0, 0.0),
+		"fov": 45.0,
+	},
 ]
 
 
