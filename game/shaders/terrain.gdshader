@@ -851,7 +851,7 @@ void fragment() {
 	// The track is cut through every turf, scree, bedrock, crag-turf and loam
 	// layer so it can never be repainted green-grey by them. Winter snow below
 	// still settles on it, which is physically correct.
-	if (path_coverage > 0.001) {
+	if (path_coverage > 0.001 && !trakai_courtyard) {
 		albedo = mix(albedo, path_surface, path_coverage);
 	}
 
@@ -1077,16 +1077,25 @@ void fragment() {
 			float walkway = (1.0 - smoothstep(1.6, 4.2, walk_dist)) * in_foreburg;
 			// Darker damp cobble-earth near the perimeter walls.
 			float edge_damp = 1.0 - smoothstep(0.18, 0.72, trakai_gravel_mask);
-			vec3 gravel_dark = vec3(0.13, 0.12, 0.10);
-			vec3 gravel_mid = vec3(0.21, 0.19, 0.16);
-			vec3 gravel_light = vec3(0.28, 0.25, 0.21);
-			float patch_t = smoothstep(0.22, 0.78, gravel_macro * 0.58 + gravel_med * 0.42);
+			// Warm sunlit medieval cobble & gravel courtyard with subtle footpaths.
+			vec3 gravel_dark = vec3(0.14, 0.13, 0.11);
+			vec3 gravel_mid = vec3(0.24, 0.21, 0.17);
+			vec3 gravel_light = vec3(0.32, 0.28, 0.23);
+			float patch_t = smoothstep(0.20, 0.80, gravel_macro * 0.55 + gravel_med * 0.45);
 			vec3 gravel_col = mix(gravel_dark, gravel_mid, patch_t);
-			gravel_col = mix(gravel_col, gravel_light, walkway * 0.48 + smoothstep(0.55, 0.80, gravel_cobble) * 0.28);
-			// Cobble & gravel micro-contrast so the yard never reads as a flat grey slab.
-			float pebble_var = 0.76 + 0.46 * (gravel_cobble * 0.55 + gravel_fine * 0.45);
-			gravel_col *= pebble_var * mix(1.0, 0.78, edge_damp);
+			gravel_col = mix(gravel_col, gravel_light, walkway * 0.52 + smoothstep(0.52, 0.78, gravel_cobble) * 0.32);
+			// Cobble & gravel micro-contrast so the yard reads crisp from above.
+			float pebble_var = 0.72 + 0.52 * (gravel_cobble * 0.55 + gravel_fine * 0.45);
+			gravel_col *= pebble_var * mix(1.0, 0.76, edge_damp);
 			albedo = mix(albedo, gravel_col, trakai_gravel_mask * 0.94);
+		}
+		// Keep Trakai's exposed lakeside banks lush green turf right down to the
+		// water/reeds (replacing any pale scree/mud strips on the foreground cape).
+		float bank_green = (1.0 - trakai_gravel_mask) * smoothstep(0.05, 0.45, wp.y) * (1.0 - snow_mask);
+		if (bank_green > 0.001) {
+			float turf_v = fbm2(wp.xz * 0.32 + vec2(4.7, 9.2)) * 0.6 + fbm2(wp.xz * 1.6 + vec2(1.3, 6.8)) * 0.4;
+			vec3 lush_bank = mix(grass_lush.rgb * 0.82, grass_dry.rgb * 0.88, smoothstep(0.25, 0.78, turf_v));
+			albedo = mix(albedo, lush_bank, bank_green * 0.68);
 		}
 	}
 

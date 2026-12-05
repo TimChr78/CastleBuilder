@@ -1057,6 +1057,13 @@ func _apply_sun_time(hour: float) -> void:
 			fog_color = horizon.lerp(Color(0.22, 0.34, 0.40), 0.56)
 			fog_depth_begin = 430.0
 			fog_depth_end = 1550.0
+		elif _active_site_id == "trakai_island" and _visual_season == "summer":
+			# Clear Lithuanian summer lake air so the 115 m aerial overview
+			# stays razor-sharp and high-contrast while distant shores soften gently.
+			fog_color = horizon.lerp(Color(0.56, 0.68, 0.78), 0.42)
+			fog_depth_begin = 380.0
+			fog_depth_end = 1750.0
+			fog_density = 0.0014
 		_environment.fog_light_color = fog_color
 		_environment.fog_light_energy = 1.08 if hdr_sky else 0.98
 		# Phase 35B: a little sun scatter makes the horizon haze glow warmly
@@ -1169,8 +1176,8 @@ func _apply_sun_time(hour: float) -> void:
 		# read as real valley steam. Volumetric fog must be ON for those
 		# FogVolume nodes to render at all.
 		_environment.volumetric_fog_enabled = true
-		if _active_site_id == "coastal_headland":
-			_environment.volumetric_fog_density = 0.00022
+		if _active_site_id == "coastal_headland" or _active_site_id == "trakai_island":
+			_environment.volumetric_fog_density = 0.00018
 		elif _visual_season == "winter":
 			_environment.volumetric_fog_density = 0.0012
 		else:
