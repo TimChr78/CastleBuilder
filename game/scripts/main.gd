@@ -879,13 +879,13 @@ func _apply_sun_time(hour: float) -> void:
 	elif _active_site_id == "bohus_bagaholmen":
 		match _visual_season:
 			"autumn":
-				elevation = 14.0
+				elevation = 16.0
 			"winter":
-				elevation = 11.0
+				elevation = 12.0
 			"spring":
-				elevation = 17.5
+				elevation = 19.0
 			_:
-				elevation = 18.0
+				elevation = 20.0
 	elif _active_site_id == "trakai_island":
 		match _visual_season:
 			"autumn":
@@ -903,10 +903,10 @@ func _apply_sun_time(hour: float) -> void:
 			elevation = clampf(elevation, 13.0, 15.0)
 	var azimuth := lerpf(10.0, 120.0, t)
 	if _active_site_id == "bohus_bagaholmen":
-		# West-northwest raking late-afternoon sun matching the 4 reference
-		# shots: rakes across the west gatehouse, mid towers, and front-left
-		# overview bastion while casting long shadows eastward across the site.
-		azimuth = -88.0
+		# West-southwest raking late-afternoon sun: lights the west gatehouse,
+		# round towers, and front-left overview bastion with strong sunlit-vs-
+		# shadow relief across all 4 angles.
+		azimuth = -72.0
 	elif _active_site_id == "trakai_island":
 		# West-southwest afternoon cross-light: brightly lights the South and
 		# West faces (giving crisp sunlit-vs-shadow pop even in the SE aerial
@@ -940,7 +940,7 @@ func _apply_sun_time(hour: float) -> void:
 		_active_site_id == "bohus_bagaholmen"
 		or _active_site_id == "coastal_headland"
 	):
-		_sun.light_energy = 3.45 if _active_site_id == "bohus_bagaholmen" else lerpf(1.85, 2.05, midday)
+		_sun.light_energy = 3.85 if _active_site_id == "bohus_bagaholmen" else lerpf(1.85, 2.05, midday)
 	else:
 		_sun.light_energy = lerpf(2.45, 2.75, midday)
 
@@ -1034,11 +1034,14 @@ func _apply_sun_time(hour: float) -> void:
 		# 320..920 m curve pushes the haze back so the far woodland and
 		# layered ridge stay crisp while the citadel is never fogged at all.
 		var fog_color := horizon
-		if _visual_season == "summer" and _active_site_id == "bohus_bagaholmen":
-			fog_color = horizon.lerp(Color(0.76, 0.84, 0.92), 0.35)
 		var fog_density := 0.01
 		var fog_depth_begin := 135.0
 		var fog_depth_end := 760.0
+		if _active_site_id == "bohus_bagaholmen":
+			if _visual_season == "summer":
+				fog_color = horizon.lerp(Color(0.76, 0.84, 0.92), 0.35)
+			fog_depth_begin = 260.0
+			fog_depth_end = 1350.0
 		# Phase 27B: the Headland's 5 km sea sat behind a 320..920 m depth
 		# wall, so everything past 920 m was 100 % opaque fog and the ocean
 		# ended in a flat grey veil. Push the haze out to 950..4800 m and tint
@@ -1119,7 +1122,9 @@ func _apply_sun_time(hour: float) -> void:
 					_environment.ambient_light_color = Color(0.56, 0.70, 0.92)
 			_environment.ambient_light_energy = (
 				0.20 if _visual_season == "winter" else (
-					0.15 if _active_site_id == "trakai_island" else lerpf(0.24, 0.31, midday)
+					0.15 if _active_site_id == "trakai_island" else (
+						0.17 if _active_site_id == "bohus_bagaholmen" else lerpf(0.24, 0.31, midday)
+					)
 				)
 			)
 			if _active_site_id == "trakai_island" and _visual_season == "summer":
@@ -1151,7 +1156,11 @@ func _apply_sun_time(hour: float) -> void:
 			_environment.ssao_light_affect = 0.42
 			# Phase 46A: healthy GI bounce (1.15 -> 1.55) so grass and sunlit
 			# stone softly fill the cool shaded faces.
-			_environment.sdfgi_energy = 0.95 if _active_site_id == "trakai_island" else 1.55
+			_environment.sdfgi_energy = (
+				0.95 if _active_site_id == "trakai_island" else (
+					1.08 if _active_site_id == "bohus_bagaholmen" else 1.55
+				)
+			)
 		# Phase 47: expose for the golden key: 0.98..1.02 on Bohus so sunlit
 		# stone pops warmly against grounded darks; a steady 0.92 on the
 		# Headland keeps its pale Welsh sandstone inside AgX's shoulder.
@@ -1162,10 +1171,14 @@ func _apply_sun_time(hour: float) -> void:
 		match _visual_season:
 			"summer":
 				_environment.ambient_light_sky_contribution = (
-					0.42 if _active_site_id == "trakai_island" else 0.72
+					0.42 if _active_site_id == "trakai_island" else (
+						0.48 if _active_site_id == "bohus_bagaholmen" else 0.72
+					)
 				)
 			"autumn":
-				_environment.ambient_light_sky_contribution = 0.70
+				_environment.ambient_light_sky_contribution = (
+					0.52 if _active_site_id in ["trakai_island", "bohus_bagaholmen"] else 0.70
+				)
 			_:
 				_environment.ambient_light_sky_contribution = 0.90 if hdr_sky else 0.85
 		_environment.glow_hdr_threshold = 1.60 if hdr_sky else 1.15

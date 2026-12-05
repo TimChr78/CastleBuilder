@@ -329,7 +329,8 @@ void fragment() {
 	// fall to near-black-green; grazing looks pick up the sky reflection.
 	water = mix(water, water * vec3(0.45, 0.62, 0.68), (1.0 - winter_factor) * 0.62);
 
-	bool summer_river = summer_water && bohus_river;
+	bool summer_river = bohus_river && winter_factor < 0.5;
+	bool bohus_winter = bohus_river && winter_factor >= 0.5;
 	bool galve_lake = trakai_lake && winter_factor < 0.5;
 	bool trakai_winter = trakai_lake && winter_factor >= 0.5;
 	if (summer_river) {
@@ -830,10 +831,10 @@ void fragment() {
 		// restrained blue sky Fresnel & castle SSR reflections in EMISSION.
 		vec3 lake_body = mix(water * 0.42, foam_color.rgb * 0.78, foam * 0.20);
 		ALBEDO = lake_body * (1.0 - horizon_mist * 0.92);
-	} else if (trakai_winter) {
-		// Frozen Lithuanian winter Lake Galvė: dark icy steel-blue water +
+	} else if (trakai_winter || bohus_winter) {
+		// Frozen Nordic/Baltic winter water: dark icy steel-blue body +
 		// crisp pale blue-white shore ice shelves (no warm brown sun wash).
-		vec3 winter_body = mix(vec3(0.012, 0.028, 0.058), ice_col * 0.82, ice_mask * 0.90);
+		vec3 winter_body = mix(vec3(0.012, 0.028, 0.058), ice_col * 0.84, ice_mask * 0.92);
 		ALBEDO = winter_body * (1.0 - horizon_mist * 0.92);
 	} else {
 		ALBEDO = col * (1.0 - horizon_mist * 0.92);
@@ -866,13 +867,13 @@ void fragment() {
 			+ sky_refl * refl_mix * emit_scale
 			+ sun_color.rgb * glint * 0.44;
 		EMISSION = mix(lake_refl_emit, sky_color.rgb * 0.94, horizon_mist * 0.92);
-	} else if (trakai_winter) {
+	} else if (trakai_winter || bohus_winter) {
 		float open_sky_mask = 1.0 - ssr_hit * 0.90;
 		float rl = dot(sky_refl, vec3(0.2126, 0.7152, 0.0722));
 		vec3 winter_sky = mix(vec3(0.08, 0.16, 0.28), rl * vec3(0.58, 0.76, 1.04), 0.55);
 		vec3 w_refl = mix(sky_refl, winter_sky, 0.78 * open_sky_mask);
 		vec3 ice_glow = vec3(0.22, 0.30, 0.42) * ice_mask;
-		vec3 tw_emit = mix(w_refl * refl_mix * 0.52 + sun_color.rgb * glint * 0.28, ice_glow, ice_mask * 0.85);
+		vec3 tw_emit = mix(w_refl * refl_mix * 0.54 + sun_color.rgb * glint * 0.30, ice_glow, ice_mask * 0.85);
 		EMISSION = mix(tw_emit, sky_color.rgb * 0.94, horizon_mist * 0.92);
 	} else {
 		EMISSION = mix(col * mix(0.07, 0.05, horizon), sky_color.rgb * 0.94, horizon_mist * 0.92);
