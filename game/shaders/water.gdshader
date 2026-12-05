@@ -653,7 +653,7 @@ void fragment() {
 	// Darken SSR reflections of the crag/fortress on Bohus summer river so
 	// shadowed water under the island reads as deep near-black reflective ink,
 	// while open-sky water (no SSR hit) reflects crisp silver-blue Nordic sky.
-	float ssr_gain = summer_river ? 0.44 : (galve_lake ? 0.78 : 0.92);
+	float ssr_gain = summer_river ? 0.44 : (galve_lake ? 1.12 : 0.92);
 	sky_refl = mix(sky_refl, ssr_col * ssr_gain, ssr_hit * 0.92 * (1.0 - ice_mask));
 	if (bohus_river) {
 		float river_bank = smoothstep(0.0, 8.5, d_noisy);
@@ -667,13 +667,13 @@ void fragment() {
 		sky_refl = mix(sky_refl, reflection_luma * vec3(0.80, 0.98, 1.22), 0.44 * open_sky_mask);
 		sky_refl *= mix(0.82, 1.42, open_sky_mask * smoothstep(0.08, 0.62, fres));
 	} else if (galve_lake) {
-		float open_sky_mask = 1.0 - ssr_hit * 0.90;
+		float open_sky_mask = 1.0 - ssr_hit * 0.92;
 		float reflection_luma = dot(sky_refl, vec3(0.2126, 0.7152, 0.0722));
-		// Lake Galve: darker deep summer blue reflection on open water, while
-		// preserving rich red-brick castle & green tree SSR reflections.
-		vec3 galve_sky = mix(vec3(0.022, 0.095, 0.21), reflection_luma * vec3(0.32, 0.62, 1.05), 0.52);
-		sky_refl = mix(sky_refl, galve_sky, 0.72 * open_sky_mask);
-		sky_refl *= mix(0.46, 0.84, open_sky_mask * smoothstep(0.08, 0.68, fres));
+		// Lake Galve: crisp silver-blue sky sheen on open windswept water,
+		// while preserving glowing warm-gold brick tower & cone SSR reflections.
+		vec3 galve_sky = mix(vec3(0.042, 0.138, 0.255), reflection_luma * vec3(0.48, 0.76, 1.08), 0.56);
+		sky_refl = mix(sky_refl, galve_sky, 0.68 * open_sky_mask);
+		sky_refl *= mix(0.56, 1.05, open_sky_mask * smoothstep(0.08, 0.65, fres));
 	}
 
 	// Deep dark troughs survive at steep view angles and on back-sloped ripple
@@ -689,7 +689,11 @@ void fragment() {
 		float crest_flash = smoothstep(0.08, 0.68, s0 * 0.65 + h0 * 0.35);
 		wave_fres = clamp(wave_fres * mix(0.42, 1.38, crest_flash), 0.0, 1.0);
 	}
-	float refl_mix = mix(wave_fres, max(wave_fres, mix(0.54, 0.36, summer_lake)), ssr_hit * (1.0 - ice_mask));
+	float refl_mix = mix(
+		wave_fres,
+		max(wave_fres, galve_lake ? 0.68 : mix(0.54, 0.36, summer_lake)),
+		ssr_hit * (1.0 - ice_mask)
+	);
 	vec3 col = mix(water * (summer_river ? 0.24 : 1.0), sky_refl, refl_mix);
 
 	// Keep the Winter body dark while retaining grazing sky and scene reflections.
@@ -849,9 +853,12 @@ void fragment() {
 		vec3 river_refl_emit = sky_refl * refl_mix * 0.68 + sun_color.rgb * glint * 0.55;
 		EMISSION = mix(river_refl_emit, sky_color.rgb * 0.94, horizon_mist * 0.92);
 	} else if (galve_lake) {
+		float ripple_ribbon = smoothstep(-0.18, 0.36, s0 * 0.65 + h0 * 0.35);
+		float ssr_wave = mix(0.52, 1.28, ripple_ribbon);
+		float emit_scale = mix(0.56, 0.82 * ssr_wave, ssr_hit * (1.0 - ice_mask));
 		vec3 lake_refl_emit = water * 0.22 * (1.0 - refl_mix)
-			+ sky_refl * refl_mix * 0.50
-			+ sun_color.rgb * glint * 0.38;
+			+ sky_refl * refl_mix * emit_scale
+			+ sun_color.rgb * glint * 0.44;
 		EMISSION = mix(lake_refl_emit, sky_color.rgb * 0.94, horizon_mist * 0.92);
 	} else {
 		EMISSION = mix(col * mix(0.07, 0.05, horizon), sky_color.rgb * 0.94, horizon_mist * 0.92);

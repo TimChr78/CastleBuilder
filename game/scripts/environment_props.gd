@@ -5242,28 +5242,58 @@ func _place_horizon_band(
 	var mm := layer.multimesh
 	var base_inner := _horizon_inner_radius(site_id)
 	var placed := 0
-	for _i in range(target * 24):
+	var trakai_islands := [
+		Vector3(-175.0, -165.0, 34.0),
+		Vector3(-275.0, -310.0, 48.0),
+		Vector3(-240.0, -470.0, 56.0),
+		Vector3(150.0, -215.0, 32.0),
+		Vector3(310.0, -150.0, 44.0),
+		Vector3(-200.0, -55.0, 28.0),
+	]
+	var max_attempts := target * (48 if site_id == "trakai_island" else 24)
+	for _i in range(max_attempts):
 		if placed >= target:
 			break
-		# Start just inside the inner ring so the crowns overlap the ±120 m
-		# terrain seam and the woodland bridges the tile border naturally; the
-		# power bias still thickens the band toward the fogged horizon.
-		var radius := 96.0 + pow(rng.randf(), 0.68) * 244.0
-		var angle := rng.randf_range(0.0, TAU)
-		# Match the ring's own per-angle inner shoreline wobble: a crown must
-		# stand on the ring surface, never float over the terrain hole the
-		# wobble opens up at this bearing.
-		var shore := _value_noise(
-			cos(angle) * 2.4 + 11.0, sin(angle) * 2.4 + 7.0,
-			seed_value + 613
-		)
-		var inner_radius := base_inner + (shore - 0.5) * 10.0
-		# Let the band reach a few metres inside the ring's inner rim so its
-		# crowns overlap the tile border instead of stopping short of it.
-		if radius < inner_radius - 6.0:
-			continue
-		var x := centre.x + cos(angle) * radius
-		var z := centre.y + sin(angle) * radius
+		var x := 0.0
+		var z := 0.0
+		var radius := 0.0
+		if site_id == "trakai_island":
+			# Concentrate 80% of the horizon tree budget directly onto the 6
+			# Lake Galvė glacial islands so every island reads as a lush, dense
+			# forest mass from edge to edge (no bald green domes and no sparse
+			# dark specks floating in the distant fog past 540 m).
+			if rng.randf() < 0.80:
+				var isl: Vector3 = trakai_islands[rng.randi() % trakai_islands.size()]
+				var ia := rng.randf_range(0.0, TAU)
+				var ir := sqrt(rng.randf()) * isl.z * 1.15
+				x = isl.x + cos(ia) * ir
+				z = isl.y + sin(ia) * ir
+				radius = Vector2(x - centre.x, z - centre.y).length()
+			else:
+				radius = 120.0 + pow(rng.randf(), 0.70) * 400.0
+				var angle := rng.randf_range(0.0, TAU)
+				x = centre.x + cos(angle) * radius
+				z = centre.y + sin(angle) * radius
+		else:
+			# Start just inside the inner ring so the crowns overlap the ±120 m
+			# terrain seam and the woodland bridges the tile border naturally; the
+			# power bias still thickens the band toward the fogged horizon.
+			radius = 96.0 + pow(rng.randf(), 0.68) * 244.0
+			var angle := rng.randf_range(0.0, TAU)
+			# Match the ring's own per-angle inner shoreline wobble: a crown must
+			# stand on the ring surface, never float over the terrain hole the
+			# wobble opens up at this bearing.
+			var shore := _value_noise(
+				cos(angle) * 2.4 + 11.0, sin(angle) * 2.4 + 7.0,
+				seed_value + 613
+			)
+			var inner_radius := base_inner + (shore - 0.5) * 10.0
+			# Let the band reach a few metres inside the ring's inner rim so its
+			# crowns overlap the tile border instead of stopping short of it.
+			if radius < inner_radius - 6.0:
+				continue
+			x = centre.x + cos(angle) * radius
+			z = centre.y + sin(angle) * radius
 		# Only crowns in the border band (or fully outside the tile) belong to
 		# the horizon layer: the interior is already forested by the on-tile
 		# scatter, and this keeps the ±120 m seam continuously covered.
@@ -5274,24 +5304,35 @@ func _place_horizon_band(
 		var ridge := _horizon_fbm3(x, z, seed_value)
 		var height := _horizon_terrain_height(x, z, ridge, t, site_id, water_level)
 		# Keep every crown clear of the water and the carved river bed.
-		if height <= water_level + 2.2:
+		var min_water_clear := 0.55 if site_id == "trakai_island" else 2.2
+		if height <= water_level + min_water_clear:
 			continue
 		var spot := Vector3(x, height, z)
-		# Phase 22B: natural clustered groves. The old sine-noise threshold
-		# carved narrow sinuous ribbons of trees across the ring; accepting by
-		# smooth radial falloff from 14..18 deterministic grove centres instead
-		# gathers the crowns into organic forested banks and woodland clumps
-		# with open sunlit glades between them. Broad jitter feathers every
-		# grove edge so no contour or ribbon can read in plan view.
-		var grove_hit := _grove_falloff(x, z, grove_centres)
-		var grove_jitter := 0.70 + rng.randf() * 0.55
-		var grove_accept := clampf(0.005 + grove_hit * 1.25 * grove_jitter, 0.0, 1.0)
-		if rng.randf() > grove_accept:
-			continue
+		if site_id != "trakai_island":
+			# Phase 22B: natural clustered groves. The old sine-noise threshold
+			# carved narrow sinuous ribbons of trees across the ring; accepting by
+			# smooth radial falloff from 14..18 deterministic grove centres instead
+			# gathers the crowns into organic forested banks and woodland clumps
+			# with open sunlit glades between them. Broad jitter feathers every
+			# grove edge so no contour or ribbon can read in plan view.
+			var grove_hit := _grove_falloff(x, z, grove_centres)
+			var grove_jitter := 0.70 + rng.randf() * 0.55
+			var grove_accept := clampf(0.005 + grove_hit * 1.25 * grove_jitter, 0.0, 1.0)
+			if rng.randf() > grove_accept:
+				continue
+		else:
+			# On Lake Galvė, densely forest every distant glacial island right
+			# to its shore, and keep a lush continuous treeline on the far shore.
+			if radius > 560.0 and rng.randf() > 0.72:
+				continue
 		# Phase 22B: a wider 0.85..1.90 scale range gives each grove a natural
 		# mix of young saplings and tall mature crowns, so the woodland masses
 		# read as layered forest rather than one flat wall of identical trees.
-		var scale := rng.randf_range(0.85, 1.90)
+		var scale := (
+			rng.randf_range(1.15, 2.25)
+			if site_id == "trakai_island"
+			else rng.randf_range(0.85, 1.90)
+		)
 		mm.set_instance_transform(
 			placed, _transform_at(spot, scale, rng, 0.045)
 		)
@@ -5486,21 +5527,31 @@ func _trakai_lake_galve_height(
 	var mainland_t := smoothstep(0.92, 1.18, basin_d)
 	var h := lerpf(lake_bed, shore_hill, mainland_t)
 
-	# Scattered wooded glacial islands in Lake Galvė (matching the satellite map).
+	# Scattered wooded glacial islands in Lake Galvė (matching the satellite map):
+	# low, irregular organic silhouettes densely clothed in forest.
 	var islands := [
-		Vector3(-175.0, -165.0, 36.0),
-		Vector3(-275.0, -310.0, 50.0),
-		Vector3(-240.0, -470.0, 58.0),
-		Vector3(150.0, -215.0, 34.0),
-		Vector3(310.0, -150.0, 46.0),
-		Vector3(-200.0, -55.0, 30.0),
+		Vector3(-175.0, -165.0, 34.0),
+		Vector3(-275.0, -310.0, 48.0),
+		Vector3(-240.0, -470.0, 56.0),
+		Vector3(150.0, -215.0, 32.0),
+		Vector3(310.0, -150.0, 44.0),
+		Vector3(-200.0, -55.0, 28.0),
 	]
-	for isl: Vector3 in islands:
-		var d := Vector2(x - isl.x, z - isl.y).length()
-		var r := isl.z + (ridge - 0.5) * 14.0
-		if d < r * 1.45:
-			var mask := 1.0 - smoothstep(r * 0.45, r * 1.35, d)
-			var isl_h := water_level + 3.2 + 4.5 * ridge
+	for idx in range(islands.size()):
+		var isl: Vector3 = islands[idx]
+		var dx := x - isl.x
+		var dz := z - isl.y
+		var d := Vector2(dx, dz).length()
+		var ang := atan2(dz, dx)
+		var lobe := (
+			1.0
+			+ 0.24 * sin(ang * 2.0 + float(idx) * 1.7)
+			+ 0.16 * cos(ang * 3.0 - float(idx) * 1.1)
+		)
+		var r := isl.z * lobe + (ridge - 0.5) * 18.0
+		if d < r * 1.40:
+			var mask := 1.0 - smoothstep(r * 0.42, r * 1.32, d)
+			var isl_h := water_level + 1.6 + 2.4 * ridge
 			h = maxf(h, lerpf(lake_bed, isl_h, mask))
 	return h
 
