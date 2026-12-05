@@ -2802,7 +2802,7 @@ func _pine_target(site_id: String) -> int:
 		"lake_island":
 			return 165
 		"bohus_bagaholmen":
-			return 225
+			return 310
 		_:
 			return 135
 
@@ -2830,7 +2830,7 @@ func _broadleaf_target(site_id: String) -> int:
 		"lake_island":
 			return 220
 		"bohus_bagaholmen":
-			return 345
+			return 285
 		_:
 			return 155
 
@@ -5226,13 +5226,25 @@ func _place_bohus_woodland(
 			var height := _sample_horizon_surface(point, centre, rows)
 			if height < water_level + 4.0:
 				continue
-			var spot := Vector3(point.x, height - 0.35, point.y)
-			var tree_scale := rng.randf_range(0.95, 1.75) if east else rng.randf_range(0.78, 1.55)
+			var tree_scale := rng.randf_range(1.05, 1.85) if east else rng.randf_range(0.85, 1.60)
+			# Seat distant horizon canopies low into the hillside undergrowth so
+			# tall bare lower trunks never form an orange picket-fence row along
+			# the riverbanks (especially the right bank of 04_river).
+			var is_pine := layer.name == &"HorizonPines"
+			var sink := (1.85 if is_pine else 1.10) * tree_scale
+			var spot := Vector3(point.x, height - sink, point.y)
 			if Rect2(GROUNDING_MASK_ORIGIN, Vector2.ONE * GROUNDING_MASK_SPAN).has_point(point):
 				_record_canopy(spot, tree_scale)
 			mm.set_instance_transform(placed, _transform_at(spot, tree_scale, rng, 0.045))
-			var tint := rng.randf_range(0.84, 1.05)
-			mm.set_instance_color(placed, Color(tint * 0.94, tint, tint * 0.96))
+			var tint := rng.randf_range(0.80, 1.06)
+			if is_pine:
+				# Deep Nordic spruce-conifer greens with subtle cool-shadow variety.
+				var spruce := Color(0.58, 0.74, 0.62).lerp(Color(0.78, 0.88, 0.70), rng.randf())
+				mm.set_instance_color(placed, spruce * tint)
+			else:
+				# Late-summer golden-olive birch/oak crowns contrasting with spruce.
+				var leaf := Color(0.76, 0.86, 0.56).lerp(Color(1.02, 0.94, 0.60), rng.randf())
+				mm.set_instance_color(placed, leaf * tint)
 			placed += 1
 			belt_count += 1
 	mm.visible_instance_count = placed
