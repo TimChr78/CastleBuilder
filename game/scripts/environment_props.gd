@@ -5001,8 +5001,8 @@ func _scatter_horizon_trees(
 	var leaf_rng := RandomNumberGenerator.new()
 	leaf_rng.seed = _site_seed(site_id) + 73
 	var bohus := site_id == "bohus_bagaholmen"
-	var pine_target := 780 if bohus else 1560
-	var leaf_target := 470 if bohus else 1092
+	var pine_target := 1560 if bohus else 1560
+	var leaf_target := 780 if bohus else 1092
 	var pine_layer := _create_layer("HorizonPines", _pine_mesh, null, pine_target, false)
 	var leaf_layer := _create_layer("HorizonBroadleaf", _broadleaf_mesh, null, leaf_target, false)
 	if bohus:
@@ -5184,14 +5184,21 @@ func _place_bohus_woodland(
 		Vector4(-16.0, 138.0, 109.0, 148.0),
 		Vector4(-230.0, -95.0, -43.0, -76.0),
 		Vector4(-230.0, -95.0, 77.0, 108.0),
+		# Eastern & northeastern valley conifer/woodland belts visible behind
+		# the fortress in mid-tower and summer overview angles.
+		Vector4(125.0, 265.0, -105.0, -20.0),
+		Vector4(135.0, 295.0, 15.0, 125.0),
+		Vector4(-55.0, 195.0, -225.0, -180.0),
 	]
-	var bank_target := 110 if layer.name == &"HorizonPines" else 66
-	var west_target := (mm.instance_count - bank_target * 4) >> 1
+	var bank_target := 115 if layer.name == &"HorizonPines" else 62
+	var east_target := 245 if layer.name == &"HorizonPines" else 108
+	var west_target := maxi(40, (mm.instance_count - bank_target * 4 - east_target * 3) >> 1)
 	var placed := 0
 	for index in range(belts.size()):
 		var belt: Vector4 = belts[index]
-		var west := index >= 4
-		var target_per_belt := west_target if west else bank_target
+		var west := index == 4 or index == 5
+		var east := index >= 6
+		var target_per_belt := east_target if east else (west_target if west else bank_target)
 		var belt_count := 0
 		for _attempt in range(target_per_belt * 12):
 			if belt_count >= target_per_belt:
@@ -5203,6 +5210,8 @@ func _place_bohus_woodland(
 			var half_width := lerpf(14.0, 34.0, sin(t * PI)) + sin(x * 0.08 + float(index)) * 9.0
 			if west:
 				half_width = lerpf(28.0, 52.0, sin(t * PI))
+			elif east:
+				half_width = lerpf(10.0, 24.0, sin(t * PI))
 			# Gaussian-like radial spread breaks up hard rectangular belt edges
 			# into organic wooded groves from overhead.
 			var spread := (rng.randf_range(-1.0, 1.0) + rng.randf_range(-1.0, 1.0)) * 0.65
@@ -5211,7 +5220,7 @@ func _place_bohus_woodland(
 			if height < water_level + 4.0:
 				continue
 			var spot := Vector3(point.x, height - 0.35, point.y)
-			var tree_scale := rng.randf_range(0.78, 1.55)
+			var tree_scale := rng.randf_range(0.95, 1.75) if east else rng.randf_range(0.78, 1.55)
 			if Rect2(GROUNDING_MASK_ORIGIN, Vector2.ONE * GROUNDING_MASK_SPAN).has_point(point):
 				_record_canopy(spot, tree_scale)
 			mm.set_instance_transform(placed, _transform_at(spot, tree_scale, rng, 0.045))

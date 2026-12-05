@@ -479,9 +479,9 @@ void fragment() {
 	// Low valleys gather a little more mist than high exposed hill crests.
 	float h_weight = 1.0 - smoothstep(4.0, 48.0, wp.y) * 0.19;
 	float aerial_mix = clamp(aerial * h_weight, 0.0, 0.86);
-	// Season-matched cool Nordic horizon tones: pale misty blue-grey Summer
+	// Season-matched cool Nordic horizon tones: crisp pale sky-blue Summer
 	// ridges, muted grey-blue Autumn, pale icy Winter mist.
-	vec3 aerial_summer = vec3(0.32, 0.38, 0.45);
+	vec3 aerial_summer = vec3(0.40, 0.50, 0.62);
 	vec3 aerial_autumn = vec3(0.34, 0.36, 0.40);
 	vec3 aerial_winter = vec3(0.74, 0.81, 0.90);
 	vec3 aerial_col = mix(aerial_summer, aerial_autumn,
