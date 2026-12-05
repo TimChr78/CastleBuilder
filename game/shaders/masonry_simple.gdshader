@@ -275,7 +275,12 @@ void fragment() {
 	}
 
 	// Transform tangent-space normal into world space, then Godot view space.
-	ts_nrm.xy *= normal_strength;
+	// Distance-fade high-frequency masonry normal relief at aerial distance
+	// (28..88 m) so bricks stay crisp close-up without aliasing into grainy
+	// pixel noise from overhead views.
+	float detail_fade = 1.0 - smoothstep(28.0, 88.0, cam_dist);
+	float nrm_scale = dual_brick_mode ? mix(0.28, 1.0, detail_fade) : mix(0.45, 1.0, detail_fade);
+	ts_nrm.xy *= normal_strength * nrm_scale;
 	ts_nrm = normalize(ts_nrm);
 	vec3 world_nrm = normalize(t_world * ts_nrm.x + b_world * ts_nrm.y + wn * ts_nrm.z);
 	NORMAL = normalize((VIEW_MATRIX * vec4(world_nrm, 0.0)).xyz);
@@ -303,10 +308,12 @@ void fragment() {
 	alb = mix(alb, vec3(0.055, 0.085, 0.035), joint_moss * moss_weight);
 
 	ALBEDO = alb;
-	// Dry mineral micro-sheen on protruding slate faces; dead matte in mortar.
-	ROUGHNESS = clamp(rgh * 0.38 + 0.62 + (1.0 - tex_ao) * 0.16, 0.64, 0.98);
+	// Dry mineral micro-sheen on protruding slate faces; dead matte in mortar
+	// and calm matte brick at aerial distance so walls never sparkle into grain.
+	float base_rgh = clamp(rgh * 0.38 + 0.62 + (1.0 - tex_ao) * 0.16, 0.64, 0.98);
+	ROUGHNESS = dual_brick_mode ? clamp(mix(0.88, base_rgh, detail_fade), 0.72, 0.98) : base_rgh;
 	METALLIC = 0.0;
-	SPECULAR = 0.42;
-	AO = mix(1.0, tex_ao * v_ao, ao_strength);
+	SPECULAR = dual_brick_mode ? mix(0.18, 0.28, detail_fade) : 0.42;
+	AO = mix(1.0, mix(1.0, tex_ao, mix(0.35, 1.0, detail_fade)) * v_ao, ao_strength);
 	AO_LIGHT_AFFECT = 0.62;
 }

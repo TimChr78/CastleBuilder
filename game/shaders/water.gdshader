@@ -203,8 +203,8 @@ void fragment() {
 	// and micro-glints instead of flattening into a milky sheet. Still faded
 	// before it can alias into moire.
 	float chop_fade = 1.0 - smoothstep(
-		bohus_river ? 75.0 : 48.0,
-		bohus_river ? 220.0 : 160.0,
+		bohus_river ? 75.0 : (trakai_lake ? 32.0 : 48.0),
+		bohus_river ? 220.0 : (trakai_lake ? 95.0 : 160.0),
 		cam_dist
 	);
 	float swell_fade = 1.0 - smoothstep(220.0, 700.0, cam_dist);

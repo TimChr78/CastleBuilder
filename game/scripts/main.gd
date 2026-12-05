@@ -449,9 +449,9 @@ func _apply_site_look(site_id: String) -> void:
 			bedrock_color = Color(0.38, 0.37, 0.35)
 			scree_color = Color(0.28, 0.27, 0.23)
 			rock_tint = Color(0.92, 0.90, 0.86)
-			grass_slope_limit = 0.48
-			scree_slope = 0.62
-			bedrock_slope = 0.78
+			grass_slope_limit = 0.68
+			scree_slope = 0.78
+			bedrock_slope = 0.86
 			shore_height = 0.0
 			wet_band = 0.35
 			water_level = 0.0
@@ -889,13 +889,13 @@ func _apply_sun_time(hour: float) -> void:
 	elif _active_site_id == "trakai_island":
 		match _visual_season:
 			"autumn":
-				elevation = 15.0
+				elevation = 16.5
 			"winter":
-				elevation = 12.0
+				elevation = 13.0
 			"spring":
-				elevation = 18.5
+				elevation = 20.5
 			_:
-				elevation = 19.0
+				elevation = 22.0
 	if _visual_season == "winter":
 		if _active_site_id == "bohus_bagaholmen":
 			elevation = clampf(elevation, 10.5, 12.0)
@@ -908,10 +908,10 @@ func _apply_sun_time(hour: float) -> void:
 		# overview bastion while casting long shadows eastward across the site.
 		azimuth = -88.0
 	elif _active_site_id == "trakai_island":
-		# Low western cross-light: sculpts every round tower, gatehouse face,
-		# and palace wing across all 4 angles without headlamp-flattening the
-		# SW lake views.
-		azimuth = -78.0
+		# West-southwest afternoon cross-light: brightly lights the South and
+		# West faces (giving crisp sunlit-vs-shadow pop even in the SE aerial
+		# overview) while keeping strong 3D tower modeling on the SW lake views.
+		azimuth = -64.0
 	_sun.rotation_degrees = Vector3(-elevation, azimuth, 0.0)
 
 	# 1.0 at midday, falling to 0.0 at the ends of the day.

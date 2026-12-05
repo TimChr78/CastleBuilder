@@ -3906,15 +3906,15 @@ func _build_trakai_reed_mesh() -> ArrayMesh:
 		var dist := 0.05 + 0.16 * float(i % 3)
 		var ox := cos(angle) * dist
 		var oz := sin(angle) * dist
-		var height := 1.15 + 0.55 * float((i * 5) % 4) / 3.0
-		var lean_x := cos(angle) * (0.12 + 0.10 * float(i % 2))
-		var lean_z := sin(angle) * (0.12 + 0.10 * float(i % 2))
-		var hw := 0.038
+		var height := 0.90 + 0.72 * float((i * 5) % 5) / 4.0
+		var lean_x := cos(angle + 0.35 * float(i % 3)) * (0.18 + 0.14 * float(i % 3))
+		var lean_z := sin(angle + 0.35 * float(i % 3)) * (0.18 + 0.14 * float(i % 3))
+		var hw := 0.036
 		var px := -sin(angle) * hw
 		var pz := cos(angle) * hw
-		var base_col := Color(0.15, 0.25, 0.09)
-		var mid_col := Color(0.36, 0.41, 0.15)
-		var tip_col := Color(0.70, 0.61, 0.30)
+		var base_col := Color(0.12, 0.21, 0.08)
+		var mid_col := Color(0.28, 0.35, 0.12)
+		var tip_col := Color(0.48, 0.45, 0.20)
 		var b0 := Vector3(ox - px, 0.0, oz - pz)
 		var b1 := Vector3(ox + px, 0.0, oz + pz)
 		var m0 := Vector3(ox + lean_x * 0.45 - px * 0.72, height * 0.62, oz + lean_z * 0.45 - pz * 0.72)
@@ -5258,11 +5258,11 @@ func _place_horizon_band(
 		var z := 0.0
 		var radius := 0.0
 		if site_id == "trakai_island":
-			# Concentrate 80% of the horizon tree budget directly onto the 6
-			# Lake Galvė glacial islands so every island reads as a lush, dense
-			# forest mass from edge to edge (no bald green domes and no sparse
-			# dark specks floating in the distant fog past 540 m).
-			if rng.randf() < 0.80:
+			# Place 92% of the horizon tree budget directly on the 6 Lake Galvė
+			# glacial islands and the rest on the southern Trakai peninsula
+			# (z > 140 m), so every island is lushly forested with zero stray
+			# lone trees peeking out on the distant east/west horizon.
+			if rng.randf() < 0.92:
 				var isl: Vector3 = trakai_islands[rng.randi() % trakai_islands.size()]
 				var ia := rng.randf_range(0.0, TAU)
 				var ir := sqrt(rng.randf()) * isl.z * 1.15
@@ -5270,10 +5270,9 @@ func _place_horizon_band(
 				z = isl.y + sin(ia) * ir
 				radius = Vector2(x - centre.x, z - centre.y).length()
 			else:
-				radius = 120.0 + pow(rng.randf(), 0.70) * 400.0
-				var angle := rng.randf_range(0.0, TAU)
-				x = centre.x + cos(angle) * radius
-				z = centre.y + sin(angle) * radius
+				x = rng.randf_range(-260.0, 260.0)
+				z = rng.randf_range(145.0, 340.0)
+				radius = Vector2(x - centre.x, z - centre.y).length()
 		else:
 			# Start just inside the inner ring so the crowns overlap the ±120 m
 			# terrain seam and the woodland bridges the tile border naturally; the
