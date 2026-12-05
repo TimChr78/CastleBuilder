@@ -3046,7 +3046,8 @@ func _add_architectural_windows(towers: Array, keeps: Array, elements: Array) ->
 				# Phase 47A: the curved front windows are built as arc-following
 				# assemblies seated 0.11 m inside the drum skin.
 				var seat_r := maxf(r_out - 0.11, 0.7)
-				var curved_kit := _curved_window_kit_for(curved_kits, seat_r, r_out)
+				var use_gunloop := _style_id == "nordic_granite" and radius < 3.4
+				var curved_kit := _curved_window_kit_for(curved_kits, seat_r, r_out, use_gunloop)
 				for di in range(3):
 					var local_a := (float(di) - 1.0) * (PI * 0.30)
 					var angle := orient_rad + local_a
@@ -3076,6 +3077,10 @@ func _add_architectural_windows(towers: Array, keeps: Array, elements: Array) ->
 				)
 				index += 1
 				continue
+			# Round towers on Bohus now have real 3D carved stone embrasures &
+			# gunloops in keep-core geometry — skip fake pasted surface openings.
+			if _style_id == "nordic_granite":
+				continue
 			var count := 4 + (ti + li) % 3
 			# Deterministic bearing so neighbouring drums never align their
 			# window columns.
@@ -3085,7 +3090,8 @@ func _add_architectural_windows(towers: Array, keeps: Array, elements: Array) ->
 			# jambs and there is no flat side box or cool-blue sliver at grazing
 			# angles.
 			var seat_r := maxf(r_out - 0.11, 0.7)
-			var curved_kit := _curved_window_kit_for(curved_kits, seat_r, r_out)
+			var use_gunloop := _style_id == "nordic_granite" and radius < 3.4
+			var curved_kit := _curved_window_kit_for(curved_kits, seat_r, r_out, use_gunloop)
 			for wi in range(count):
 				var angle := phase + TAU * float(wi) / float(count)
 				if _bearing_near_seam(angle, seam_bearings):
@@ -3244,12 +3250,14 @@ func _bearing_near_seam(angle: float, bearings: Array[float]) -> bool:
 
 ## Shared curved-window kits, cached per drum radius so every window on a drum
 ## reuses one set of meshes exactly like the flat kit.
-func _curved_window_kit_for(cache: Dictionary, axis_dist: float, radius: float) -> Dictionary:
-	var key := "%.2f" % radius
+func _curved_window_kit_for(
+	cache: Dictionary, axis_dist: float, radius: float, gunloop: bool = false
+) -> Dictionary:
+	var key := "%.2f_%s" % [radius, "slit" if gunloop else "embrasure"]
 	var existing: Variant = cache.get(key, null)
 	if existing != null:
 		return existing
-	var built := _build_curved_window_kit(axis_dist, radius)
+	var built := _build_curved_window_kit(axis_dist, radius, gunloop)
 	cache[key] = built
 	return built
 
@@ -3260,11 +3268,140 @@ func _curved_window_kit_for(cache: Dictionary, axis_dist: float, radius: float) 
 ## the true outer drum radius, so every face follows the curved masonry exactly.
 ## There is therefore no flat side box to expose at a grazing angle and the pane
 ## is always shielded by the curved jambs.
-func _build_curved_window_kit(axis_dist: float, radius: float) -> Dictionary:
+func _build_curved_window_kit(axis_dist: float, radius: float, gunloop: bool = false) -> Dictionary:
 	var r := maxf(radius, 0.8)
-	# Crisp recessed medieval casement window: continuous jambs, projecting
-	# drip sill and head lintel directly seated on the jambs (no floating
-	# crown bar or scattered voussoir blocks above the frame).
+	if _style_id == "nordic_granite":
+		if gunloop:
+			# Authentic medieval vertical gunloop / musket slit for smaller
+			# outer flank & gate drums: narrow pitch-black vertical slit with
+			# a lower musket oylet and flush weathered granite jambs — zero
+			# glass, zero bars, zero protruding frame.
+			var slit_hw := 0.085
+			var oylet_hw := 0.145
+			var y_bot := -0.52
+			var y_oylet := -0.28
+			var y_top := 0.50
+			var slit_a := asin(clampf(slit_hw / r, 0.008, 0.40))
+			var oylet_a := asin(clampf(oylet_hw / r, 0.012, 0.45))
+			var quoin_a := asin(clampf((oylet_hw + 0.11) / r, 0.02, 0.55))
+
+			var frame := SurfaceTool.new()
+			frame.begin(Mesh.PRIMITIVE_TRIANGLES)
+			for side in [-1.0, 1.0]:
+				var a_in: float = side * slit_a
+				var a_oy: float = side * oylet_a
+				var a_out: float = side * quoin_a
+				_append_curved_ring_segment(
+					frame, axis_dist, minf(a_in, a_out), maxf(a_in, a_out),
+					r - 0.18, r + 0.018, y_oylet, y_top + 0.08, 1
+				)
+				_append_curved_ring_segment(
+					frame, axis_dist, minf(a_oy, a_out), maxf(a_oy, a_out),
+					r - 0.18, r + 0.018, y_bot - 0.06, y_oylet, 1
+				)
+			# Flush granite lintel & sloped sill stone.
+			_append_curved_ring_segment(
+				frame, axis_dist, -quoin_a, quoin_a,
+				r - 0.18, r + 0.022, y_top, y_top + 0.11, 2
+			)
+			_append_curved_ring_segment(
+				frame, axis_dist, -quoin_a, quoin_a,
+				r - 0.18, r + 0.032, y_bot - 0.11, y_bot + 0.01, 2
+			)
+			frame.generate_tangents()
+
+			var recess := SurfaceTool.new()
+			recess.begin(Mesh.PRIMITIVE_TRIANGLES)
+			_append_curved_ring_segment(
+				recess, axis_dist, -slit_a, slit_a,
+				r + 0.004, r + 0.015, y_oylet - 0.01, y_top, 1
+			)
+			_append_curved_ring_segment(
+				recess, axis_dist, -oylet_a, oylet_a,
+				r + 0.004, r + 0.015, y_bot, y_oylet, 1
+			)
+			recess.generate_tangents()
+
+			return {
+				"frame": frame.commit(),
+				"recess": recess.commit(),
+				"pane": null,
+				"cross": null,
+				"shutter": BoxMesh.new(),
+				"curved": true,
+				"embrasure": true,
+			}
+
+		# Authentic 16th-17th c. Bohus Fortress (*Fars Hatt*) open segmental-
+		# arched cannon embrasure: raw deeply splayed pitch-black arched stone
+		# opening, flush granite arch & jambs, sloped granite rainwater sill —
+		# zero exterior bars, zero glass, zero projecting wooden frame.
+		var half_w := 0.48
+		var y_bot := -0.38
+		var y_spring := 0.20
+		var y_crown := 0.44
+		var arch_segs := 8
+		var half_angle := asin(clampf(half_w / r, 0.03, 0.86))
+		var jamb_angle := asin(clampf((half_w + 0.12) / r, 0.04, 0.90))
+
+		var frame := SurfaceTool.new()
+		frame.begin(Mesh.PRIMITIVE_TRIANGLES)
+		# Flush dressed granite reveal jambs (barely proud of the drum).
+		for side in [-1.0, 1.0]:
+			var a0: float = side * half_angle
+			var a1: float = side * jamb_angle
+			_append_curved_ring_segment(
+				frame, axis_dist, minf(a0, a1), maxf(a0, a1),
+				r - 0.22, r + 0.020, y_bot - 0.02, y_spring + 0.03, 2
+			)
+		# Sloped weathered granite sill catching sunlight at the embrasure foot.
+		var sill_angle := asin(clampf((half_w + 0.14) / r, 0.04, 0.90))
+		_append_curved_ring_segment(
+			frame, axis_dist, -sill_angle, sill_angle,
+			r - 0.20, r + 0.042, y_bot - 0.13, y_bot + 0.01, 3
+		)
+		# Flush segmental-arch granite voussoir ring following the curved head.
+		var arch_outer_angle := asin(clampf((half_w + 0.11) / r, 0.04, 0.90))
+		for s in range(arch_segs):
+			var u0 := -1.0 + 2.0 * float(s) / float(arch_segs)
+			var u1 := -1.0 + 2.0 * float(s + 1) / float(arch_segs)
+			var um := 0.5 * (u0 + u1)
+			var a0 := u0 * arch_outer_angle
+			var a1 := u1 * arch_outer_angle
+			var y_arch := y_spring + (y_crown - y_spring) * sqrt(maxf(0.0, 1.0 - um * um))
+			_append_curved_ring_segment(
+				frame, axis_dist, a0, a1,
+				r - 0.20, r + 0.022, y_arch - 0.02, y_arch + 0.12, 1
+			)
+		frame.generate_tangents()
+
+		# Deep pitch-black segmental-arched embrasure cavity (no bars or glass).
+		var recess := SurfaceTool.new()
+		recess.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for s in range(arch_segs):
+			var u0 := -1.0 + 2.0 * float(s) / float(arch_segs)
+			var u1 := -1.0 + 2.0 * float(s + 1) / float(arch_segs)
+			var um := 0.5 * (u0 + u1)
+			var a0 := u0 * half_angle
+			var a1 := u1 * half_angle
+			var y_arch := y_spring + (y_crown - y_spring) * sqrt(maxf(0.0, 1.0 - um * um))
+			_append_curved_ring_segment(
+				recess, axis_dist, a0, a1,
+				r + 0.004, r + 0.016, y_bot, y_arch, 1
+			)
+		recess.generate_tangents()
+
+		return {
+			"frame": frame.commit(),
+			"recess": recess.commit(),
+			"pane": null,
+			"cross": null,
+			"shutter": BoxMesh.new(),
+			"curved": true,
+			"embrasure": true,
+		}
+
+	# Non-Bohus styles: crisp recessed medieval casement window.
 	var half_w := 0.28
 	var half_angle := asin(clampf(half_w / r, 0.02, 0.86))
 	var jamb_angle := asin(clampf((half_w + 0.11) / r, 0.03, 0.90))
@@ -3405,8 +3542,9 @@ func _add_window_assembly(
 	add_child(root)
 	_detail_nodes.append(root)
 
+	var is_embrasure := bool(kit.get("embrasure", false))
 	var glass: Material = _window_lit_material if lit else _window_dark_material
-	var surround: Material = _timber_material if _style_id == "nordic_granite" else _limestone_material
+	var surround: Material = _coping_material if is_embrasure else (_timber_material if _style_id == "nordic_granite" else _limestone_material)
 	if surround == null:
 		surround = _coping_material
 	if surround == null:
@@ -3442,10 +3580,13 @@ func _add_window_assembly(
 		# Phase 47A: curved drum windows carry their glazing and mullions already
 		# projected onto the drum arc inside the shared kit, so no flat glass
 		# plate can poke past the cylinder at a grazing angle.
-		_add_mesh_instance(root, kit["pane"], glass, Vector3.ZERO, "Pane", false)
-		_add_mesh_instance(
-			root, kit["cross"], _timber_dark_material, Vector3.ZERO, "Mullions", false
-		)
+		if kit["pane"] != null:
+			_add_mesh_instance(root, kit["pane"], glass, Vector3.ZERO, "Pane", false)
+		if kit["cross"] != null:
+			var bar_mat: Material = _iron_material if is_embrasure else _timber_dark_material
+			_add_mesh_instance(
+				root, kit["cross"], bar_mat, Vector3.ZERO, "Mullions", false
+			)
 	else:
 		# Glass sits just proud of the solid wall face (+0.025 m) so flat square
 		# tower masonry never occludes it, while remaining recessed 11-14 cm
@@ -5257,9 +5398,10 @@ func _ensure_materials() -> void:
 		_window_dark_material.metallic = 0.08
 		_window_dark_material.metallic_specular = 0.50
 	if _window_recess_material == null:
-		# Phase 45A: the reveal lining sits in its own shadow, so keep it almost
-		# unlit and fully matte; it must never pick up a specular highlight.
-		_window_recess_material = _make_material(Color(0.035, 0.034, 0.032), 0.98, 0.0)
+		# Deep unlit gun-chamber / reveal shadow cavity: dead matte near-black
+		# with zero specular so stone embrasures read as deep holes in the wall.
+		_window_recess_material = _make_material(Color(0.006, 0.007, 0.009), 1.0, 0.0)
+		_window_recess_material.metallic_specular = 0.0
 	if _ridge_lead_material == null:
 		# Phase 45A: weathered dark lead/slate ridge roll capping the roof peak.
 		_ridge_lead_material = _make_material(Color(0.15, 0.17, 0.19), 0.68, 0.18)

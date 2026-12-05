@@ -123,8 +123,10 @@ pub fn generate_blocks(document: &CastleDocument, terrain: &SiteTerrain) -> Vec<
     for element in document.elements() {
         match element {
             Element::BatteredWall(wall) => layout_wall(wall, document, terrain, &mut blocks),
-            Element::RoundTower(tower) => layout_tower(tower, terrain, &mut blocks),
-            Element::Gatehouse(gatehouse) => layout_gatehouse(gatehouse, terrain, &mut blocks),
+            Element::RoundTower(tower) => layout_tower(tower, document, terrain, &mut blocks),
+            Element::Gatehouse(gatehouse) => {
+                layout_gatehouse(gatehouse, document, terrain, &mut blocks)
+            }
             Element::Keep(keep) => layout_keep(keep, terrain, &mut blocks),
             Element::Range(range) => layout_range(range, document, terrain, &mut blocks),
             Element::Ditch(_) | Element::TerrainSculpt(_) => {}
@@ -1404,15 +1406,203 @@ fn wall_corners(
     ]
 }
 
-fn layout_tower(tower: &RoundTower, terrain: &SiteTerrain, out: &mut Vec<Block>) {
+struct TowerOpening {
+    angle: f64,
+    half_angle: f64,
+    y_bot: i64,
+    y_spring: i64,
+    y_top: i64,
+    arched: bool,
+}
+
+fn wrap_angle_diff(a: f64, b: f64) -> f64 {
+    let mut d = (a - b) % std::f64::consts::TAU;
+    if d > std::f64::consts::PI {
+        d -= std::f64::consts::TAU;
+    } else if d < -std::f64::consts::PI {
+        d += std::f64::consts::TAU;
+    }
+    d
+}
+
+fn tower_seam_bearings(tower: &RoundTower, document: &CastleDocument) -> Vec<f64> {
+    let cx = tower.centre_mm[0] as f64;
+    let cz = tower.centre_mm[1] as f64;
+    let r = tower.radius_mm.max(500) as f64;
+    let mut bearings = Vec::new();
+    for elem in document.elements() {
+        match elem {
+            Element::BatteredWall(w) => {
+                let ax = w.start_mm[0] as f64;
+                let az = w.start_mm[1] as f64;
+                let bx = w.end_mm[0] as f64;
+                let bz = w.end_mm[1] as f64;
+                let abx = bx - ax;
+                let abz = bz - az;
+                let len_sq = abx * abx + abz * abz;
+                let t = if len_sq > 1.0 {
+                    (((cx - ax) * abx + (cz - az) * abz) / len_sq).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let nx = ax + abx * t;
+                let nz = az + abz * t;
+                let dist = libm::hypot(cx - nx, cz - nz);
+                if dist <= r + 1_600.0 {
+                    for (px, pz) in [(ax, az), (bx, bz), (nx, nz)] {
+                        let dx = px - cx;
+                        let dz = pz - cz;
+                        if dx * dx + dz * dz > 90_000.0 {
+                            bearings.push(libm::atan2(dz, dx));
+                        }
+                    }
+                }
+            }
+            Element::RoundTower(other) if other.id != tower.id => {
+                let dx = other.centre_mm[0] as f64 - cx;
+                let dz = other.centre_mm[1] as f64 - cz;
+                let dist = libm::hypot(dx, dz);
+                if dist > 300.0 && dist <= r + other.radius_mm as f64 + 1_200.0 {
+                    bearings.push(libm::atan2(dz, dx));
+                }
+            }
+            Element::Gatehouse(gh) => {
+                for ft in gh.flank_towers() {
+                    let dx = ft.centre_mm[0] as f64 - cx;
+                    let dz = ft.centre_mm[1] as f64 - cz;
+                    let dist = libm::hypot(dx, dz);
+                    if dist > 300.0 && dist <= r + ft.radius_mm as f64 + 1_200.0 {
+                        bearings.push(libm::atan2(dz, dx));
+                    }
+                }
+                let dx = gh.centre_mm[0] as f64 - cx;
+                let dz = gh.centre_mm[1] as f64 - cz;
+                let dist = libm::hypot(dx, dz);
+                if dist > 300.0 && dist <= r + (gh.passage_width_mm as f64) + 1_600.0 {
+                    bearings.push(libm::atan2(dz, dx));
+                }
+            }
+            _ => {}
+        }
+    }
+    bearings
+}
+
+fn round_tower_openings(
+    tower: &RoundTower,
+    document: &CastleDocument,
+    ground_max: i64,
+    top_y: i64,
+    element_seed: u64,
+) -> Vec<TowerOpening> {
+    let radius = tower.radius_mm.max(500);
+    if radius < 2_200 || tower.height_mm < 7_000 {
+        return Vec::new();
+    }
+    let seams = tower_seam_bearings(tower, document);
+    let large_artillery = radius >= 3_400;
+    // Odd count per storey guarantees no two embrasures face each other across
+    // the drum, so looking into any opening always sees dark shadowed masonry.
+    let count: usize = if large_artillery { 5 } else { 3 };
+    let half_w_mm: f64 = if large_artillery { 620.0 } else { 115.0 };
+    let half_angle = libm::asin((half_w_mm / radius as f64).clamp(0.015, 0.35));
+    let mut storey_ys = vec![top_y - 2_600];
+    if tower.height_mm >= 11_000 {
+        let lower = top_y - 5_600;
+        if lower > ground_max + tower.plinth_height_mm + 1_200 {
+            storey_ys.push(lower);
+        }
+    }
+    let seam_margin = 0.56 + half_angle;
+    let mut openings = Vec::new();
+    for (si, &y_mid) in storey_ys.iter().enumerate() {
+        let phase = hash01(element_seed, si as i64, 77, 0) as f64 * std::f64::consts::TAU;
+        for k in 0..count {
+            let angle = (phase + std::f64::consts::TAU * (k as f64) / (count as f64))
+                % std::f64::consts::TAU;
+            if seams
+                .iter()
+                .any(|&s| wrap_angle_diff(angle, s).abs() < seam_margin)
+            {
+                continue;
+            }
+            if large_artillery {
+                openings.push(TowerOpening {
+                    angle,
+                    half_angle,
+                    y_bot: y_mid - 420,
+                    y_spring: y_mid + 120,
+                    y_top: y_mid + 460,
+                    arched: true,
+                });
+            } else {
+                openings.push(TowerOpening {
+                    angle,
+                    half_angle,
+                    y_bot: y_mid - 540,
+                    y_spring: y_mid + 540,
+                    y_top: y_mid + 540,
+                    arched: false,
+                });
+            }
+        }
+    }
+    openings
+}
+
+/// Subtract angular cut intervals `(c0, c1)` (both in `[0, TAU)`, `c0 < c1`)
+/// from a block span `[a0, a1]`, returning surviving `(s0, s1, cut_start, cut_end)`.
+fn subtract_angular_cuts(a0: f64, a1: f64, cuts: &[(f64, f64)]) -> Vec<(f64, f64, bool, bool)> {
+    let tau = std::f64::consts::TAU;
+    let mut segs = vec![(a0, a1, false, false)];
+    for &(c0, c1) in cuts {
+        let mut next = Vec::with_capacity(segs.len() + 1);
+        for (s0, s1, cs, ce) in segs {
+            let mut local = vec![(s0, s1, cs, ce)];
+            for shift in [-tau, 0.0, tau] {
+                let k0 = c0 + shift;
+                let k1 = c1 + shift;
+                let mut after = Vec::with_capacity(local.len() + 1);
+                for (p0, p1, pcs, pce) in local {
+                    if k1 <= p0 + 1e-6 || k0 >= p1 - 1e-6 {
+                        after.push((p0, p1, pcs, pce));
+                    } else {
+                        if k0 > p0 + 0.012 {
+                            after.push((p0, k0, pcs, true));
+                        }
+                        if k1 < p1 - 0.012 {
+                            after.push((k1, p1, true, pce));
+                        }
+                    }
+                }
+                local = after;
+            }
+            next.extend(local);
+        }
+        segs = next;
+    }
+    segs
+}
+
+fn layout_tower(
+    tower: &RoundTower,
+    document: &CastleDocument,
+    terrain: &SiteTerrain,
+    out: &mut Vec<Block>,
+) {
     match tower.plan {
-        TowerPlan::Round => layout_round_tower(tower, terrain, out),
+        TowerPlan::Round => layout_round_tower(tower, document, terrain, out),
         TowerPlan::Square => layout_shaped_tower(tower, terrain, out, TowerPlan::Square),
         TowerPlan::DShaped => layout_shaped_tower(tower, terrain, out, TowerPlan::DShaped),
     }
 }
 
-fn layout_round_tower(tower: &RoundTower, terrain: &SiteTerrain, out: &mut Vec<Block>) {
+fn layout_round_tower(
+    tower: &RoundTower,
+    document: &CastleDocument,
+    terrain: &SiteTerrain,
+    out: &mut Vec<Block>,
+) {
     let radius = tower.radius_mm.max(500);
     let thickness = tower.thickness_mm.clamp(300, radius);
     let (ground_min, ground_max) = ground_range_tower(tower, terrain);
@@ -1421,6 +1611,13 @@ fn layout_round_tower(tower: &RoundTower, terrain: &SiteTerrain, out: &mut Vec<B
     let top_y = ground_max + tower.height_mm;
     let total_height = (top_y - foundation_y).max(1);
     let element_seed = tower.seed ^ CASTLE_SEED.rotate_left(9);
+    let openings = round_tower_openings(tower, document, ground_max, top_y, element_seed);
+    // Track actual emitted course bed/cap elevations overlapping each opening so
+    // the smooth curved arch spandrels and sloped sills snap watertightly to
+    // the surrounding masonry courses.
+    let mut op_bed_y: Vec<i64> = vec![i64::MAX; openings.len()];
+    let mut op_cap_y: Vec<i64> = vec![i64::MIN; openings.len()];
+    let mut op_cap_course: Vec<i32> = vec![0; openings.len()];
 
     // Ring block count is fixed over the height so vertical joints line up and
     // the running bond reads around the curve.
@@ -1476,48 +1673,239 @@ fn layout_round_tower(tower: &RoundTower, terrain: &SiteTerrain, out: &mut Vec<B
             bond + step * joint as f64 + jitter_mm / radius as f64
         };
 
+        // Collect active angular opening cuts for this course height (always
+        // full width so smooth curved arch spandrel wedges form the rounded
+        // segmental arch cleanly without square stair-stepping).
+        let mut course_cuts: Vec<(f64, f64)> = Vec::new();
+        for (op_idx, op) in openings.iter().enumerate() {
+            if y1 <= op.y_bot || y0 >= op.y_top {
+                continue;
+            }
+            if y0 < op_bed_y[op_idx] {
+                op_bed_y[op_idx] = y0;
+            }
+            if y1 > op_cap_y[op_idx] {
+                op_cap_y[op_idx] = y1;
+                op_cap_course[op_idx] = course_index;
+            }
+            let hw = op.half_angle;
+            let mut c0 = (op.angle - hw) % std::f64::consts::TAU;
+            if c0 < 0.0 {
+                c0 += std::f64::consts::TAU;
+            }
+            let c1 = c0 + 2.0 * hw;
+            if c1 <= std::f64::consts::TAU {
+                course_cuts.push((c0, c1));
+            } else {
+                course_cuts.push((c0, std::f64::consts::TAU));
+                course_cuts.push((0.0, c1 - std::f64::consts::TAU));
+            }
+        }
+
+        let mut course_blocks: Vec<(f64, f64, Block)> = Vec::new();
         for j in 0..ring_count {
             let a0 = joint_angle(j);
             let a1 = joint_angle(j + 1);
+            let sub_arcs = if course_cuts.is_empty() {
+                vec![(a0, a1, false, false)]
+            } else {
+                subtract_angular_cuts(a0, a1, &course_cuts)
+            };
 
-            let corners = tower_corners(
-                tower.centre_mm,
-                a0,
-                a1,
-                r_out_bot,
-                r_in_bot,
-                r_out_top,
-                r_in_top,
-                y0,
-                y1,
-            );
-            if is_buried(&corners, terrain) {
-                continue;
+            for (sub_idx, (sa0, sa1, cut_start, cut_end)) in sub_arcs.into_iter().enumerate() {
+                let corners = tower_corners(
+                    tower.centre_mm,
+                    sa0,
+                    sa1,
+                    r_out_bot,
+                    r_in_bot,
+                    r_out_top,
+                    r_in_top,
+                    y0,
+                    y1,
+                );
+                if is_buried(&corners, terrain) {
+                    continue;
+                }
+
+                let width = round(r_out_bot as f64 * (sa1 - sa0).abs()) as i64;
+                course_blocks.push((
+                    sa0,
+                    sa1,
+                    Block {
+                        element_id: tower.id,
+                        kind: ElementKind::RoundTower,
+                        course_index,
+                        run_pos_mm: j as i64 * 4 + sub_idx as i64,
+                        build_index: 0,
+                        corners_mm: corners,
+                        block_width_mm: width.max(1),
+                        block_height_mm: (y1 - y0).max(1),
+                        tint: stone_tint(hash01(
+                            element_seed,
+                            course_index as i64,
+                            j as i64 * 4 + sub_idx as i64,
+                            11,
+                        )),
+                        age: (0.55 + 0.45 * t as f32).min(1.0),
+                        jitter_seed: hash01(
+                            element_seed,
+                            course_index as i64,
+                            j as i64 * 4 + sub_idx as i64,
+                            12,
+                        ),
+                        expose: [course_index > 0, expose_top, true, true, cut_start, cut_end],
+                        role: BlockRole::Masonry,
+                    },
+                ));
             }
-
-            let width = round(r_out_bot as f64 * step) as i64;
-            out.push(Block {
-                element_id: tower.id,
-                kind: ElementKind::RoundTower,
-                course_index,
-                run_pos_mm: j as i64,
-                build_index: 0,
-                corners_mm: corners,
-                block_width_mm: width.max(1),
-                block_height_mm: (y1 - y0).max(1),
-                tint: stone_tint(hash01(element_seed, course_index as i64, j as i64, 11)),
-                age: (0.55 + 0.45 * t as f32).min(1.0),
-                jitter_seed: hash01(element_seed, course_index as i64, j as i64, 12),
-                // Close the bottom face on courses above the foundation so
-                // running-bond polygonal chord steps on curved drums never leak
-                // horizontal pinholes of sky when viewed from below.
-                expose: [course_index > 0, expose_top, true, true, false, false],
-                role: BlockRole::Masonry,
-            });
+        }
+        // Ensure every carved opening gap exposes both flanking stone jamb faces,
+        // even when a cut boundary lands right on a course joint.
+        let n_cb = course_blocks.len();
+        if !course_cuts.is_empty() && n_cb >= 2 {
+            for idx in 0..n_cb {
+                let next = (idx + 1) % n_cb;
+                let a_end = course_blocks[idx].1;
+                let a_next = course_blocks[next].0;
+                let mut gap = (a_next - a_end) % std::f64::consts::TAU;
+                if gap < 0.0 {
+                    gap += std::f64::consts::TAU;
+                }
+                if gap > 0.005 && gap < std::f64::consts::PI {
+                    course_blocks[idx].2.expose[BlockFace::End1 as usize] = true;
+                    course_blocks[next].2.expose[BlockFace::End0 as usize] = true;
+                }
+            }
+        }
+        for (_, _, blk) in course_blocks {
+            out.push(blk);
         }
 
         course_index += 1;
         y0 = y1;
+    }
+
+    // Emit smooth 8-segment curved segmental arch spandrels and sloped granite
+    // rainwater sills for each arched cannon embrasure, snapped watertightly to
+    // the surrounding masonry course planes.
+    let cx = tower.centre_mm[0] as f64;
+    let cz = tower.centre_mm[1] as f64;
+    let pt = |angle: f64, r: i64, y: i64| -> [i64; 3] {
+        [
+            round(cx + cos(angle) * r as f64) as i64,
+            y,
+            round(cz + sin(angle) * r as f64) as i64,
+        ]
+    };
+    for (op_idx, op) in openings.iter().enumerate() {
+        if !op.arched || op_cap_y[op_idx] <= op_bed_y[op_idx] {
+            continue;
+        }
+        let bed_y = op_bed_y[op_idx];
+        let cap_y = op_cap_y[op_idx];
+        let arch_rise = (cap_y - op.y_spring).clamp(160, 360);
+        let y_spring = (cap_y - arch_rise - 40).max(bed_y + 260);
+        let y_crown = (cap_y - 40).max(y_spring + 120);
+        let arch_segs = 8usize;
+        for s in 0..arch_segs {
+            let u0 = -1.0 + 2.0 * (s as f64) / (arch_segs as f64);
+            let u1 = -1.0 + 2.0 * ((s + 1) as f64) / (arch_segs as f64);
+            let a0 = op.angle + u0 * op.half_angle;
+            let a1 = op.angle + u1 * op.half_angle;
+            let yb0 = y_spring
+                + round((y_crown - y_spring) as f64 * libm::sqrt((1.0 - u0 * u0).max(0.0))) as i64;
+            let yb1 = y_spring
+                + round((y_crown - y_spring) as f64 * libm::sqrt((1.0 - u1 * u1).max(0.0))) as i64;
+            let (r_out_b0, r_in_b0) =
+                tower_face_radii(tower, thickness, foundation_y, total_height, yb0, 0);
+            let (r_out_b1, r_in_b1) =
+                tower_face_radii(tower, thickness, foundation_y, total_height, yb1, 0);
+            let (r_out_top, r_in_top) =
+                tower_face_radii(tower, thickness, foundation_y, total_height, cap_y, 0);
+            let corners = [
+                pt(a0, r_out_b0, yb0),
+                pt(a1, r_out_b1, yb1),
+                pt(a1, r_in_b1, yb1),
+                pt(a0, r_in_b0, yb0),
+                pt(a0, r_out_top, cap_y),
+                pt(a1, r_out_top, cap_y),
+                pt(a1, r_in_top, cap_y),
+                pt(a0, r_in_top, cap_y),
+            ];
+            let width = round(r_out_top as f64 * (a1 - a0).abs()) as i64;
+            out.push(Block {
+                element_id: tower.id,
+                kind: ElementKind::RoundTower,
+                course_index: op_cap_course[op_idx],
+                run_pos_mm: 60_000 + (op_idx as i64) * 32 + s as i64,
+                build_index: 0,
+                corners_mm: corners,
+                block_width_mm: width.max(1),
+                block_height_mm: (cap_y - yb0.min(yb1)).max(1),
+                tint: stone_tint(hash01(element_seed, op_idx as i64, s as i64, 41)),
+                age: 0.82,
+                jitter_seed: hash01(element_seed, op_idx as i64, s as i64, 42),
+                expose: [true, true, true, true, s == 0, s + 1 == arch_segs],
+                role: BlockRole::Lintel,
+            });
+        }
+
+        // Sloped weathered granite rainwater sill rising +130 mm toward the
+        // inner chamber so sunlight catches the embrasure floor naturally.
+        let sill_segs = 3usize;
+        let sill_h_out = 55i64;
+        let sill_h_in = 175i64;
+        for s in 0..sill_segs {
+            let u0 = -1.0 + 2.0 * (s as f64) / (sill_segs as f64);
+            let u1 = -1.0 + 2.0 * ((s + 1) as f64) / (sill_segs as f64);
+            let a0 = op.angle + u0 * op.half_angle;
+            let a1 = op.angle + u1 * op.half_angle;
+            let (r_out_b, r_in_b) =
+                tower_face_radii(tower, thickness, foundation_y, total_height, bed_y, 0);
+            let (r_out_t, _) = tower_face_radii(
+                tower,
+                thickness,
+                foundation_y,
+                total_height,
+                bed_y + sill_h_out,
+                0,
+            );
+            let (_, r_in_t) = tower_face_radii(
+                tower,
+                thickness,
+                foundation_y,
+                total_height,
+                bed_y + sill_h_in,
+                0,
+            );
+            let corners = [
+                pt(a0, r_out_b, bed_y),
+                pt(a1, r_out_b, bed_y),
+                pt(a1, r_in_b, bed_y),
+                pt(a0, r_in_b, bed_y),
+                pt(a0, r_out_t, bed_y + sill_h_out),
+                pt(a1, r_out_t, bed_y + sill_h_out),
+                pt(a1, r_in_t, bed_y + sill_h_in),
+                pt(a0, r_in_t, bed_y + sill_h_in),
+            ];
+            let width = round(r_out_b as f64 * (a1 - a0).abs()) as i64;
+            out.push(Block {
+                element_id: tower.id,
+                kind: ElementKind::RoundTower,
+                course_index: (op_cap_course[op_idx] - 2).max(1),
+                run_pos_mm: 60_000 + (op_idx as i64) * 32 + 16 + s as i64,
+                build_index: 0,
+                corners_mm: corners,
+                block_width_mm: width.max(1),
+                block_height_mm: sill_h_in,
+                tint: stone_tint(hash01(element_seed, op_idx as i64, s as i64, 51)),
+                age: 0.78,
+                jitter_seed: hash01(element_seed, op_idx as i64, s as i64, 52),
+                expose: [false, true, true, true, false, false],
+                role: BlockRole::Sill,
+            });
+        }
     }
 
     // Solid flagged stone roof deck closing the top of the tower so viewing
@@ -2942,13 +3330,18 @@ fn dshaped_rear_corners(
 /// between the passage and the towers, and a bridging chamber over a clear
 /// passage. The bridge is embedded into both towers, so no floating gap can
 /// appear, and every course is laid in running-bond ashlar across its width.
-fn layout_gatehouse(gatehouse: &Gatehouse, terrain: &SiteTerrain, out: &mut Vec<Block>) {
+fn layout_gatehouse(
+    gatehouse: &Gatehouse,
+    document: &CastleDocument,
+    terrain: &SiteTerrain,
+    out: &mut Vec<Block>,
+) {
     let towers = gatehouse.flank_towers();
     // The towers' plinth projects outward at ground level; the bridge has to
     // span past that projection to stay buried in the drums.
     let plinth_offset = towers[0].plinth_projection_mm.max(0);
     for tower in &towers {
-        layout_tower(tower, terrain, out);
+        layout_tower(tower, document, terrain, out);
     }
 
     let ground = terrain.height_mm(gatehouse.centre_mm[0], gatehouse.centre_mm[1]);
@@ -3314,6 +3707,11 @@ mod tests {
             for pair in stones.windows(2) {
                 let left = pair[0];
                 let right = pair[1];
+                // Intentional carved embrasure / gunloop openings expose both
+                // jamb reveal faces; solid masonry joints must stay watertight.
+                if left.expose[BlockFace::End1 as usize] && right.expose[BlockFace::End0 as usize] {
+                    continue;
+                }
                 // End face of the left stone (corners 1 and 5) and start face
                 // of the right stone (corners 0 and 4) coincide on the joint.
                 for (end, start) in [(1usize, 0usize), (5, 4)] {
@@ -3354,6 +3752,11 @@ mod tests {
             for pair in stones.windows(2) {
                 let left = pair[0];
                 let right = pair[1];
+                // Intentional carved embrasure / gunloop openings expose both
+                // jamb reveal faces; solid masonry joints must stay watertight.
+                if left.expose[BlockFace::End1 as usize] && right.expose[BlockFace::End0 as usize] {
+                    continue;
+                }
                 // Compare the midpoints of each side's joint face. Both lie on
                 // the shared joint ray; projecting their separation onto the
                 // tangent cancels millimetre position quantisation.

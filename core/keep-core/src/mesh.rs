@@ -397,7 +397,11 @@ fn emit_block(
             let top = c[i + 4];
             let d = sub(bot, top);
             let len = libm::sqrtf(dot(d, d));
-            let step = if len > 1e-4 { (bevel / len).min(0.30) } else { 0.0 };
+            let step = if len > 1e-4 {
+                (bevel / len).min(0.30)
+            } else {
+                0.0
+            };
             s[i] = add(top, scale(d, step));
         }
 
