@@ -1051,10 +1051,11 @@ void fragment() {
 			* (1.0 - smoothstep(east_x - 1.2, east_x + 0.6, wp.x))
 			* smoothstep(-4.2, -2.6, wp.z)
 			* (1.0 - smoothstep(29.8, 31.4, wp.z));
-		// South bridgehead landing apron right outside the South Gatehouse.
-		vec2 apron_d = (wp.xz - vec2(-2.0, 35.2)) / vec2(7.5, 4.8);
-		float in_apron = (1.0 - smoothstep(0.65, 1.08, length(apron_d)))
-			* smoothstep(0.35, 0.95, wp.y);
+		// Narrow worn gravel footpath from South Gatehouse (-2, 31) onto the
+		// wooden bridgehead, keeping the surrounding lakeside banks lush green.
+		float path_w = 1.0 - smoothstep(1.35, 2.55, abs(wp.x + 2.0));
+		float path_z = smoothstep(30.4, 31.4, wp.z) * (1.0 - smoothstep(37.5, 39.2, wp.z));
+		float in_apron = path_w * path_z * smoothstep(0.35, 0.85, wp.y);
 		// Inner Ducal Palace yard between the twin palace wings.
 		float in_inner = smoothstep(-10.5, -8.5, wp.x)
 			* (1.0 - smoothstep(6.5, 8.5, wp.x))

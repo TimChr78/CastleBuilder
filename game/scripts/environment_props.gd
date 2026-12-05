@@ -2994,8 +2994,8 @@ func _build_grass_exclusion_zones(elements: Array, site_id: String = "") -> Arra
 		})
 		zones.append({
 			"type": "circle",
-			"c": Vector2(-2.0, 35.2),
-			"r": 5.8,
+			"c": Vector2(-2.0, 34.0),
+			"r": 2.4,
 		})
 		zones.append({
 			"type": "segment",
@@ -3900,21 +3900,21 @@ func _scatter_bohus_heath(
 func _build_trakai_reed_mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var stalks := 7
+	var stalks := 11
 	for i in range(stalks):
-		var angle := (TAU * float(i)) / float(stalks) + float(i % 2) * 0.25
-		var dist := 0.06 + 0.14 * float(i % 3)
+		var angle := (TAU * float(i)) / float(stalks) + float(i % 2) * 0.22
+		var dist := 0.05 + 0.16 * float(i % 3)
 		var ox := cos(angle) * dist
 		var oz := sin(angle) * dist
-		var height := 1.05 + 0.35 * float((i * 3) % 4) / 3.0
-		var lean_x := cos(angle) * (0.10 + 0.08 * float(i % 2))
-		var lean_z := sin(angle) * (0.10 + 0.08 * float(i % 2))
-		var hw := 0.032
+		var height := 1.15 + 0.55 * float((i * 5) % 4) / 3.0
+		var lean_x := cos(angle) * (0.12 + 0.10 * float(i % 2))
+		var lean_z := sin(angle) * (0.12 + 0.10 * float(i % 2))
+		var hw := 0.038
 		var px := -sin(angle) * hw
 		var pz := cos(angle) * hw
-		var base_col := Color(0.16, 0.24, 0.10)
-		var mid_col := Color(0.32, 0.37, 0.15)
-		var tip_col := Color(0.56, 0.49, 0.29)
+		var base_col := Color(0.15, 0.25, 0.09)
+		var mid_col := Color(0.36, 0.41, 0.15)
+		var tip_col := Color(0.70, 0.61, 0.30)
 		var b0 := Vector3(ox - px, 0.0, oz - pz)
 		var b1 := Vector3(ox + px, 0.0, oz + pz)
 		var m0 := Vector3(ox + lean_x * 0.45 - px * 0.72, height * 0.62, oz + lean_z * 0.45 - pz * 0.72)
@@ -3951,47 +3951,47 @@ func _scatter_trakai_reeds(
 	for i in range(verts.size()):
 		var v := verts[i]
 		# Shallow shoreline band right in and beside Lake Galvė water.
-		if v.y < water_level - 0.55 or v.y > water_level + 0.50:
+		if v.y < water_level - 0.62 or v.y > water_level + 0.68:
 			continue
-		if normals[i].y < 0.72:
+		if normals[i].y < 0.70:
 			continue
 		# Keep the footbridge deck & boat jetty lanes open.
-		if v.x > -7.5 and v.x < 4.5 and v.z > 30.0 and v.z < 92.0:
+		if v.x > -6.0 and v.x < 2.2 and v.z > 30.0 and v.z < 92.0:
 			continue
-		if v.x > 4.0 and v.x < 16.0 and v.z > 34.0 and v.z < 46.0:
+		if v.x > 4.5 and v.x < 12.5 and v.z > 38.0 and v.z < 49.0:
 			continue
 		# Keep the narrow internal moat channel under the drawbridge clear.
 		if v.x > -18.0 and v.x < 14.0 and v.z > -16.0 and v.z < -2.0:
 			continue
-		# Cluster reeds organically in natural shore beds.
+		# Cluster reeds organically in lush shore beds around the island.
 		var bed := sin(v.x * 0.085 + 1.3) * cos(v.z * 0.095 - 0.7) + sin((v.x + v.z) * 0.055) * 0.45
-		if bed < -0.18:
+		if bed < -0.52:
 			continue
 		candidates.append(v)
 	if candidates.is_empty():
 		return
 	var transforms: Array[Transform3D] = []
 	var colors: Array[Color] = []
-	var max_clumps := 1100
-	var stride := maxi(1, candidates.size() / 320)
+	var max_clumps := 2600
+	var stride := maxi(1, candidates.size() / 680)
 	for idx in range(0, candidates.size(), stride):
 		if transforms.size() >= max_clumps:
 			break
 		var base_p := candidates[idx]
-		var cluster_n := rng.randi_range(2, 5)
+		var cluster_n := rng.randi_range(3, 6)
 		for _c in range(cluster_n):
 			if transforms.size() >= max_clumps:
 				break
-			var ox := rng.randf_range(-1.4, 1.4)
-			var oz := rng.randf_range(-1.4, 1.4)
+			var ox := rng.randf_range(-1.5, 1.5)
+			var oz := rng.randf_range(-1.5, 1.5)
 			var px := base_p.x + ox
 			var pz := base_p.z + oz
-			if px > -7.0 and px < 4.0 and pz > 31.0 and pz < 92.0:
+			if px > -5.5 and px < 2.0 and pz > 31.0 and pz < 92.0:
 				continue
-			var py := minf(base_p.y, water_level + 0.15) - 0.08
+			var py := minf(base_p.y, water_level + 0.22) - 0.08
 			var yaw := rng.randf_range(0.0, TAU)
-			var sx := rng.randf_range(0.85, 1.45)
-			var sy := rng.randf_range(0.85, 1.55)
+			var sx := rng.randf_range(0.95, 1.55)
+			var sy := rng.randf_range(0.95, 1.68)
 			var basis := Basis(Vector3.UP, yaw).scaled(Vector3(sx, sy, sx))
 			transforms.append(Transform3D(basis, Vector3(px, py, pz)))
 			var warm := rng.randf_range(0.88, 1.12)

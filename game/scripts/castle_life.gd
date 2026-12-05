@@ -5805,10 +5805,12 @@ func _ensure_trakai_materials() -> void:
 		_trakai_brick_material = bmat
 	if _trakai_wood_material == null:
 		var wmat := StandardMaterial3D.new()
-		wmat.albedo_color = Color(0.76, 0.72, 0.66)
-		wmat.roughness = 0.94
+		# Sun-bleached silver-grey northern oak tint (cools the warm brown
+		# plank scan into authentic weathered lakeside bridge timber).
+		wmat.albedo_color = Color(0.68, 0.72, 0.78)
+		wmat.roughness = 0.92
 		wmat.metallic = 0.0
-		wmat.metallic_specular = 0.18
+		wmat.metallic_specular = 0.16
 		wmat.uv1_triplanar = true
 		wmat.uv1_world_triplanar = true
 		wmat.uv1_scale = Vector3(0.32, 0.32, 0.32)
@@ -6345,10 +6347,10 @@ func _add_trakai_courtyard_life(
 		)
 		cn.rotation.y = 0.35 * float(idx + 1)
 
-	# 3) Two moored wooden Lake Galvė rowing skiffs beside the approach jetties.
+	# 3) Two moored wooden Lake Galvė rowing skiffs cleanly beside the east boat jetty.
 	var skiff_specs := [
-		{"pos": Vector3(-13.2, 0.14, 42.6), "yaw": 0.42},
-		{"pos": Vector3(8.6, 0.14, 46.8), "yaw": -0.58},
+		{"pos": Vector3(11.6, 0.24, 48.2), "yaw": -0.46},
+		{"pos": Vector3(5.6, 0.24, 47.2), "yaw": 0.34},
 	]
 	for idx in range(skiff_specs.size()):
 		var spec: Dictionary = skiff_specs[idx]
@@ -6358,19 +6360,19 @@ func _add_trakai_courtyard_life(
 		boat.rotation.y = float(spec["yaw"])
 		root.add_child(boat)
 		var hull := BoxMesh.new()
-		hull.size = Vector3(1.25, 0.36, 3.6)
+		hull.size = Vector3(1.42, 0.42, 4.1)
 		_add_mesh_instance(boat, hull, timber_mat, Vector3(0.0, 0.0, 0.0), "Hull", true)
 		var bow := PrismMesh.new()
-		bow.size = Vector3(1.25, 0.85, 0.36)
+		bow.size = Vector3(1.42, 0.95, 0.42)
 		for sz: float in [-1.0, 1.0]:
 			var bn := _add_mesh_instance(
-				boat, bow, timber_mat, Vector3(0.0, 0.0, sz * 2.22), "End", true
+				boat, bow, timber_mat, Vector3(0.0, 0.0, sz * 2.52), "End", true
 			)
 			bn.rotation.x = PI * 0.5 * sz
 		var thwart := BoxMesh.new()
-		thwart.size = Vector3(1.18, 0.08, 0.28)
-		for oz: float in [-0.75, 0.65]:
-			_add_mesh_instance(boat, thwart, timber_mat, Vector3(0.0, 0.20, oz), "Bench", false)
+		thwart.size = Vector3(1.34, 0.09, 0.30)
+		for oz: float in [-0.85, 0.75]:
+			_add_mesh_instance(boat, thwart, timber_mat, Vector3(0.0, 0.24, oz), "Bench", false)
 
 
 func _build_trakai_gallery_run(

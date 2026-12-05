@@ -453,7 +453,7 @@ func _apply_site_look(site_id: String) -> void:
 			scree_slope = 0.62
 			bedrock_slope = 0.78
 			shore_height = 0.0
-			wet_band = 1.4
+			wet_band = 0.35
 			water_level = 0.0
 			water_shallow = Color(0.04, 0.15, 0.20)
 			water_deep = Color(0.012, 0.058, 0.115)
