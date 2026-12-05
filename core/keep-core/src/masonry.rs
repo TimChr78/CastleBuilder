@@ -2848,9 +2848,9 @@ fn layout_range(
         // Keep each stepped gable course cleanly tucked beneath the pitched
         // roof slab thickness so gable blocks never poke through the roof slope.
         let run_half = ((((ridge_y - y1) as f64 / pitch_tan) as i64) + 60).clamp(0, half_w);
-        if run_half < 300 {
-            break;
-        }
+        // Never stop short of the apex: the final course keeps a minimum
+        // half-run so no triangular pinhole is left under the ridge.
+        let run_half = run_half.max(220).min(half_w);
         let bond = if course_index % 2 == 0 { 0 } else { 475 };
         for face in [SquareFace::PosU, SquareFace::NegU] {
             let (d0, d1) = if matches!(face, SquareFace::PosU) {
