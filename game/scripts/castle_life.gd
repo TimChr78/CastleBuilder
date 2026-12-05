@@ -755,20 +755,16 @@ func _add_tower_cap(tower: Dictionary, index: int, is_tallest: bool) -> float:
 	var base_y := float(tower["base_y"])
 	var height := maxf(float(tower["height"]), 2.0)
 	var top_y := base_y + height
-	# Authentic Bohus proportions. *Fars Hatt* carries the low-to-medium
-	# patinated copper dome (height ≈ 0.85 × radius); the other drums
-	# (*Röda Tornet*, *Mors Mössa*, the south-east tower) get sleek medium
-	# conical slate/copper caps at 1.15 × radius with a 0.20 m overhang.
-	var dome := is_tallest
-	var cap_height := maxf(radius * (0.85 if dome else 1.15), 1.4)
-	var overhang := 0.12 if dome else 0.20
-	# Dense enough that the smooth analytical normals below read as a continuous
-	# curved shell: no flat facet striping on the dome or the cones.
-	var segments := 32 if dome else 28
-	# Seat the eaves flush: the cap base sits 0.15 m below the parapet top so
-	# the drum and the copper fascia overlap with zero visible air gap.
-	var seat_y := top_y - 0.15
-	var cap_radius := radius + overhang
+	# Authentic Bohus proportions (matching real *Fars Hatt*): shallow, crisp
+	# straight-sloped conical copper/slate roofs (0.56 x radius on *Fars Hatt*,
+	# 0.78 x radius on smaller drums) seated FLUSH inside a continuous stepped
+	# weathered granite cornice collar — zero overhanging skirt.
+	var dome := false
+	var cap_height := maxf(radius * (0.56 if is_tallest else 0.78), 1.3)
+	var overhang := -0.04
+	var segments := 32 if is_tallest else 28
+	var seat_y := top_y + 0.08
+	var cap_radius := maxf(radius + overhang, 0.6)
 
 	var root := Node3D.new()
 	root.name = "TowerCap_%d" % index
@@ -776,47 +772,52 @@ func _add_tower_cap(tower: Dictionary, index: int, is_tallest: bool) -> float:
 	add_child(root)
 	_roof_nodes.append(root)
 
-	# Patinated sage-verdigris copper for the dome, weathered copper or
-	# dark-slate for the conical caps, with occasional slate accents.
+	# Patinated sage-verdigris copper on *Fars Hatt* and main towers, dark slate
+	# on occasional secondary drums.
 	var material := _copper_material
-	if not dome and index % 4 == 3:
+	if not is_tallest and index % 4 == 3:
 		material = _slate_material
 
-	# Custom lathed shell: flat radial facets darken toward each seam, giving
-	# the cap subtle vertical standing-seam ribs instead of a smooth shell.
+	# Custom lathed shell: subtle vertical standing-seam ribs converging to apex.
 	var shell := _build_ribbed_cap(cap_radius, cap_height, segments, dome)
 	_add_mesh_instance(root, shell, material, Vector3.ZERO, "Cap", true)
 
-	# Horizontal eaves fascia sitting on the parapet, then a solid dark-timber
-	# soffit disc closing the cap from below — never a hollow shell.
+	# Continuous twin-stepped weathered granite cornice collar crowning the top
+	# of the drum (matching real *Fars Hatt*'s flush-seated stone cornice rim).
+	var cornice_mat: Material = _coping_material if _coping_material != null else _stone_material
+	var cornice_lower := CylinderMesh.new()
+	cornice_lower.top_radius = radius + 0.14
+	cornice_lower.bottom_radius = radius + 0.06
+	cornice_lower.height = 0.24
+	cornice_lower.radial_segments = segments
+	cornice_lower.rings = 1
+	_add_mesh_instance(
+		root, cornice_lower, cornice_mat, Vector3(0.0, -0.22, 0.0), "CorniceLower", true
+	)
+	var cornice_upper := CylinderMesh.new()
+	cornice_upper.top_radius = radius + 0.18
+	cornice_upper.bottom_radius = radius + 0.16
+	cornice_upper.height = 0.15
+	cornice_upper.radial_segments = segments
+	cornice_upper.rings = 1
+	_add_mesh_instance(
+		root, cornice_upper, cornice_mat, Vector3(0.0, -0.03, 0.0), "CorniceUpper", true
+	)
+	# Thin flush dark copper flashing band where the roof meets the stone cornice.
 	var fascia := CylinderMesh.new()
-	fascia.top_radius = cap_radius + 0.03
+	fascia.top_radius = cap_radius + 0.02
 	fascia.bottom_radius = cap_radius + 0.03
-	fascia.height = 0.16
+	fascia.height = 0.09
 	fascia.radial_segments = segments
 	fascia.rings = 1
 	_add_mesh_instance(
-		root, fascia, _copper_trim_material, Vector3(0.0, -0.02, 0.0), "EavesFascia", true
-	)
-	var soffit := CylinderMesh.new()
-	soffit.top_radius = cap_radius
-	soffit.bottom_radius = cap_radius
-	soffit.height = 0.12
-	soffit.radial_segments = segments
-	soffit.rings = 1
-	_add_mesh_instance(
-		root, soffit, _timber_dark_material, Vector3(0.0, 0.02, 0.0), "Soffit", false
+		root, fascia, _copper_trim_material, Vector3(0.0, 0.02, 0.0), "EavesFascia", true
 	)
 
-	# Finial spike and orb at the apex. The tallest tower is crowned with a
-	# weathered copper lantern/finial; other caps keep the gold accent.
-	var finial_material := _gold_material
-	var spike_height := 0.95
-	var orb_radius := 0.13
-	if dome:
-		finial_material = _copper_trim_material
-		spike_height = 1.25
-		orb_radius = 0.17
+	# Restrained weathered-copper apex finial (no oversized gold lollipop orbs).
+	var finial_material := _copper_trim_material
+	var spike_height := 0.72 if is_tallest else 0.56
+	var orb_radius := 0.075 if is_tallest else 0.060
 	var spike := CylinderMesh.new()
 	spike.top_radius = 0.02
 	spike.bottom_radius = 0.055
@@ -1816,7 +1817,7 @@ func _add_banner(candidate: Dictionary, index: int, style_id: String = "") -> vo
 		# Roof-capped: the mast rises from the finial tip so it can never pierce
 		# the cone or float inside the hollow drum.
 		anchor_y = float(candidate["cap_apex"])
-		mast_height = 4.0
+		mast_height = 2.5
 	else:
 		# Open parapet: stand the pole on the solid wall rim, never in the
 		# hollow centre of the tower well.
@@ -1855,8 +1856,8 @@ func _add_banner(candidate: Dictionary, index: int, style_id: String = "") -> vo
 	var mast := CylinderMesh.new()
 	# 3x the old 0.05/0.09 m pole: clearly visible as a real flagstaff from the
 	# hero viewpoint without turning into a ship's spar.
-	mast.top_radius = 0.11
-	mast.bottom_radius = 0.15
+	mast.top_radius = 0.075
+	mast.bottom_radius = 0.105
 	mast.height = mast_height
 	mast.radial_segments = 10
 	mast.rings = 1
@@ -3827,35 +3828,20 @@ func _add_roof_dormers(towers: Array, style_id: String) -> void:
 		var tower: Dictionary = towers[ti]
 		var centre: Vector2 = tower["centre"]
 		var radius := maxf(float(tower["radius"]), 1.2)
-		var dome := ti == tallest
-		var cap_height := maxf(radius * (0.85 if dome else 1.15), 1.4)
-		var overhang := 0.12 if dome else 0.20
-		var cap_radius := radius + overhang
-		var seat_y := float(tower["base_y"]) + maxf(float(tower["height"]), 2.0) - 0.15
+		var is_tallest := ti == tallest
+		var dome := false
+		var cap_height := maxf(radius * (0.56 if is_tallest else 0.78), 1.3)
+		var overhang := -0.04
+		var cap_radius := maxf(radius + overhang, 0.6)
+		var seat_y := float(tower["base_y"]) + maxf(float(tower["height"]), 2.0) + 0.08
 		var cap_material: Material = _copper_material
-		if not dome and ti % 4 == 3:
+		if not is_tallest and ti % 4 == 3:
 			cap_material = _slate_material
 
-		# Ring of projecting corbels: crisp little shadow teeth around the crown.
-		# All corbels of one drum merge into a single ArrayMesh, so a full crown
-		# ring costs one draw call instead of sixteen.
-		var corbel_count := 12 + ti % 5
-		var corbel_root := Node3D.new()
-		corbel_root.name = "CorbelRing_%d" % ti
-		corbel_root.position = Vector3(centre.x, seat_y - 0.22, centre.y)
-		add_child(corbel_root)
-		_detail_nodes.append(corbel_root)
-		var corbel_ring := _build_corbel_ring_mesh(
-			radius + 0.10, corbel_count, float(ti) * 0.17
-		)
-		var corbel_mat: Material = _coping_material if _coping_material != null else _stone_material
-		_add_mesh_instance(
-			corbel_root, corbel_ring, corbel_mat, Vector3.ZERO, "Corbels", true
-		)
-
 		# Medieval lucarne dormers deeply seated into the lower slope of large
-		# Bohus drums (*Fars Hatt* and main corner towers).
-		if radius < 3.6:
+		# secondary drums (*Fars Hatt*'s low copper cone stays clean like the
+		# real fortress).
+		if radius < 3.6 or is_tallest:
 			continue
 		var t := 0.24
 		var surface_r := cap_radius * _cap_radius_factor(t, dome)
