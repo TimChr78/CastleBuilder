@@ -28,15 +28,15 @@ uniform float snow_cover : hint_range(0.0, 1.0) = 0.0;
 uniform int rib_count = 20;
 
 // --- Patinated copper palette ------------------------------------------
-// Weathered antique Nordic verdigris: dusty blue-sage oxidation over dark
-// bronze-charcoal tarnish (less mint-green, more aged historic sheet metal).
-uniform vec4 copper_base : source_color = vec4(0.20, 0.34, 0.31, 1.0);
-uniform vec4 copper_bright : source_color = vec4(0.35, 0.49, 0.44, 1.0);
-uniform vec4 copper_oxidized : source_color = vec4(0.09, 0.15, 0.13, 1.0);
+// Weathered antique Nordic verdigris: luminous chalky sage-verdigris on sunlit
+// faces over deep oxidized teal-bronze in seams and shadows.
+uniform vec4 copper_base : source_color = vec4(0.28, 0.44, 0.39, 1.0);
+uniform vec4 copper_bright : source_color = vec4(0.48, 0.63, 0.56, 1.0);
+uniform vec4 copper_oxidized : source_color = vec4(0.10, 0.17, 0.15, 1.0);
 
 // --- Dark Nordic slate / tarred shingle palette ------------------------
-uniform vec4 slate_base : source_color = vec4(0.14, 0.16, 0.19, 1.0);
-uniform vec4 slate_highlight : source_color = vec4(0.22, 0.25, 0.29, 1.0);
+uniform vec4 slate_base : source_color = vec4(0.15, 0.17, 0.21, 1.0);
+uniform vec4 slate_highlight : source_color = vec4(0.34, 0.37, 0.42, 1.0);
 
 varying vec3 v_world_pos;
 varying vec3 v_world_normal;
@@ -203,16 +203,15 @@ void fragment() {
 		joint *= 1.0 - smoothstep(0.22, 0.55, u_px);
 		slate *= 1.0 - shadow * 0.55 - joint * 0.28;
 
-		// Soft normal relief across the course lip so rows catch the key light.
-		float lip = (1.0 - smoothstep(0.0, 0.22, course_frac)) * (1.0 - smoothstep(0.22, 0.55, course_px));
-		wn = normalize(wn - vec3(0.0, 1.0, 0.0) * lip * 0.35);
+		// Crisp normal relief across each course lip so sunlit rows catch light.
+		float lip = (1.0 - smoothstep(0.0, 0.24, course_frac)) * (1.0 - smoothstep(0.22, 0.55, course_px));
+		wn = normalize(wn - vec3(0.0, 1.0, 0.0) * lip * 0.52);
 
 		albedo = slate;
-		// Dusty, lichen-crusted patches read matte; wet eave-run slate stays a
-		// touch sleeker from lingering rainwater.
-		roughness = clamp(0.58 + soot_amt * 0.55 + lichen_amt * 0.14 - eave_wet * 0.05, 0.40, 0.94);
-		metallic = 0.05;
-		specular = 0.42;
+		// Crisp sunlit slate sheen with matte lichen/soot pockets.
+		roughness = clamp(0.44 + soot_amt * 0.50 + lichen_amt * 0.16 - eave_wet * 0.06, 0.32, 0.88);
+		metallic = 0.08;
+		specular = 0.55;
 	} else {
 		// ---- Patinated standing-seam copper ---------------------------
 		float ribs = max(float(rib_count), 1.0);
@@ -281,11 +280,12 @@ void fragment() {
 		wn = normalize(wn - vec3(0.0, 1.0, 0.0) * row_seam * 0.28);
 
 		albedo = copper;
-		// Chalky matte verdigris patina with subtle satin sheen on worn crowns.
-		roughness = mix(0.56, 0.84, patina);
-		roughness = mix(roughness, 0.48, seam_hi);
-		metallic = mix(0.24, 0.10, patina);
-		specular = 0.42;
+		// Satin-matte oxidized copper: worn ribs and sunlit panels catch a
+		// crisp metallic-chalk sheen while oxidized pockets stay dusty matte.
+		roughness = mix(0.38, 0.68, patina);
+		roughness = mix(roughness, 0.30, seam_hi);
+		metallic = mix(0.34, 0.16, patina);
+		specular = 0.54;
 	}
 
 	// --- Winter snow caps ---------------------------------------------
