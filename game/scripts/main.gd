@@ -656,18 +656,18 @@ func _setup_environment() -> void:
 	environment.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 
 	# AgX tone mapping with wide filmic shoulder and sunlit Nordic clarity.
-	environment.background_energy_multiplier = 1.22
+	environment.background_energy_multiplier = 1.48
 	environment.tonemap_mode = Environment.TONE_MAPPER_AGX
-	environment.tonemap_exposure = 1.04
+	environment.tonemap_exposure = 1.06
 	environment.tonemap_white = 6.5
 
 	# Subtle cinematic glow on sunlit highlights.
 	environment.glow_enabled = true
 	environment.glow_normalized = true
-	environment.glow_intensity = 0.20
-	environment.glow_strength = 0.62
-	environment.glow_bloom = 0.06
-	environment.glow_hdr_threshold = 1.20
+	environment.glow_intensity = 0.24
+	environment.glow_strength = 0.65
+	environment.glow_bloom = 0.09
+	environment.glow_hdr_threshold = 1.18
 	environment.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
 
 	# Contact darkening in wall corners, under eaves, and along plinths.
@@ -714,8 +714,8 @@ func _setup_environment() -> void:
 
 	environment.volumetric_fog_enabled = true
 	environment.volumetric_fog_density = 0.0017
-	environment.volumetric_fog_albedo = Color(0.98, 0.96, 0.92)
-	environment.volumetric_fog_anisotropy = 0.76
+	environment.volumetric_fog_albedo = Color(1.0, 0.96, 0.88)
+	environment.volumetric_fog_anisotropy = 0.82
 	environment.volumetric_fog_length = 300.0
 	environment.volumetric_fog_detail_spread = 2.0
 	environment.volumetric_fog_ambient_inject = 0.14
@@ -889,7 +889,7 @@ func _apply_sun_time(hour: float) -> void:
 		_active_site_id == "bohus_bagaholmen"
 		or _active_site_id == "coastal_headland"
 	):
-		_sun.light_energy = 3.15 if _active_site_id == "bohus_bagaholmen" else lerpf(1.85, 2.05, midday)
+		_sun.light_energy = 3.45 if _active_site_id == "bohus_bagaholmen" else lerpf(1.85, 2.05, midday)
 	else:
 		_sun.light_energy = lerpf(2.45, 2.75, midday)
 
@@ -914,7 +914,7 @@ func _apply_sun_time(hour: float) -> void:
 	top_color = graded[2]
 	match _visual_season:
 		"summer":
-			sun_color = Color(1.0, 0.89, 0.72)
+			sun_color = Color(1.0, 0.84, 0.62)
 		"autumn":
 			sun_color = Color(1.0, 0.80, 0.56)
 		"winter":
@@ -1010,7 +1010,7 @@ func _apply_sun_time(hour: float) -> void:
 		_environment.fog_light_energy = 1.08 if hdr_sky else 0.98
 		# Phase 35B: a little sun scatter makes the horizon haze glow warmly
 		# toward the sun instead of reading as a flat grey-blue wall.
-		_environment.fog_sun_scatter = 0.52
+		_environment.fog_sun_scatter = 0.68
 		_environment.fog_depth_begin = fog_depth_begin
 		# Phase 15A: winter's snow-bleached horizon needs roughly 35% less
 		# aerial haze, otherwise the snow-blanketed Nordic hills melt into the
@@ -1056,7 +1056,7 @@ func _apply_sun_time(hour: float) -> void:
 				_:
 					_environment.ambient_light_color = Color(0.56, 0.70, 0.92)
 			_environment.ambient_light_energy = (
-				0.24 if _visual_season == "winter" else lerpf(0.30, 0.38, midday)
+				0.20 if _visual_season == "winter" else lerpf(0.24, 0.31, midday)
 			)
 		# Phase 29B: a 3-way Vulkan A/B diagnostic proved the peak 8.63 / 8.38
 		# look's 2.15 SSAO with 0.42 light affect and 1.15 SDFGI energy crushed
