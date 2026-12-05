@@ -304,6 +304,12 @@ func _make_standard_masonry_material() -> ShaderMaterial:
 	mat.set_shader_parameter("roughness_tex", _load_pbr_texture(base + "roughness.png"))
 	mat.set_shader_parameter("ao_tex", _load_pbr_texture(base + "ao.png"))
 	mat.set_shader_parameter("height_tex", _load_pbr_texture(base + "height.png"))
+	var pbr_dir := "res://assets/textures/pbr/"
+	mat.set_shader_parameter("dual_brick_mode", false)
+	mat.set_shader_parameter("brick_albedo_tex", _load_pbr_texture(pbr_dir + "brick_baltic_albedo.png"))
+	mat.set_shader_parameter("brick_normal_tex", _load_pbr_texture(pbr_dir + "brick_baltic_normal.png"))
+	mat.set_shader_parameter("brick_roughness_tex", _load_pbr_texture(pbr_dir + "brick_baltic_roughness.png"))
+	mat.set_shader_parameter("brick_transition_y", 6.2)
 	mat.set_shader_parameter("stone_tint", Color(0.64, 0.70, 0.78))
 	mat.set_shader_parameter("desaturate", 0.34)
 	mat.set_shader_parameter("tile_scale", 0.24)
@@ -516,6 +522,8 @@ func _apply_site_look(site_id: String) -> void:
 			water_deep = Color(0.06, 0.16, 0.15)
 			water_foam = Color(0.72, 0.76, 0.70)
 
+	_set_masonry_parameter("dual_brick_mode", site_id == "trakai_island")
+	_set_masonry_parameter("brick_transition_y", 6.2)
 	if _terrain_material != null:
 		_terrain_material.set_shader_parameter("grass_lush", grass_lush)
 		_terrain_material.set_shader_parameter("grass_dry", grass_dry)
@@ -2573,7 +2581,8 @@ func _apply_scene(
 			"rebuild",
 			element_array,
 			str(data.get("style_id", "edwardian_welsh")),
-			terrain_mesh if terrain_mesh is ArrayMesh else null
+			terrain_mesh if terrain_mesh is ArrayMesh else null,
+			_active_site_id
 		)
 		_castle_life.call("set_visible_for_cutaway", _cutaway_mode)
 		_castle_life.call("set_reduced_motion", _reduced_motion)
@@ -3256,7 +3265,8 @@ func _flush_pending_sculpt_rebuild() -> void:
 			"rebuild",
 			element_array,
 			str(data.get("style_id", "edwardian_welsh")),
-			terrain_mesh if terrain_mesh is ArrayMesh else null
+			terrain_mesh if terrain_mesh is ArrayMesh else null,
+			_active_site_id
 		)
 		_castle_life.call("set_visible_for_cutaway", _cutaway_mode)
 		_castle_life.call("set_reduced_motion", _reduced_motion)

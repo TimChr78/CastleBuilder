@@ -602,8 +602,19 @@ func _process(delta: float) -> void:
 
 ## Rebuild all castle life from the current element list. Safe to call on
 ## every scene edit; all previous nodes are freed first.
-func rebuild(elements: Array, style_id: String, terrain_mesh: ArrayMesh = null) -> void:
+var _site_id: String = ""
+var _terracotta_roof_material: Material
+var _trakai_brick_material: StandardMaterial3D
+
+
+func rebuild(
+	elements: Array,
+	style_id: String,
+	terrain_mesh: ArrayMesh = null,
+	site_id: String = ""
+) -> void:
 	_clear()
+	_site_id = site_id
 	_ensure_materials()
 	# Phase 13A: plinth and chimney materials are tinted per site, so rebuild
 	# them whenever the active style changes.
@@ -625,6 +636,7 @@ func rebuild(elements: Array, style_id: String, terrain_mesh: ArrayMesh = null) 
 	var towers := _collect_towers(elements)
 	var keeps := _collect_keeps(elements)
 
+	var is_trakai := _site_id == "trakai_island"
 	if style_id == "nordic_granite":
 		# *Fars Hatt*: the tallest round tower gets the dramatic dark-slate
 		# spire and weathered copper lantern that define the Bohus silhouette.
@@ -640,6 +652,18 @@ func rebuild(elements: Array, style_id: String, terrain_mesh: ArrayMesh = null) 
 		# The *Konsten* reservoir: a calm stone-rimmed sheet of water in the
 		# north-east ward, legible from both the hero camera and the plan view.
 		_add_konsten_basin(terrain_mesh)
+	elif is_trakai:
+		# Trakai Island Castle: steep terracotta clay-tile conical roofs on the
+		# 3 round corner artillery towers, steep hipped terracotta roof + arched
+		# portal on the square South Gatehouse, and a steep Gothic gabled
+		# terracotta roof on the 33 m Ducal Donjon.
+		for i in range(towers.size()):
+			var apex := _add_trakai_tower_roof(towers[i], i)
+			(towers[i] as Dictionary)["cap_apex"] = apex
+		for i in range(keeps.size()):
+			var apex := _add_trakai_donjon_roof(keeps[i], i, terrain_mesh)
+			(keeps[i] as Dictionary)["cap_apex"] = apex
+		_add_trakai_bridges()
 	else:
 		# Edwardian and Baltic drums are open-topped: without a cap the tower
 		# would otherwise read as an empty, bottomless tube from above.
@@ -690,20 +714,21 @@ func rebuild(elements: Array, style_id: String, terrain_mesh: ArrayMesh = null) 
 	# arched windows and shutters, roof dormers and eaves corbels, sloped stone
 	# buttresses, lived-in courtyard vignettes and the Bohus river jetty. All
 	# presentation-only, deterministic, and hidden during the dollhouse cutaway.
-	_add_architectural_windows(towers, keeps, elements)
-	_add_roof_dormers(towers, style_id)
-	_add_wall_buttresses(elements)
-	_add_curtain_wall_coping(elements)
-	_add_edwardian_wall_merlons(elements)
-	_add_baltic_keep_dressing(keeps)
-	_add_keep_plinths(keeps, style_id, terrain_mesh, elements)
-	_add_courtyard_props(elements, towers, keeps, style_id, terrain_mesh)
-	# Phase 12C lived-in architecture: warm wrought-iron torches flanking the
-	# gatehouse portal and keep doorstep, plus heraldic banners hung flush on
-	# the upper battered faces. Both are emissive/geometry-only, no new lights.
-	_add_wall_torches(elements, keeps)
-	_add_heraldic_banners(elements, keeps, style_id)
-	_add_weathering_decals(elements, towers)
+	if not is_trakai:
+		_add_architectural_windows(towers, keeps, elements)
+		_add_roof_dormers(towers, style_id)
+		_add_wall_buttresses(elements)
+		_add_curtain_wall_coping(elements)
+		_add_edwardian_wall_merlons(elements)
+		_add_baltic_keep_dressing(keeps)
+		_add_keep_plinths(keeps, style_id, terrain_mesh, elements)
+		_add_courtyard_props(elements, towers, keeps, style_id, terrain_mesh)
+		_add_wall_torches(elements, keeps)
+		_add_heraldic_banners(elements, keeps, style_id)
+		_add_weathering_decals(elements, towers)
+	else:
+		_add_trakai_gate_portal(towers)
+		_add_trakai_curtain_roofs(elements)
 
 	_apply_visibility()
 
@@ -5692,3 +5717,380 @@ func _add_weathering_decals(elements: Array, towers: Array) -> void:
 					0.64,
 					145.0
 				)
+
+
+# ---------------------------------------------------------------------------
+# Trakai Island Castle (Lithuanian Brick Gothic roofs, portal & Lake Galvė bridges)
+# ---------------------------------------------------------------------------
+
+func _ensure_trakai_materials() -> void:
+	if _terracotta_roof_material == null:
+		if ResourceLoader.exists("res://shaders/terracotta_roof.gdshader"):
+			var sh := load("res://shaders/terracotta_roof.gdshader") as Shader
+			if sh != null:
+				var smat := ShaderMaterial.new()
+				smat.shader = sh
+				_terracotta_roof_material = smat
+		if _terracotta_roof_material == null:
+			var mat := StandardMaterial3D.new()
+			mat.albedo_color = Color(0.62, 0.22, 0.095)
+			mat.roughness = 0.68
+			mat.metallic = 0.0
+			_terracotta_roof_material = mat
+	if _trakai_brick_material == null:
+		var bmat := StandardMaterial3D.new()
+		bmat.albedo_color = Color(0.86, 0.56, 0.42)
+		bmat.roughness = 0.88
+		bmat.metallic = 0.0
+		bmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		bmat.uv1_triplanar = true
+		bmat.uv1_world_triplanar = true
+		bmat.uv1_scale = Vector3(0.52, 0.52, 0.52)
+		if ResourceLoader.exists("res://assets/textures/pbr/brick_baltic_albedo.png"):
+			var alb := load("res://assets/textures/pbr/brick_baltic_albedo.png") as Texture2D
+			if alb != null:
+				bmat.albedo_texture = alb
+		if ResourceLoader.exists("res://assets/textures/pbr/brick_baltic_normal.png"):
+			var nrm := load("res://assets/textures/pbr/brick_baltic_normal.png") as Texture2D
+			if nrm != null:
+				bmat.normal_enabled = true
+				bmat.normal_texture = nrm
+				bmat.normal_scale = 1.25
+		_trakai_brick_material = bmat
+
+
+func _add_trakai_tower_roof(tower: Dictionary, index: int) -> float:
+	_ensure_trakai_materials()
+	var centre: Vector2 = tower["centre"]
+	var radius := maxf(float(tower["radius"]), 1.2)
+	var base_y := float(tower["base_y"])
+	var height := maxf(float(tower["height"]), 2.0)
+	var top_y := base_y + height
+	var plan := str(tower.get("plan", "round"))
+
+	var root := Node3D.new()
+	root.name = "TrakaiTowerRoof_%d" % index
+	# Seat slightly below wall head so the overhanging clay-tile eaves completely
+	# cover any top-course rim cleanly.
+	var seat_y := top_y - 0.15
+	root.position = Vector3(centre.x, seat_y, centre.y)
+	add_child(root)
+	_roof_nodes.append(root)
+
+	var cap_height := 0.0
+	if plan == "square":
+		# Square South Gatehouse: steep 4-sided terracotta hipped/pyramidal roof.
+		var outer := radius * 2.0 + 1.05
+		cap_height = maxf(radius * 1.42, 4.2)
+		var hip := _build_hipped_roof(outer, outer, cap_height)
+		_add_mesh_instance(root, hip, _terracotta_roof_material, Vector3.ZERO, "GatehouseRoof", true)
+		var soffit := _build_roof_soffit(outer, outer)
+		_add_mesh_instance(root, soffit, _timber_dark_material, Vector3(0.0, -0.02, 0.0), "Soffit", false)
+	else:
+		# Round corner artillery towers: iconic steep terracotta clay-tile cones
+		# overhanging the brick drum with dark-oak eaves soffit.
+		var cap_radius := radius + 0.58
+		cap_height = maxf(radius * 1.52, 5.2)
+		var shell := _build_ribbed_cap(cap_radius, cap_height, 32, false)
+		_add_mesh_instance(root, shell, _terracotta_roof_material, Vector3.ZERO, "ConeRoof", true)
+		var eaves := CylinderMesh.new()
+		eaves.top_radius = cap_radius
+		eaves.bottom_radius = radius - 0.1
+		eaves.height = 0.24
+		eaves.radial_segments = 32
+		eaves.rings = 1
+		_add_mesh_instance(root, eaves, _timber_dark_material, Vector3(0.0, -0.10, 0.0), "EavesSoffit", false)
+
+	# Slender wrought-iron weathervane finial at apex.
+	var spike := CylinderMesh.new()
+	spike.top_radius = 0.022
+	spike.bottom_radius = 0.055
+	spike.height = 1.45
+	spike.radial_segments = 6
+	spike.rings = 1
+	_add_mesh_instance(root, spike, _iron_material, Vector3(0.0, cap_height + 0.65, 0.0), "WeathervaneRod", false)
+	var vane := BoxMesh.new()
+	vane.size = Vector3(0.55, 0.20, 0.025)
+	_add_mesh_instance(root, vane, _iron_material, Vector3(0.24, cap_height + 1.15, 0.0), "WeathervaneFlag", false)
+	return seat_y + cap_height
+
+
+func _add_trakai_donjon_roof(keep: Dictionary, index: int, terrain_mesh: ArrayMesh = null) -> float:
+	_ensure_trakai_materials()
+	var centre: Vector2 = keep["centre"]
+	var base_y := float(keep.get("base_y", 0.0))
+	var height := float(keep.get("height", 24.5))
+	var width := maxf(float(keep.get("width", 9.4)), 4.0)
+	var depth := maxf(float(keep.get("depth", 9.6)), 4.0)
+	var ground_max := _keep_ground_max(keep, terrain_mesh)
+	var top_y := maxf(base_y + height, ground_max + height)
+
+	var root := Node3D.new()
+	root.name = "TrakaiDonjonRoof_%d" % index
+	# Seat below the keep parapet merlons so the solid brick gable and steep
+	# terracotta slopes cleanly crown the Donjon with zero teeth poking through.
+	var seat_y := top_y - 1.15
+	root.position = Vector3(centre.x, seat_y, centre.y)
+	add_child(root)
+	_roof_nodes.append(root)
+
+	var roof_h := 9.2
+	var half_w := width * 0.5 + 0.55
+	var half_d := depth * 0.5 + 0.45
+
+	# Two steep terracotta clay-tile gable roof slopes running N-S (ridge along Z).
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var p_sw := Vector3(-half_w, 0.0, half_d)
+	var p_nw := Vector3(-half_w, 0.0, -half_d)
+	var p_se := Vector3(half_w, 0.0, half_d)
+	var p_ne := Vector3(half_w, 0.0, -half_d)
+	var p_rs := Vector3(0.0, roof_h, half_d)
+	var p_rn := Vector3(0.0, roof_h, -half_d)
+	# West slope (outward normal -X, +Y)
+	st.add_vertex(p_sw); st.add_vertex(p_nw); st.add_vertex(p_rn)
+	st.add_vertex(p_sw); st.add_vertex(p_rn); st.add_vertex(p_rs)
+	# East slope (outward normal +X, +Y)
+	st.add_vertex(p_ne); st.add_vertex(p_se); st.add_vertex(p_rs)
+	st.add_vertex(p_ne); st.add_vertex(p_rs); st.add_vertex(p_rn)
+	st.generate_normals()
+	_add_mesh_instance(root, st.commit(), _terracotta_roof_material, Vector3.ZERO, "GableSlopes", true)
+
+	# Triangular Gothic red-brick gable end walls (South & North, outward normals).
+	var gst := SurfaceTool.new()
+	gst.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var gw := width * 0.5 + 0.05
+	var gd := depth * 0.5 + 0.05
+	# South gable (+Z outward)
+	gst.add_vertex(Vector3(gw, 0.0, gd))
+	gst.add_vertex(Vector3(-gw, 0.0, gd))
+	gst.add_vertex(Vector3(0.0, roof_h - 0.12, gd))
+	# North gable (-Z outward)
+	gst.add_vertex(Vector3(-gw, 0.0, -gd))
+	gst.add_vertex(Vector3(gw, 0.0, -gd))
+	gst.add_vertex(Vector3(0.0, roof_h - 0.12, -gd))
+	gst.generate_normals()
+	_add_mesh_instance(root, gst.commit(), _trakai_brick_material, Vector3.ZERO, "BrickGables", true)
+
+	# Solid brick parapet skirt covering keep-core merlons around the eaves.
+	var skirt := BoxMesh.new()
+	skirt.size = Vector3(width + 0.12, 1.30, depth + 0.12)
+	_add_mesh_instance(root, skirt, _trakai_brick_material, Vector3(0.0, 0.55, 0.0), "ParapetSkirt", true)
+
+	# Subtle recessed-style blind-arch Gothic brick pilasters on both gable faces.
+	for side_z: float in [-1.0, 1.0]:
+		for px: float in [-2.6, -1.3, 0.0, 1.3, 2.6]:
+			var frac := 1.0 - absf(px) / (gw + 0.05)
+			var pil_h := maxf((roof_h - 0.95) * frac, 1.0)
+			var pil := BoxMesh.new()
+			pil.size = Vector3(0.28, pil_h, 0.18)
+			_add_mesh_instance(
+				root, pil, _trakai_brick_material,
+				Vector3(px, pil_h * 0.5 + 0.25, side_z * (gd + 0.08)),
+				"GablePilaster", true
+			)
+
+	# Ridge beam + dual wrought-iron finials at both gable peaks.
+	var ridge := CylinderMesh.new()
+	ridge.top_radius = 0.14
+	ridge.bottom_radius = 0.14
+	ridge.height = half_d * 2.0 + 0.2
+	ridge.radial_segments = 8
+	ridge.rings = 1
+	var rnode := _add_mesh_instance(root, ridge, _terracotta_roof_material, Vector3(0.0, roof_h, 0.0), "RidgeCap", true)
+	rnode.rotation.x = PI * 0.5
+	for side_z: float in [-1.0, 1.0]:
+		var rod := CylinderMesh.new()
+		rod.top_radius = 0.02
+		rod.bottom_radius = 0.045
+		rod.height = 1.6
+		rod.radial_segments = 6
+		rod.rings = 1
+		_add_mesh_instance(
+			root, rod, _iron_material,
+			Vector3(0.0, roof_h + 0.72, side_z * (gd - 0.15)),
+			"GableFinial", false
+		)
+
+	return seat_y + roof_h
+
+
+func _add_trakai_gate_portal(towers: Array) -> void:
+	for t in towers:
+		if str(t.get("plan", "round")) != "square":
+			continue
+		var centre: Vector2 = t["centre"]
+		var radius := float(t.get("radius", 4.3))
+		var base_y := float(t.get("base_y", 1.8))
+		var root := Node3D.new()
+		root.name = "TrakaiGatePortal"
+		root.position = Vector3(centre.x, base_y, centre.y)
+		add_child(root)
+		_detail_nodes.append(root)
+
+		var dark_mat := StandardMaterial3D.new()
+		dark_mat.albedo_color = Color(0.04, 0.035, 0.03)
+		dark_mat.roughness = 0.96
+		# Recessed dark arched gateway opening on South (bridge) & North (courtyard) faces.
+		for side_z: float in [-1.0, 1.0]:
+			var arch := BoxMesh.new()
+			arch.size = Vector3(2.8, 3.8, 0.35)
+			_add_mesh_instance(
+				root, arch, dark_mat,
+				Vector3(0.0, 1.9, side_z * (radius + 0.04)),
+				"PortalVoid", false
+			)
+			var arch_top := CylinderMesh.new()
+			arch_top.top_radius = 1.4
+			arch_top.bottom_radius = 1.4
+			arch_top.height = 0.35
+			arch_top.radial_segments = 16
+			arch_top.rings = 1
+			var atn := _add_mesh_instance(
+				root, arch_top, dark_mat,
+				Vector3(0.0, 3.8, side_z * (radius + 0.04)),
+				"PortalArch", false
+			)
+			atn.rotation.x = PI * 0.5
+			# Upper Gothic window above the gate arch.
+			var win := BoxMesh.new()
+			win.size = Vector3(1.15, 2.1, 0.25)
+			_add_mesh_instance(
+				root, win, dark_mat,
+				Vector3(0.0, 8.8, side_z * (radius + 0.02)),
+				"UpperWindow", false
+			)
+
+
+func _add_trakai_curtain_roofs(elements: Array) -> void:
+	_ensure_trakai_materials()
+	var root := Node3D.new()
+	root.name = "TrakaiCurtainRoofs"
+	add_child(root)
+	_roof_nodes.append(root)
+	for el in elements:
+		if not (el is Dictionary) or str(el.get("kind", "")) != "wall":
+			continue
+		var height := float(el.get("height", 0.0))
+		# Only outer Foreburg curtain walls (~8.2 m) wear terracotta gallery roofs.
+		if height < 7.0 or height > 10.0:
+			continue
+		var s: Vector2 = el.get("start", Vector2.ZERO)
+		var e: Vector2 = el.get("end", Vector2.ZERO)
+		var span := e - s
+		var length := span.length()
+		if length < 3.0:
+			continue
+		var mid := (s + e) * 0.5
+		var base_y := maxf(float(el.get("start_y", 1.8)), float(el.get("end_y", 1.8)))
+		var roof := PrismMesh.new()
+		roof.size = Vector3(2.9, 1.35, length + 0.4)
+		var inst := _add_mesh_instance(
+			root, roof, _terracotta_roof_material,
+			Vector3(mid.x, base_y + height + 0.55, mid.y),
+			"CurtainGalleryRoof", true
+		)
+		inst.rotation.y = atan2(span.x, span.y)
+
+
+func _add_trakai_bridges() -> void:
+	var root := Node3D.new()
+	root.name = "TrakaiBridges"
+	add_child(root)
+	_detail_nodes.append(root)
+	var deck_mat := _timber_material if _timber_material != null else _timber_dark_material
+	var post_mat := _timber_dark_material if _timber_dark_material != null else deck_mat
+
+	# 1) Iconic Lake Galvė wooden approach footbridge (South Gatehouse -> South shore).
+	_build_trakai_wooden_bridge(root, -2.0, 35.0, 99.0, 1.92, 3.4, deck_mat, post_mat)
+	# 2) Internal defensive moat drawbridge (Foreburg -> Ducal Donjon entrance).
+	_build_trakai_wooden_bridge(root, -2.0, -3.5, -15.5, 2.35, 3.2, deck_mat, post_mat)
+
+	# 3) Two small wooden lakeside boat jetties flanking the footbridge landing.
+	for side_x: float in [-11.5, 9.5]:
+		var jetty := BoxMesh.new()
+		jetty.size = Vector3(2.2, 0.24, 9.5)
+		_add_mesh_instance(root, jetty, deck_mat, Vector3(side_x, 0.65, 45.5), "BoatJetty", true)
+		for jz: float in [42.0, 45.5, 49.0]:
+			for px: float in [-0.85, 0.85]:
+				var pile := CylinderMesh.new()
+				pile.top_radius = 0.12
+				pile.bottom_radius = 0.14
+				pile.height = 3.2
+				pile.radial_segments = 6
+				pile.rings = 1
+				_add_mesh_instance(root, pile, post_mat, Vector3(side_x + px, -0.6, jz), "JettyPile", false)
+
+
+func _build_trakai_wooden_bridge(
+	root: Node3D,
+	center_x: float,
+	z_start: float,
+	z_end: float,
+	deck_y: float,
+	width: float,
+	deck_mat: Material,
+	post_mat: Material
+) -> void:
+	var z_min := minf(z_start, z_end)
+	var z_max := maxf(z_start, z_end)
+	var length := z_max - z_min
+	var z_mid := (z_min + z_max) * 0.5
+	var half_w := width * 0.5
+
+	# Main timber plank deck + twin longitudinal stringers.
+	var deck := BoxMesh.new()
+	deck.size = Vector3(width, 0.24, length)
+	_add_mesh_instance(root, deck, deck_mat, Vector3(center_x, deck_y, z_mid), "BridgeDeck", true)
+
+	# Handrails along both sides.
+	for side: float in [-1.0, 1.0]:
+		var rail := BoxMesh.new()
+		rail.size = Vector3(0.14, 0.12, length)
+		_add_mesh_instance(
+			root, rail, post_mat,
+			Vector3(center_x + side * (half_w - 0.08), deck_y + 1.08, z_mid),
+			"Handrail", true
+		)
+		var mid_rail := BoxMesh.new()
+		mid_rail.size = Vector3(0.10, 0.09, length)
+		_add_mesh_instance(
+			root, mid_rail, post_mat,
+			Vector3(center_x + side * (half_w - 0.08), deck_y + 0.56, z_mid),
+			"MidRail", false
+		)
+
+	# Paired timber pilings + vertical rail posts + X-braces every 4.5 m.
+	var bay := 4.5
+	var bays := maxi(1, int(round(length / bay)))
+	var step := length / float(bays)
+	for i in range(bays + 1):
+		var z := z_min + float(i) * step
+		for side: float in [-1.0, 1.0]:
+			var sx := center_x + side * (half_w - 0.08)
+			# Underwater/support piling
+			var pile := CylinderMesh.new()
+			pile.top_radius = 0.14
+			pile.bottom_radius = 0.16
+			pile.height = 5.4
+			pile.radial_segments = 6
+			pile.rings = 1
+			_add_mesh_instance(root, pile, post_mat, Vector3(sx, deck_y - 2.75, z), "BridgePile", true)
+			# Railing post
+			var post := BoxMesh.new()
+			post.size = Vector3(0.16, 1.15, 0.16)
+			_add_mesh_instance(root, post, post_mat, Vector3(sx, deck_y + 0.58, z), "RailPost", true)
+			# X-bracing inside each railing bay (iconic Trakai bridge silhouette)
+			if i < bays:
+				var bz := z + step * 0.5
+				var diag_len := sqrt(step * step + 0.92 * 0.92)
+				var diag_ang := atan2(0.92, step)
+				for dir: float in [-1.0, 1.0]:
+					var brace := BoxMesh.new()
+					brace.size = Vector3(0.08, 0.10, diag_len)
+					var bn := _add_mesh_instance(
+						root, brace, post_mat,
+						Vector3(sx, deck_y + 0.58, bz),
+						"RailBrace", false
+					)
+					bn.rotation.x = dir * diag_ang

@@ -12,6 +12,11 @@ uniform sampler2D normal_tex : hint_normal, filter_linear_mipmap_anisotropic, re
 uniform sampler2D roughness_tex : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D ao_tex : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D height_tex : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform bool dual_brick_mode = false;
+uniform sampler2D brick_albedo_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D brick_normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D brick_roughness_tex : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform float brick_transition_y = 6.2;
 
 uniform vec3 stone_tint : source_color = vec3(0.72, 0.76, 0.82);
 uniform float desaturate : hint_range(0.0, 1.0) = 0.38;
@@ -143,15 +148,64 @@ void fragment() {
 	float rgh = sample_notile(roughness_tex, uv, ddx, ddy).r;
 	float tex_ao = sample_notile(ao_tex, uv, ddx, ddy).r;
 
+	if (dual_brick_mode) {
+		// Trakai Island Castle dual-zone Baltic Brick Gothic masonry:
+		// glacial grey-brown fieldstone rubble below ~6.2 m transitioning
+		// organically into warm weathered terracotta-red brick above, with
+		// bright terracotta clay-tile shading on sloped range roofs.
+		vec2 brick_uv = uv * 2.15;
+		vec3 brick_alb = sample_notile(brick_albedo_tex, brick_uv, ddx * 2.15, ddy * 2.15).rgb;
+		vec3 brick_nrm = sample_notile_normal(brick_normal_tex, brick_uv, ddx * 2.15, ddy * 2.15);
+		float brick_rgh = sample_notile(brick_roughness_tex, brick_uv, ddx * 2.15, ddy * 2.15).r;
+
+		float seam_noise = (vnoise(v_world_pos.xz * 0.24 + vec2(3.7, 9.1)) - 0.5) * 1.9
+			+ (vnoise(v_world_pos.xz * 0.85) - 0.5) * 0.65;
+		float brick_mask = smoothstep(
+			brick_transition_y - 0.45,
+			brick_transition_y + 0.55,
+			v_world_pos.y + seam_noise
+		);
+
+		// Warm grey-brown glacial moraine fieldstone on the lower walls.
+		float stone_luma = dot(alb, vec3(0.299, 0.587, 0.114));
+		vec3 fieldstone = mix(alb, vec3(stone_luma), 0.28) * vec3(0.84, 0.78, 0.72);
+		// Warm weathered Baltic Gothic terracotta-red brick on upper courses.
+		vec3 gothic_brick = brick_alb * vec3(1.04, 0.76, 0.58);
+		float clinker = vnoise(v_world_pos.xz * 0.55 + vec2(v_world_pos.y * 0.45, 2.1));
+		gothic_brick *= mix(0.84, 1.12, clinker);
+
+		// Sloped clay-tile roofs on keep-core Range meshes (Ducal Palace & casemates).
+		float roof_slope = smoothstep(0.32, 0.52, wn.y) * smoothstep(6.2, 7.6, v_world_pos.y);
+		if (roof_slope > 0.01) {
+			float tile_row = fract(v_world_pos.y * 3.4);
+			float tile_col = fract((v_world_pos.x + v_world_pos.z) * 2.2);
+			float tile_var = vnoise(v_world_pos.xz * 1.1 + vec2(v_world_pos.y * 0.9, 5.3));
+			vec3 clay_tile = mix(vec3(0.56, 0.19, 0.085), vec3(0.74, 0.29, 0.13), tile_var);
+			clay_tile *= 0.86 + 0.14 * smoothstep(0.0, 0.25, tile_row);
+			clay_tile *= 0.92 + 0.08 * smoothstep(0.0, 0.18, tile_col);
+			gothic_brick = mix(gothic_brick, clay_tile, roof_slope);
+			brick_mask = max(brick_mask, roof_slope);
+			brick_rgh = mix(brick_rgh, 0.68, roof_slope);
+		}
+
+		alb = mix(fieldstone, gothic_brick, brick_mask);
+		ts_nrm = normalize(mix(ts_nrm, brick_nrm, brick_mask));
+		rgh = mix(rgh, brick_rgh, brick_mask);
+		tex_ao = mix(tex_ao, mix(0.65, 1.0, tex_ao), brick_mask * 0.5);
+	}
+
 	// Transform tangent-space normal into world space, then Godot view space.
 	ts_nrm.xy *= normal_strength;
 	ts_nrm = normalize(ts_nrm);
 	vec3 world_nrm = normalize(t_world * ts_nrm.x + b_world * ts_nrm.y + wn * ts_nrm.z);
 	NORMAL = normalize((VIEW_MATRIX * vec4(world_nrm, 0.0)).xyz);
 
-	// Cool weathered Nordic slate grading.
-	float luma = dot(alb, vec3(0.299, 0.587, 0.114));
-	alb = mix(alb, vec3(luma), desaturate) * stone_tint;
+	// Cool weathered Nordic slate grading (skipped in dual_brick_mode where
+	// fieldstone and Baltic Gothic brick carry their own calibrated tones).
+	if (!dual_brick_mode) {
+		float luma = dot(alb, vec3(0.299, 0.587, 0.114));
+		alb = mix(alb, vec3(luma), desaturate) * stone_tint;
+	}
 
 	// Large-scale world-space weathering patches (6..16 m).
 	vec2 macro_uv = v_world_pos.xz * 0.09 + vec2(v_world_pos.y * 0.07, -v_world_pos.y * 0.05);

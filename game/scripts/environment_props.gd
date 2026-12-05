@@ -2686,6 +2686,17 @@ func _tree_site_accept(spot: Vector3, zones: Array, site_id: String) -> bool:
 			and _coastal_footpath_distance(point) >= 4.5
 			and _coastal_gatehouse_view_clear(point)
 		)
+	if site_id == "trakai_island":
+		# Keep the Foreburg courtyard, Ducal Palace enclosure, internal moat
+		# crossing, and Lake Galvė footbridge landing open while framing the
+		# outer island shoreline and satellite islets with deciduous groves.
+		if point.x >= -28.0 and point.x <= 20.0 and point.y >= -6.0 and point.y <= 33.0:
+			return false
+		if point.x >= -18.0 and point.x <= 22.0 and point.y >= -47.0 and point.y <= -13.0:
+			return false
+		if point.x >= -17.0 and point.x <= 13.0 and point.y >= 31.0 and point.y <= 104.0:
+			return false
+		return not _is_excluded_margin(point, zones, 2.2)
 	var margin := 1.5 if site_id == "lake_island" else 0.0
 	return not _is_excluded_margin(point, zones, margin)
 
