@@ -42,3 +42,10 @@ lights_and_shadows/contact_shadow/shadow_length=2
 environment/ssao/quality=0
 environment/ssao/half_size=true
 environment/screen_space_reflection/roughness_quality=1
+
+[shader_globals]
+
+cb_noise_lattice={
+"type": "sampler2D",
+"value": ""
+}

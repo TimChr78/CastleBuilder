@@ -66,29 +66,21 @@ float hash12(vec2 p) {
 	return fract((p3.x + p3.y) * p3.z);
 }
 
-float hash13(vec3 p) {
-	vec3 p3 = fract(p * 0.1031);
-	p3 += dot(p3, p3.zyx + 31.32);
-	return fract((p3.x + p3.y) * p3.z);
-}
+// Shared 256x256 white-noise lattice (scripts/noise_lattice.gd).
+global uniform sampler2D cb_noise_lattice : filter_nearest, repeat_enable;
 
 float value_noise3(vec3 p) {
 	vec3 i = floor(p);
-	vec3 f = fract(p);
+	vec3 f = p - i;
 	vec3 u = f * f * (3.0 - 2.0 * f);
-	float n000 = hash13(i);
-	float n100 = hash13(i + vec3(1.0, 0.0, 0.0));
-	float n010 = hash13(i + vec3(0.0, 1.0, 0.0));
-	float n110 = hash13(i + vec3(1.0, 1.0, 0.0));
-	float n001 = hash13(i + vec3(0.0, 0.0, 1.0));
-	float n101 = hash13(i + vec3(1.0, 0.0, 1.0));
-	float n011 = hash13(i + vec3(0.0, 1.0, 1.0));
-	float n111 = hash13(i + vec3(1.0, 1.0, 1.0));
-	float x00 = mix(n000, n100, u.x);
-	float x10 = mix(n010, n110, u.x);
-	float x01 = mix(n001, n101, u.x);
-	float x11 = mix(n011, n111, u.x);
-	return mix(mix(x00, x10, u.y), mix(x01, x11, u.y), u.z);
+	// Each z slice of the lattice is the 2D lattice shifted by (37, 17); two
+	// gathers fetch all eight corners.
+	vec2 uv = (i.xy + vec2(37.0, 17.0) * i.z + 1.0) * (1.0 / 256.0);
+	vec4 g0 = textureGather(cb_noise_lattice, uv);
+	vec4 g1 = textureGather(cb_noise_lattice, uv + vec2(37.0, 17.0) * (1.0 / 256.0));
+	float z0 = mix(mix(g0.w, g0.z, u.x), mix(g0.x, g0.y, u.x), u.y);
+	float z1 = mix(mix(g1.w, g1.z, u.x), mix(g1.x, g1.y, u.x), u.y);
+	return mix(z0, z1, u.z);
 }
 
 // Three-octave 3D FBM: cheap enough for thousands of MultiMesh crowns and free

@@ -50,21 +50,16 @@ const float TRI_SCALE = 0.18;
 varying vec3 v_world_pos;
 varying vec3 v_world_normal;
 
-float hash21(vec2 p) {
-	vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-	p3 += dot(p3, p3.yzx + 33.33);
-	return fract((p3.x + p3.y) * p3.z);
-}
+// Shared 256x256 white-noise lattice (scripts/noise_lattice.gd).
+global uniform sampler2D cb_noise_lattice : filter_nearest, repeat_enable;
 
 float value_noise2(vec2 p) {
 	vec2 i = floor(p);
-	vec2 f = fract(p);
+	vec2 f = p - i;
 	vec2 u = f * f * (3.0 - 2.0 * f);
-	float a = hash21(i);
-	float b = hash21(i + vec2(1.0, 0.0));
-	float c = hash21(i + vec2(0.0, 1.0));
-	float d = hash21(i + vec2(1.0, 1.0));
-	return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+	// One gather fetches the four lattice corners (w=00, z=10, x=01, y=11).
+	vec4 g = textureGather(cb_noise_lattice, (i + 1.0) * (1.0 / 256.0));
+	return mix(mix(g.w, g.z, u.x), mix(g.x, g.y, u.x), u.y);
 }
 
 float fbm2(vec2 p) {

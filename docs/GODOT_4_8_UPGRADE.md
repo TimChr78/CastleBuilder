@@ -137,7 +137,38 @@ Findings that shaped the presets (overview, 1600x900, GPU time):
 |---|---|---|---|---|---|
 | Low | no SDFGI/SSIL/vol. fog/contact shadows, 2048 very-soft shadows, FSR 1 0.67 | 9.3 ms | 5.1 ms | 15.6 ms | 705 MB |
 | Medium | + volumetric fog, 4096 shadows, FSR 1 0.77 | 11.3 ms | 6.1 ms | 19.5 ms | 778 MB |
-| High | + SSIL, contact shadows, FSR 1 0.87 | 14.3 ms | 8.1 ms | 26.1 ms | 828 MB |
+| High | + SSIL, contact shadows, FSR 1 0.87 (now 0.80, see C4) | 14.3 ms | 8.1 ms | 26.1 ms | 828 MB |
 | Ultra | + SDFGI, native resolution | 17.8 ms | 10.2 ms | 33.5 ms | 1206 MB |
 
 **New top priority (C4):** the architecture target of 1440p at 60 fps on a mid-range PC is not met even on Low (15.6 ms). Effects are cheap, so the cost is per-pixel material shading: `masonry.gdshader` (2.2k lines, many per-site branches), `terrain.gdshader` (1.2k), the water shader's screen-space reflection march, and foliage overdraw. Next step: per-group GPU-time attribution in `render_profile.gd` (hide a group, read GPU time) to rank them, then simplify the worst shader paths with distance-based LOD branches.
+
+### 2026-12-24: C4 shader performance
+
+Attribution first: `render_profile.gd` now reports GPU ms saved per group and per shader, measuring the baseline next to each sample so clock drift doesn't bias rows. New `game/tools/shader_ab.gd` swaps one shader's code on every material that uses it and interleaves rounds, so variants are compared in one process (run-to-run spread under 0.1 ms).
+
+**Finding:** the expensive shaders were bound by hash value noise, not by lighting. Making terrain's `fbm2` return a constant cut 7.25 of its 7.5 ms at 1440p. Each octave evaluated 4 hashes (8 for 3D) per pixel, and terrain ran about 135 fbm evaluations per pixel.
+
+**Change:**
+- `game/scripts/noise_lattice.gd` builds a deterministic 256x256 R8 white-noise texture at startup. There is no asset to license or import. It is bound to the `cb_noise_lattice` global shader uniform declared in `project.godot` and installed by `main._ready`.
+- `value_noise2` now uses one `textureGather` for the four lattice corners and the same smoothstep interpolation in ALU, so 8-bit filter weights cause no banding. `value_noise3` uses two gathers: z slices are the 2D lattice offset by (37, 17). This applies to terrain, water, horizon_terrain, foliage, foliage_card, grass_blade, cliff_rock, copper_roof, masonry, masonry_cutaway and sky_clouds. The unused hash helpers were removed.
+- A filtered single-tap variant measured only 0.3 ms faster than the gather version on terrain, so the gather version is kept for exact smoothness.
+- Terrain `tri_noise` skips projections whose weight is under 0.03. The threshold is subtracted before renormalising, so the blend stays continuous. This saves 0.9 ms.
+- High preset render scale went from 0.87 to 0.80. This saves 2.1 ms at 1440p and keeps contact shadows. The alternative, turning contact shadows off, saved 1.4 ms.
+
+Per-shader GPU ms saved when hidden (overview, 2560x1364, Ultra): terrain went from 7.6 to 1.75, foliage from 4.3 to 2.7, water from 3.6 to 1.6, horizon_terrain from 0.9 to 0.5.
+
+The look-dev captures (all 7 shots, Ultra) match before and after: mean colour within 1.5%, the same contrast, and the same patterns.
+
+| Preset | Overview 2560x1440 before → after | Close 2560x1440 after |
+|---|---|---|
+| Low | 15.6 → 10.4 ms (96 fps) | 7.5 ms |
+| Medium | 19.5 → 13.0 ms (77 fps) | 9.4 ms |
+| High | 26.1 → 16.0 ms (62 fps) | 12.2 ms |
+| Ultra | 33.5 → 23.3 ms (43 fps) | 17.9 ms |
+
+**1440p at 60 fps is now met on High on the RX 6600.** The remaining Ultra cost is mostly fixed effects at 1440p: contact shadows 2.0 ms, SSIL 1.4, SDFGI 1.3, 4096 shadows 1.1, glow 0.8.
+
+Next candidates:
+- Foliage (2.7 ms: heath shrub overdraw; consider a cheaper distant branch).
+- The water shader's custom 28-step SSR march (it could drop on Low/Medium through a quality uniform).
+- `StandardMaterial3D` props (1.8 ms over 774 instances).

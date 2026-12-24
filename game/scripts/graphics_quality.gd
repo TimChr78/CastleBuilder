@@ -58,7 +58,7 @@ const PRESETS := {
 		"directional_shadow_size": 4096,
 		"soft_shadow_quality": RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM,
 		"scaling_mode": Viewport.SCALING_3D_MODE_FSR,
-		"scaling_scale": 0.87,
+		"scaling_scale": 0.80,
 		"gi_ambient_scale": 4.0,
 		"ambient_sky_contribution": 1.0,
 		"fog_ambient_inject": 1.0,

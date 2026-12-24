@@ -99,6 +99,47 @@ func _settle(frames: int = 5) -> void:
 		await RenderingServer.frame_post_draw
 
 
+var _vp_rid: RID
+
+
+## Median GPU render time (ms) of the main viewport over `frames` frames.
+func _gpu_ms(frames: int = 40) -> float:
+	await _settle(8)
+	var samples: Array = []
+	for _i in range(frames):
+		await RenderingServer.frame_post_draw
+		samples.append(RenderingServer.viewport_get_measured_render_time_gpu(_vp_rid))
+	samples.sort()
+	return float(samples[samples.size() / 2])
+
+
+## Shader (or material class) that draws this instance, for per-shader costing.
+func _shader_key(gi: GeometryInstance3D) -> String:
+	var mat: Material = gi.material_override
+	if mat == null and gi is MeshInstance3D:
+		var mi := gi as MeshInstance3D
+		if mi.mesh != null and mi.mesh.get_surface_count() > 0:
+			mat = mi.get_active_material(0)
+	elif mat == null and gi is MultiMeshInstance3D:
+		var mmi := gi as MultiMeshInstance3D
+		if mmi.multimesh != null and mmi.multimesh.mesh != null and mmi.multimesh.mesh.get_surface_count() > 0:
+			mat = mmi.multimesh.mesh.surface_get_material(0)
+	if mat is ShaderMaterial and (mat as ShaderMaterial).shader != null:
+		var path := (mat as ShaderMaterial).shader.resource_path
+		return path.get_file() if not path.is_empty() else "<inline shader>"
+	return mat.get_class() if mat != null else "<no material>"
+
+
+func _collect_by_shader(node: Node, out: Dictionary) -> void:
+	if node is GeometryInstance3D and (node as GeometryInstance3D).visible:
+		var key := _shader_key(node as GeometryInstance3D)
+		if not out.has(key):
+			out[key] = []
+		out[key].append(node)
+	for child in node.get_children():
+		_collect_by_shader(child, out)
+
+
 func _measure() -> Vector2i:
 	await _settle(4)
 	return Vector2i(
@@ -136,8 +177,12 @@ func _run() -> void:
 	camera.global_position = shot["eye"]
 	camera.look_at(shot["target"], Vector3.UP)
 
+	_vp_rid = root.get_viewport().get_viewport_rid()
+	RenderingServer.viewport_set_measure_render_time(_vp_rid, true)
 	var base := await _measure()
-	print("render_profile: shot=%s total draws=%d prims=%.2fM" % [shot_name, base.x, base.y / 1.0e6])
+	var base_gpu := await _gpu_ms(60)
+	var win := DisplayServer.window_get_size()
+	print("render_profile: shot=%s %dx%d total draws=%d prims=%.2fM GPU %.2f ms" % [shot_name, win.x, win.y, base.x, base.y / 1.0e6, base_gpu])
 	print("render_profile: texture_mem=%.1f MB  buffer_mem=%.1f MB  video_mem=%.1f MB" % [
 		Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED) / 1048576.0,
 		Performance.get_monitor(Performance.RENDER_BUFFER_MEM_USED) / 1048576.0,
@@ -176,18 +221,13 @@ func _run() -> void:
 			if not bool(env.get(fx)):
 				continue
 			var before := Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED)
-			var t0 := Time.get_ticks_usec()
-			await _settle(6)
-			var on_ms := (Time.get_ticks_usec() - t0) / 6000.0
+			var on_ms := await _gpu_ms()
 			env.set(fx, false)
-			await _settle(6)
-			t0 = Time.get_ticks_usec()
-			await _settle(6)
-			var off_ms := (Time.get_ticks_usec() - t0) / 6000.0
+			var off_ms := await _gpu_ms()
 			var after := Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED)
-			print("render_profile: %-24s frees %6.1f MB texture mem, frame %.2f -> %.2f ms" % [fx, (before - after) / 1048576.0, on_ms, off_ms])
+			print("render_profile: %-24s frees %6.1f MB texture mem, GPU %.2f -> %.2f ms" % [fx, (before - after) / 1048576.0, on_ms, off_ms])
 			env.set(fx, true)
-			await _settle(6)
+			await _settle(180 if fx == "sdfgi_enabled" else 6)
 
 	var groups := {}
 	_collect(main, groups)
@@ -197,12 +237,34 @@ func _run() -> void:
 		for n in nodes:
 			(n as GeometryInstance3D).visible = false
 		var without := await _measure()
+		var without_gpu := await _gpu_ms()
 		for n in nodes:
 			(n as GeometryInstance3D).visible = true
-		rows.append({"key": key, "count": nodes.size(), "draws": base.x - without.x, "prims": base.y - without.y})
-	rows.sort_custom(func(a, b): return a["prims"] > b["prims"])
-	print("render_profile: %-48s %6s %7s %10s" % ["group", "nodes", "draws", "prims"])
+		# Re-measure the baseline next to each sample so GPU clock drift over
+		# the run does not bias every row.
+		var with_gpu := await _gpu_ms()
+		rows.append({"key": key, "count": nodes.size(), "draws": base.x - without.x, "prims": base.y - without.y, "gpu": with_gpu - without_gpu})
+	rows.sort_custom(func(a, b): return a["gpu"] > b["gpu"])
+	print("render_profile: %-48s %6s %7s %10s %9s" % ["group (GPU ms saved when hidden)", "nodes", "draws", "prims", "GPU ms"])
 	for i in range(mini(top, rows.size())):
 		var r: Dictionary = rows[i]
-		print("render_profile: %-48s %6d %7d %9.2fM" % [r["key"], r["count"], r["draws"], r["prims"] / 1.0e6])
+		print("render_profile: %-48s %6d %7d %9.2fM %8.2f" % [r["key"], r["count"], r["draws"], r["prims"] / 1.0e6, r["gpu"]])
+
+	# Same, grouped by the shader that draws each instance.
+	var by_shader := {}
+	_collect_by_shader(main, by_shader)
+	var shader_rows: Array = []
+	for key in by_shader.keys():
+		var nodes: Array = by_shader[key]
+		for n in nodes:
+			(n as GeometryInstance3D).visible = false
+		var without_gpu := await _gpu_ms()
+		for n in nodes:
+			(n as GeometryInstance3D).visible = true
+		var with_gpu := await _gpu_ms()
+		shader_rows.append({"key": key, "count": nodes.size(), "gpu": with_gpu - without_gpu})
+	shader_rows.sort_custom(func(a, b): return a["gpu"] > b["gpu"])
+	print("render_profile: %-48s %6s %9s" % ["shader (GPU ms saved when hidden)", "nodes", "GPU ms"])
+	for r in shader_rows:
+		print("render_profile: %-48s %6d %8.2f" % [r["key"], r["count"], r["gpu"]])
 	quit(0)

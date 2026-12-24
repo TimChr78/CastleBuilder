@@ -45,6 +45,7 @@ const COPLAY_PANEL_SCRIPT := preload("res://scripts/coplay_panel.gd")
 const PROCEDURAL_TEXTURES := preload("res://scripts/procedural_textures.gd")
 const TEXTURE_LOADER := preload("res://scripts/texture_loader.gd")
 const GRAPHICS_QUALITY := preload("res://scripts/graphics_quality.gd")
+const NOISE_LATTICE := preload("res://scripts/noise_lattice.gd")
 
 ## Preferred loopback port for the live MCP/JSON-RPC control server.
 const CONTROL_PORT := 17731
@@ -193,6 +194,7 @@ var _pending_sculpt_scene: Dictionary = {}
 
 
 func _ready() -> void:
+	NOISE_LATTICE.install()
 	_make_materials()
 	_setup_environment()
 	_setup_sun()

@@ -144,12 +144,6 @@ varying vec4 v_color;
 varying vec4 v_custom;
 
 // --- Cheap procedural noise -------------------------------------------
-float hash13(vec3 p3) {
-	p3 = fract(p3 * 0.1031);
-	p3 += dot(p3, p3.yzx + 33.33);
-	return fract((p3.x + p3.y) * p3.z);
-}
-
 // Deterministic per-cell hash used by the LOD shell's virtual stonework.
 float hash21(vec2 p) {
 	p = fract(p * vec2(123.34, 456.21));
@@ -157,27 +151,21 @@ float hash21(vec2 p) {
 	return fract(p.x * p.y);
 }
 
+// Shared 256x256 white-noise lattice (scripts/noise_lattice.gd).
+global uniform sampler2D cb_noise_lattice : filter_nearest, repeat_enable;
+
 float value_noise3(vec3 p) {
 	vec3 i = floor(p);
-	vec3 f = fract(p);
+	vec3 f = p - i;
 	vec3 u = f * f * (3.0 - 2.0 * f);
-
-	float n000 = hash13(i + vec3(0.0, 0.0, 0.0));
-	float n100 = hash13(i + vec3(1.0, 0.0, 0.0));
-	float n010 = hash13(i + vec3(0.0, 1.0, 0.0));
-	float n110 = hash13(i + vec3(1.0, 1.0, 0.0));
-	float n001 = hash13(i + vec3(0.0, 0.0, 1.0));
-	float n101 = hash13(i + vec3(1.0, 0.0, 1.0));
-	float n011 = hash13(i + vec3(0.0, 1.0, 1.0));
-	float n111 = hash13(i + vec3(1.0, 1.0, 1.0));
-
-	float nx00 = mix(n000, n100, u.x);
-	float nx10 = mix(n010, n110, u.x);
-	float nx01 = mix(n001, n101, u.x);
-	float nx11 = mix(n011, n111, u.x);
-	float nxy0 = mix(nx00, nx10, u.y);
-	float nxy1 = mix(nx01, nx11, u.y);
-	return mix(nxy0, nxy1, u.z);
+	// Each z slice of the lattice is the 2D lattice shifted by (37, 17); two
+	// gathers fetch all eight corners.
+	vec2 uv = (i.xy + vec2(37.0, 17.0) * i.z + 1.0) * (1.0 / 256.0);
+	vec4 g0 = textureGather(cb_noise_lattice, uv);
+	vec4 g1 = textureGather(cb_noise_lattice, uv + vec2(37.0, 17.0) * (1.0 / 256.0));
+	float z0 = mix(mix(g0.w, g0.z, u.x), mix(g0.x, g0.y, u.x), u.y);
+	float z1 = mix(mix(g1.w, g1.z, u.x), mix(g1.x, g1.y, u.x), u.y);
+	return mix(z0, z1, u.z);
 }
 
 float fbm3(vec3 p) {
@@ -194,21 +182,13 @@ float fbm3(vec3 p) {
 // Phase 15B: two-dimensional value-noise FBM. The Hero-distance rain wash and
 // broad stone drift are surface-aligned fields, so a cheap 2D tap is enough
 // and keeps the extra cost negligible on 200k-block scenes.
-float hash12(vec2 p) {
-	vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-	p3 += dot(p3, p3.yzx + 33.33);
-	return fract((p3.x + p3.y) * p3.z);
-}
-
 float value_noise2(vec2 p) {
 	vec2 i = floor(p);
-	vec2 f = fract(p);
+	vec2 f = p - i;
 	vec2 u = f * f * (3.0 - 2.0 * f);
-	float a = hash12(i);
-	float b = hash12(i + vec2(1.0, 0.0));
-	float c = hash12(i + vec2(0.0, 1.0));
-	float d = hash12(i + vec2(1.0, 1.0));
-	return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+	// One gather fetches the four lattice corners (w=00, z=10, x=01, y=11).
+	vec4 g = textureGather(cb_noise_lattice, (i + 1.0) * (1.0 / 256.0));
+	return mix(mix(g.w, g.z, u.x), mix(g.x, g.y, u.x), u.y);
 }
 
 float fbm2(vec2 p) {

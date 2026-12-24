@@ -1536,6 +1536,29 @@ func _check_m4(failures: Array[String]) -> void:
 		if not is_equal_approx(env.volumetric_fog_ambient_inject, 0.14):
 			failures.append("Ultra preset did not restore the reference fog ambient inject.")
 
+	# --- Shared noise lattice (C4 shader performance) ------------------
+	var nl: Variant = load("res://scripts/noise_lattice.gd")
+	if not (nl is GDScript):
+		failures.append("noise_lattice.gd did not load as a GDScript.")
+	else:
+		var lattice: ImageTexture = nl.call("texture")
+		var lattice_img := lattice.get_image() if lattice != null else null
+		if lattice_img == null or lattice_img.get_width() != 256 or lattice_img.get_height() != 256 \
+				or lattice_img.get_format() != Image.FORMAT_R8 or lattice_img.has_mipmaps():
+			failures.append("Noise lattice must be a 256x256 R8 texture without mipmaps.")
+		elif not is_equal_approx(nl.call("texture").get_image().get_pixel(17, 93).r, lattice_img.get_pixel(17, 93).r):
+			failures.append("Noise lattice is not cached/deterministic.")
+		if not ProjectSettings.has_setting("shader_globals/cb_noise_lattice"):
+			failures.append("project.godot does not declare the cb_noise_lattice shader global.")
+		# Every shader that samples the lattice must declare it as a global
+		# uniform, and none may keep the old per-pixel hash value noise.
+		for shader_file in DirAccess.get_files_at("res://shaders"):
+			if not shader_file.ends_with(".gdshader"):
+				continue
+			var code := FileAccess.get_file_as_string("res://shaders/" + shader_file)
+			if code.contains("float value_noise") and not code.contains("global uniform sampler2D cb_noise_lattice"):
+				failures.append("%s still uses hash value noise instead of the noise lattice." % shader_file)
+
 	if failures.is_empty():
 		print("M4b accessibility OK: early-Z cutaway split, settings modal, persistence, quality presets")
 
