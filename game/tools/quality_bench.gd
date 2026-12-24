@@ -7,12 +7,13 @@ extends SceneTree
 ## texture memory per preset.
 ##
 ## Usage:
-##   godot --path game --resolution 1920x1080 --script res://tools/quality_bench.gd -- [--shot overview|close] [--rounds 4] [--features]
+##   godot --path game --resolution 1920x1080 --script res://tools/quality_bench.gd -- [--shot overview|close|river] [--rounds 4] [--features]
 
 const GRAPHICS_QUALITY := preload("res://scripts/graphics_quality.gd")
 const SHOTS := {
 	"overview": {"eye": Vector3(68.0, 56.0, 74.0), "target": Vector3(0.0, 21.0, 2.0), "fov": 45.0},
 	"close": {"eye": Vector3(-46.5, 24.5, 10.5), "target": Vector3(-31.5, 22.8, 5.0), "fov": 52.0},
+	"river": {"eye": Vector3(-92.0, 17.5, 88.0), "target": Vector3(-6.0, 22.0, 8.0), "fov": 46.0},
 }
 const SETTLE_FRAMES := 180  # SDFGI needs many frames to rebuild its cascades after a toggle
 const SAMPLE_FRAMES := 90

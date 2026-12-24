@@ -9,7 +9,7 @@ extends SceneTree
 ## Usage:
 ##   godot --path game --resolution 2560x1440 --script res://tools/shader_ab.gd -- \
 ##       --shader res://shaders/terrain.gdshader --variant /abs/path/terrain_b.gdshader \
-##       [--variant ...] [--shot overview|close] [--rounds 5] [--quality ultra]
+##       [--variant ...] [--shot overview|close|river] [--rounds 5] [--quality ultra]
 ##
 ## Variant paths may be res:// or absolute filesystem paths (handy for
 ## throwaway experiments kept outside the project).
@@ -17,6 +17,7 @@ extends SceneTree
 const SHOTS := {
 	"overview": {"eye": Vector3(68.0, 56.0, 74.0), "target": Vector3(0.0, 21.0, 2.0), "fov": 45.0},
 	"close": {"eye": Vector3(-46.5, 24.5, 10.5), "target": Vector3(-31.5, 22.8, 5.0), "fov": 52.0},
+	"river": {"eye": Vector3(-92.0, 17.5, 88.0), "target": Vector3(-6.0, 22.0, 8.0), "fov": 46.0},
 }
 const SETTLE_FRAMES := 40
 const SAMPLE_FRAMES := 90
@@ -117,6 +118,12 @@ func _run() -> void:
 	for p in variant_paths:
 		var sh := _load_variant(p)
 		if sh == null:
+			quit(1)
+			return
+		# A variant that fails to compile draws nothing and would look like a
+		# huge saving. A failed parse reports no uniforms, so refuse it.
+		if sh.get_shader_uniform_list().is_empty() and not original.get_shader_uniform_list().is_empty():
+			push_error("shader_ab: %s failed to compile (see SHADER ERROR above)" % p)
 			quit(1)
 			return
 		labels.append(p.get_file())

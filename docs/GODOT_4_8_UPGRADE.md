@@ -172,3 +172,30 @@ Next candidates:
 - Foliage (2.7 ms: heath shrub overdraw; consider a cheaper distant branch).
 - The water shader's custom 28-step SSR march (it could drop on Low/Medium through a quality uniform).
 - `StandardMaterial3D` props (1.8 ms over 774 instances).
+
+### 2026-12-25: C4 foliage and water
+
+**Foliage** (`foliage.gdshader`):
+- The leaf-cluster normal wobble cost 2.0 of the shader's 2.7 ms at 1440p. It was a forward difference over four full `fbm3` calls. Alpha-scissor foliage also runs its fragment shader in the depth/normal prepass for SSIL and SDFGI, so the normal code ran twice, while the albedo dapple (which looks similar) was nearly free.
+- It is now an analytic gradient (`value_noise3_grad` / `fbm3_gradient`). The 0.09 m step had blurred the third octave into uncorrelated noise (correlation 0.007), so two octaves weighted (1.0, 0.85) reproduce the old bump RMS. This saves 1.5 ms.
+
+**Water** (`water.gdshader`):
+- The surface normal took forward differences of six domain-warped layers: 54 `fbm2` calls. They are now analytic (`warped_field_grad`), with the chain rule through the warp: 18 calls.
+- To keep the old band limit, each octave's slope is weighted by 1/(1 + 0.4 s²), where s is the old step in lattice cells; that fit is within 1% of value-noise statistics up to s = 1.6. The base field uses the step stretched by the warp Jacobian.
+- A NumPy port confirms slope RMS within 0.5% of the old normals for every layer. The remaining difference is the forward difference's half-step offset (2–4 cm).
+- This saves 0.5 ms in the river shot. The custom SSR march costs 0.4 ms there and was left alone.
+
+**Tools:**
+- `shader_ab.gd` and `quality_bench.gd` gained the look-dev river camera (`--shot river`).
+- `shader_ab.gd` refuses a variant that fails to compile, which would otherwise read as a large saving.
+
+The look-dev captures are visually equivalent and their mean colour and contrast match to 0.1.
+
+| Preset (2560x1440) | Overview | Close | River |
+|---|---|---|---|
+| Low | 9.4 ms (107 fps) | 7.5 ms | 8.7 ms |
+| Medium | 11.8 ms (85 fps) | 9.3 ms | 10.9 ms |
+| High | 14.7 ms (68 fps) | 12.2 ms | 13.3 ms |
+| Ultra | 21.6 ms (46 fps) | 18.0 ms | 19.1 ms |
+
+High now has about 2 ms of headroom under 16.7 ms on every look-dev camera.
