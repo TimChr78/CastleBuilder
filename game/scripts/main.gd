@@ -44,6 +44,7 @@ const COPLAY_NET_SCRIPT := preload("res://scripts/coplay_net.gd")
 const COPLAY_PANEL_SCRIPT := preload("res://scripts/coplay_panel.gd")
 const PROCEDURAL_TEXTURES := preload("res://scripts/procedural_textures.gd")
 const TEXTURE_LOADER := preload("res://scripts/texture_loader.gd")
+const GRAPHICS_QUALITY := preload("res://scripts/graphics_quality.gd")
 
 ## Preferred loopback port for the live MCP/JSON-RPC control server.
 const CONTROL_PORT := 17731
@@ -134,6 +135,11 @@ var _visual_season := "summer"
 ## Last hour handed to `_apply_sun_time`; replayed so a season change can regrade
 ## the whole lighting rig without inventing a new sun position.
 var _sun_hour := 16.2
+# Active graphics quality preset (graphics_quality.gd) and the ambient energy
+# the site/season/time-of-day code chose for the SDFGI-lit reference look; the
+# preset scales it up when SDFGI bounce is off.
+var _graphics_quality: String = GRAPHICS_QUALITY.DEFAULT_PRESET
+var _reference_ambient_energy := 0.24
 ## Cached procedural texture set (ashlar, meadow, cliff and the foliage
 ## leaf-cluster / pine-bough atlases) shared by the masonry, terrain and
 ## environment-prop materials.
@@ -1099,7 +1105,7 @@ func _apply_sun_time(hour: float) -> void:
 		# Other sites stay on the restrained 0.26..0.34 fill.
 		if _active_site_id == "coastal_headland":
 			_environment.ambient_light_color = Color(0.74, 0.77, 0.80)
-			_environment.ambient_light_energy = lerpf(0.78, 0.88, midday)
+			_set_reference_ambient(lerpf(0.78, 0.88, midday))
 		else:
 			# Phase 46A: enrich the cool sky-fill so shaded walls and snow read
 			# as Nordic blue against the warm key, instead of muddy grey.
@@ -1113,7 +1119,7 @@ func _apply_sun_time(hour: float) -> void:
 					_environment.ambient_light_color = Color(0.62, 0.68, 0.80)
 				_:
 					_environment.ambient_light_color = Color(0.56, 0.70, 0.92)
-			_environment.ambient_light_energy = (
+			_set_reference_ambient(
 				0.20 if _visual_season == "winter" else (
 					0.15 if _active_site_id == "trakai_island" else (
 						0.17 if _active_site_id == "bohus_bagaholmen" else lerpf(0.24, 0.31, midday)
@@ -1185,7 +1191,7 @@ func _apply_sun_time(hour: float) -> void:
 		# castle stays crystal-sharp while the localized river-bend FogVolumes
 		# read as real valley steam. Volumetric fog must be ON for those
 		# FogVolume nodes to render at all.
-		_environment.volumetric_fog_enabled = true
+		_environment.volumetric_fog_enabled = GRAPHICS_QUALITY.allows_volumetric_fog(_graphics_quality)
 		if _active_site_id == "coastal_headland" or _active_site_id == "trakai_island":
 			_environment.volumetric_fog_density = 0.00018
 		elif _visual_season == "winter":
@@ -1227,6 +1233,33 @@ func _apply_sun_time(hour: float) -> void:
 	# Phase 35B: keep the localized river-valley mist in step with the hour and
 	# season (the sun color and fog above are re-derived every call).
 	_ensure_valley_mist()
+	# The look code above rewrites the Environment; re-assert the quality preset.
+	GRAPHICS_QUALITY.apply_environment(_graphics_quality, _environment, _reference_ambient_energy)
+
+
+## Record the ambient energy the reference (SDFGI-lit) look wants and apply it
+## scaled for the active quality preset.
+func _set_reference_ambient(energy: float) -> void:
+	_reference_ambient_energy = energy
+	if _environment != null:
+		_environment.ambient_light_energy = energy * float(
+			GRAPHICS_QUALITY.get_preset(_graphics_quality)["gi_ambient_scale"]
+		)
+
+
+## Switch graphics quality preset (Settings modal, tests, look-dev captures).
+func _apply_graphics_quality(preset_id: String) -> void:
+	if not GRAPHICS_QUALITY.is_valid(preset_id):
+		push_warning("Keepwright: unknown graphics quality preset '%s'." % preset_id)
+		preset_id = GRAPHICS_QUALITY.DEFAULT_PRESET
+	_graphics_quality = preset_id
+	GRAPHICS_QUALITY.apply_global(preset_id, _sun, get_viewport())
+	if _environment != null and _sun != null:
+		# Re-derive the site/season/hour look so switching back to Ultra
+		# restores the exact per-site values; it ends by applying the preset.
+		_apply_sun_time(_sun_hour)
+	else:
+		GRAPHICS_QUALITY.apply_environment(preset_id, _environment, _reference_ambient_energy)
 
 
 ## Phase 35B: two soft, localized FogVolumes hugging the upper Bohus river
@@ -1260,7 +1293,7 @@ func _ensure_valley_mist() -> void:
 	# true, so assert it here whenever the Bohus mist is live instead of
 	# trusting the global setup to have left it on.
 	if visible_here and _environment != null:
-		_environment.volumetric_fog_enabled = true
+		_environment.volumetric_fog_enabled = GRAPHICS_QUALITY.allows_volumetric_fog(_graphics_quality)
 	# Winter: thick, dramatic drifting river steam. Summer/autumn: a delicate
 	# low mist that only softens the far bends. Phase 47 lifts the winter
 	# density (0.044 -> 0.075) and tints it pale icy-blue (0.88, 0.93, 0.99)
@@ -1600,8 +1633,12 @@ func _setup_settings_panel() -> void:
 		"reduced_motion_changed", Callable(self, "_apply_reduced_motion")
 	)
 	_settings_panel.connect("mute_changed", Callable(self, "_apply_mute_setting"))
+	_settings_panel.connect(
+		"graphics_quality_changed", Callable(self, "_apply_graphics_quality")
+	)
 	var loaded := bool(_settings_panel.call("load_settings"))
 	if not loaded:
+		_apply_graphics_quality(String(_settings_panel.call("get_graphics_quality")))
 		_apply_ui_scale(float(_settings_panel.call("get_ui_scale")))
 		_apply_ghost_palette(bool(_settings_panel.call("is_high_contrast")))
 		_apply_reduced_motion(bool(_settings_panel.call("is_reduced_motion")))

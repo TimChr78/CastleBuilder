@@ -2,7 +2,7 @@
 """Step 0 look-dev screenshot & side-by-side comparison tool for Keepwright.
 
 Commands:
-  capture <label> [--resolution 1280x720] [--out-root docs/lookdev/shots]
+  capture <label> [--resolution 1280x720] [--out-root docs/lookdev/shots] [--quality ultra]
       Runs Godot with game/tools/lookdev_capture.gd and saves locked PNG shots + meta.json.
 
   report --after <dir> [--before <dir>] [--refs docs/lookdev/references] [--out <html_path>]
@@ -62,6 +62,7 @@ def cmd_capture(args: argparse.Namespace) -> int:
     ]
     if args.gray_clay:
         godot_cmd.append("--gray-clay")
+    godot_cmd += ["--quality", args.quality]
     print(f"[lookdev] Running: {' '.join(godot_cmd)}")
     proc = subprocess.run(godot_cmd, cwd=str(REPO_ROOT))
     if proc.returncode != 0:
@@ -365,6 +366,7 @@ def main() -> int:
     p_cap.add_argument("--resolution", default="1280x720", help="Viewport resolution WxH (default 1280x720)")
     p_cap.add_argument("--out-root", default=str(DEFAULT_SHOTS_ROOT), help="Root directory for shot runs")
     p_cap.add_argument("--gray-clay", action="store_true", help="Override all solid materials with plain gray clay and hide foliage cards")
+    p_cap.add_argument("--quality", default="ultra", choices=["low", "medium", "high", "ultra"], help="Graphics quality preset to capture with (default: ultra, the look-dev reference)")
     p_cap.set_defaults(func=cmd_capture)
 
     p_rep = sub.add_parser("report", help="Generate side-by-side HTML comparison page")

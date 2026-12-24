@@ -14,9 +14,11 @@ signal ui_scale_changed(scale: float)
 signal ghost_palette_changed(high_contrast: bool)
 signal reduced_motion_changed(enabled: bool)
 signal mute_changed(muted: bool)
+signal graphics_quality_changed(preset_id: String)
 
 const SETTINGS_PATH := "user://settings.json"
-const PANEL_SIZE := Vector2(620.0, 460.0)
+const PANEL_SIZE := Vector2(620.0, 500.0)
+const GRAPHICS_QUALITY := preload("res://scripts/graphics_quality.gd")
 const UI_SCALE_PRESETS := [1.0, 1.15, 1.3]
 const DEFAULT_UI_SCALE := 1.0
 const PANEL_BG := Color(0.06, 0.065, 0.08, 0.96)
@@ -54,11 +56,14 @@ var _reduced_motion_check: CheckBox
 var _mute_check: CheckBox
 var _scale_group: ButtonGroup
 var _ghost_group: ButtonGroup
+var _quality_group: ButtonGroup
+var _quality_buttons: Dictionary = {}
 
 var _ui_scale := DEFAULT_UI_SCALE
 var _high_contrast := false
 var _reduced_motion := false
 var _muted := false
+var _graphics_quality: String = GRAPHICS_QUALITY.DEFAULT_PRESET
 
 
 func _init() -> void:
@@ -155,6 +160,22 @@ func _build() -> void:
 		scale_button.pressed.connect(_on_scale_pressed.bind(float(scale_value)))
 		scale_row.add_child(scale_button)
 		_scale_buttons[float(scale_value)] = scale_button
+
+	# --- Graphics quality preset -------------------------------------
+	var quality_row := _make_row(column, "Graphics Quality")
+	_quality_group = ButtonGroup.new()
+	_quality_group.allow_unpress = false
+	for preset_id in GRAPHICS_QUALITY.PRESET_IDS:
+		var quality_button := Button.new()
+		quality_button.name = "Quality_%s" % preset_id
+		quality_button.text = GRAPHICS_QUALITY.get_label(preset_id)
+		quality_button.toggle_mode = true
+		quality_button.button_group = _quality_group
+		quality_button.focus_mode = Control.FOCUS_NONE
+		quality_button.custom_minimum_size = Vector2(64.0, 0.0)
+		quality_button.pressed.connect(_on_quality_pressed.bind(preset_id))
+		quality_row.add_child(quality_button)
+		_quality_buttons[preset_id] = quality_button
 
 	# --- Proposal ghost colour ---------------------------------------
 	var ghost_row := _make_row(column, "Proposal Ghost Colour")
@@ -284,6 +305,10 @@ func is_muted() -> bool:
 	return _muted
 
 
+func get_graphics_quality() -> String:
+	return _graphics_quality
+
+
 func get_credits_text() -> String:
 	return CREDITS_TEXT
 
@@ -310,6 +335,12 @@ func set_muted(muted: bool) -> void:
 	_sync_widgets()
 
 
+func set_graphics_quality(preset_id: String) -> void:
+	if GRAPHICS_QUALITY.is_valid(preset_id):
+		_graphics_quality = preset_id
+	_sync_widgets()
+
+
 ## Persist the current accessibility settings to `path` (default `user://settings.json`).
 func save_settings(path: String = SETTINGS_PATH) -> bool:
 	var data := {
@@ -317,6 +348,7 @@ func save_settings(path: String = SETTINGS_PATH) -> bool:
 		"high_contrast": _high_contrast,
 		"reduced_motion": _reduced_motion,
 		"muted": _muted,
+		"graphics_quality": _graphics_quality,
 	}
 	var file := FileAccess.open(path, FileAccess.WRITE)
 	if file == null:
@@ -357,11 +389,15 @@ func load_settings(path: String = SETTINGS_PATH) -> bool:
 	var mute_value: Variant = data.get("muted", false)
 	if mute_value is bool:
 		_muted = mute_value
+	var quality_value: Variant = data.get("graphics_quality", GRAPHICS_QUALITY.DEFAULT_PRESET)
+	if quality_value is String and GRAPHICS_QUALITY.is_valid(quality_value):
+		_graphics_quality = quality_value
 	_sync_widgets()
 	ui_scale_changed.emit(_ui_scale)
 	ghost_palette_changed.emit(_high_contrast)
 	reduced_motion_changed.emit(_reduced_motion)
 	mute_changed.emit(_muted)
+	graphics_quality_changed.emit(_graphics_quality)
 	return true
 
 
@@ -382,6 +418,9 @@ func _sync_widgets() -> void:
 		_reduced_motion_check.set_pressed_no_signal(_reduced_motion)
 	if _mute_check != null:
 		_mute_check.set_pressed_no_signal(_muted)
+	for preset_id in _quality_buttons:
+		var quality_button: Button = _quality_buttons[preset_id]
+		quality_button.set_pressed_no_signal(String(preset_id) == _graphics_quality)
 
 
 func _on_scale_pressed(scale: float) -> void:
@@ -408,3 +447,10 @@ func _on_mute_toggled(muted: bool) -> void:
 	_muted = muted
 	save_settings()
 	mute_changed.emit(_muted)
+
+
+func _on_quality_pressed(preset_id: String) -> void:
+	_graphics_quality = preset_id
+	_sync_widgets()
+	save_settings()
+	graphics_quality_changed.emit(_graphics_quality)

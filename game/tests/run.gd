@@ -1444,6 +1444,15 @@ func _check_m4(failures: Array[String]) -> void:
 			panel.call("set_muted", true)
 			if not bool(panel.call("is_muted")):
 				failures.append("SettingsPanel.set_muted(true) did not stick.")
+			# Godot 4.8 upgrade: graphics quality preset row.
+			if str(panel.call("get_graphics_quality")) != "ultra":
+				failures.append("SettingsPanel default graphics quality is not ultra.")
+			panel.call("set_graphics_quality", "medium")
+			if str(panel.call("get_graphics_quality")) != "medium":
+				failures.append("SettingsPanel.set_graphics_quality(medium) did not stick.")
+			panel.call("set_graphics_quality", "bogus")
+			if str(panel.call("get_graphics_quality")) != "medium":
+				failures.append("SettingsPanel accepted an unknown graphics preset.")
 
 			var credits := str(panel.call("get_credits_text"))
 			for token in ["AI", "CC0", "PROCEDURAL", "shader"]:
@@ -1460,6 +1469,7 @@ func _check_m4(failures: Array[String]) -> void:
 			panel.call("set_high_contrast", false)
 			panel.call("set_reduced_motion", false)
 			panel.call("set_muted", false)
+			panel.call("set_graphics_quality", "ultra")
 			if not bool(panel.call("load_settings", test_settings_path)):
 				failures.append("SettingsPanel.load_settings() failed.")
 			DirAccess.remove_absolute(ProjectSettings.globalize_path(test_settings_path))
@@ -1471,6 +1481,8 @@ func _check_m4(failures: Array[String]) -> void:
 				failures.append("SettingsPanel did not restore reduced_motion from disk.")
 			if not bool(panel.call("is_muted")):
 				failures.append("SettingsPanel did not restore mute state from disk.")
+			if str(panel.call("get_graphics_quality")) != "medium":
+				failures.append("SettingsPanel did not restore graphics quality from disk.")
 
 			panel.call("open")
 			if not bool(panel.call("is_open")):
@@ -1495,13 +1507,37 @@ func _check_m4(failures: Array[String]) -> void:
 				"_apply_ghost_palette",
 				"_apply_reduced_motion",
 				"_active_masonry_material",
+				"_apply_graphics_quality",
 			]:
 				if not host.has_method(method):
 					failures.append("main.gd has no %s()." % method)
 			(host as Node).free()
 
+	# --- Graphics quality presets (Godot 4.8 upgrade) -----------------
+	var gq: Variant = load("res://scripts/graphics_quality.gd")
+	if not (gq is GDScript):
+		failures.append("graphics_quality.gd did not load as a GDScript.")
+	else:
+		var env := Environment.new()
+		for preset_id in ["low", "medium", "high", "ultra"]:
+			if not bool(gq.call("is_valid", preset_id)):
+				failures.append("graphics_quality has no %s preset." % preset_id)
+		gq.call("apply_environment", "ultra", env, 0.2)
+		if not env.sdfgi_enabled or not env.ssil_enabled or not env.volumetric_fog_enabled:
+			failures.append("Ultra preset did not enable SDFGI/SSIL/volumetric fog.")
+		if not is_equal_approx(env.ambient_light_energy, 0.2):
+			failures.append("Ultra preset scaled the reference ambient energy.")
+		gq.call("apply_environment", "low", env, 0.2)
+		if env.sdfgi_enabled or env.ssil_enabled or env.volumetric_fog_enabled:
+			failures.append("Low preset left SDFGI/SSIL/volumetric fog on.")
+		if env.ambient_light_energy <= 0.2:
+			failures.append("Low preset did not lift ambient to compensate for missing SDFGI.")
+		gq.call("apply_environment", "ultra", env, 0.2)
+		if not is_equal_approx(env.volumetric_fog_ambient_inject, 0.14):
+			failures.append("Ultra preset did not restore the reference fog ambient inject.")
+
 	if failures.is_empty():
-		print("M4b accessibility OK: early-Z cutaway split, settings modal, persistence")
+		print("M4b accessibility OK: early-Z cutaway split, settings modal, persistence, quality presets")
 
 
 ## M5 Release 2: two independent bridges prove snapshot totality and hash

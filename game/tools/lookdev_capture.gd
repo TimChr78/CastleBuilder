@@ -138,6 +138,7 @@ func _parse_args() -> Dictionary:
 	var label := ""
 	var preset := "bohus"
 	var gray_clay := false
+	var quality := "ultra"
 	var user_args := OS.get_cmdline_user_args()
 	var i := 0
 	while i < user_args.size():
@@ -151,12 +152,15 @@ func _parse_args() -> Dictionary:
 		elif arg == "--preset" and i + 1 < user_args.size():
 			preset = user_args[i + 1]
 			i += 2
+		elif arg == "--quality" and i + 1 < user_args.size():
+			quality = user_args[i + 1]
+			i += 2
 		elif arg == "--gray-clay":
 			gray_clay = true
 			i += 1
 		else:
 			i += 1
-	return {"out_dir": out_dir, "label": label, "preset": preset, "gray_clay": gray_clay}
+	return {"out_dir": out_dir, "label": label, "preset": preset, "gray_clay": gray_clay, "quality": quality}
 
 
 func _is_foliage_card_node(node: Node) -> bool:
@@ -235,6 +239,7 @@ func _run() -> void:
 	var run_label: String = opts["label"]
 	var preset: String = opts["preset"]
 	var gray_clay: bool = opts["gray_clay"]
+	var quality: String = opts["quality"]
 
 	var err := DirAccess.make_dir_recursive_absolute(out_dir)
 	if err != OK:
@@ -262,6 +267,9 @@ func _run() -> void:
 			await RenderingServer.frame_post_draw
 
 	_hide_ui(main)
+	# Pin the graphics preset so captures never depend on user://settings.json.
+	if main.has_method("_apply_graphics_quality"):
+		main.call("_apply_graphics_quality", quality)
 	if gray_clay:
 		_apply_gray_clay_override(main)
 
@@ -359,6 +367,7 @@ func _run() -> void:
 		"timestamp": Time.get_datetime_string_from_system(true, true),
 		"gpu": RenderingServer.get_video_adapter_name(),
 		"resolution": [int(vp_size.x), int(vp_size.y)],
+		"quality": quality,
 		"shots": shot_records,
 	}
 	var meta_path := out_dir.path_join("meta.json")

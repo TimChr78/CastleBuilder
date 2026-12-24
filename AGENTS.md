@@ -40,6 +40,7 @@ godot --headless --path game --script res://tests/run.gd
 - Load authored textures only through `game/scripts/texture_loader.gd` (imported resource first). Never `Image.load_from_file` in game code: it skips VRAM compression and mipmaps and breaks exports.
 - New texture files: run `python3 tools/apply_texture_import_presets.py`, then `godot --headless --path game --import`, and commit the `.import` files.
 - Measure render cost with `godot --path game --resolution 1280x720 --script res://tools/render_profile.gd -- --shot overview` (per-group triangles/draws, texture memory). Frame-time A/B runs must be back-to-back; the GPU clocks drift between sessions.
+- Graphics presets live in `game/scripts/graphics_quality.gd`. Code that sets Environment effects (SDFGI, SSIL, volumetric fog, ambient energy) must go through it, or through `main._set_reference_ambient()`, so it doesn't override the player's preset. Benchmark presets with `godot --path game --resolution 2560x1440 --script res://tools/quality_bench.gd -- --shot overview [--features]`.
 - Upgrade plan and audit: [`docs/GODOT_4_8_UPGRADE.md`](docs/GODOT_4_8_UPGRADE.md).
 
 ## Development Workflow

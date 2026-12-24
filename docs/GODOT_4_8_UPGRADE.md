@@ -120,3 +120,24 @@ Material textures: 168 MB → 50 MB. Total texture memory: 1355 → 1140 MB; SDF
 B3 note: fog-in-sky-reflections is already active in every 4.8 capture. No 4.7 binary is installed for a before/after; river and lake water show no regression against the baseline.
 
 Next up: C3 (quality presets, SDFGI as the first toggle), D3 (export preset + smoke test), E1/E2 (boulder and tree variety, placement), D1 (site look profiles), and moving GLBs to imported scenes (`load()`) instead of runtime `GLTFDocument`.
+
+### 2026-12-24: C3 graphics quality presets
+
+- `game/scripts/graphics_quality.gd`: Low/Medium/High/Ultra as pure data plus `apply_global()` (shadow atlas, soft-shadow filter, sun contact shadows, render scale) and `apply_environment()` (SDFGI, SSIL, volumetric fog, SDFGI-off ambient/fog fallback). `main._apply_graphics_quality()` re-runs the time-of-day look, so switching back to Ultra restores exact per-site values. Site code that force-enabled volumetric fog now respects the preset.
+- Settings modal: "Graphics Quality" row, persisted in `user://settings.json`. Default is **Ultra** (the look-dev reference).
+- Look-dev captures pin a preset (`lookdev_compare.py capture <label> --quality ultra`), so they never depend on a player's saved settings.
+- `game/tools/quality_bench.gd`: in-process, interleaved preset benchmark using **GPU render time** (`viewport_get_measured_render_time_gpu`). Wall-clock timing across separate launches drifted by up to 8 ms on this RX 6600 as GPU clocks changed. `--features` prints the cost of each effect relative to Ultra.
+
+Findings that shaped the presets (overview, 1600x900, GPU time):
+- No single effect is expensive: SDFGI 0.4 ms, SSIL 0.4, contact shadows 0.6, glow 0.3, SSAO and volumetric fog under 0.1, 2048 shadows 0.3. The frame is **bound by per-pixel shading**, so render scale is the main lever.
+- FSR 1 at 0.77 saves 5 ms and FSR 2 at 0.77 saves 3.9 ms. The presets use FSR 1: it's cheaper and adds no temporal ghosting on the construction animation.
+- SDFGI is cheap in time but holds about 370 MB of VRAM, and Godot injects its light into the volumetric fog. A plain ambient multiplier barely moves the image (×8 gave +5%). The fallback that works: full sky ambient contribution at 4× energy plus fog ambient injection 1.0. With it, High matches Ultra's mean luminance within 1% on the overview, −5% on the winter overview and +6% on the close wall. Low has no volumetric veil, so snowy wide views read darker and crisper.
+
+| Preset | Contents | Overview 1600x900 | Close 1600x900 | Overview 2560x1440 | Texture mem |
+|---|---|---|---|---|---|
+| Low | no SDFGI/SSIL/vol. fog/contact shadows, 2048 very-soft shadows, FSR 1 0.67 | 9.3 ms | 5.1 ms | 15.6 ms | 705 MB |
+| Medium | + volumetric fog, 4096 shadows, FSR 1 0.77 | 11.3 ms | 6.1 ms | 19.5 ms | 778 MB |
+| High | + SSIL, contact shadows, FSR 1 0.87 | 14.3 ms | 8.1 ms | 26.1 ms | 828 MB |
+| Ultra | + SDFGI, native resolution | 17.8 ms | 10.2 ms | 33.5 ms | 1206 MB |
+
+**New top priority (C4):** the architecture target of 1440p at 60 fps on a mid-range PC is not met even on Low (15.6 ms). Effects are cheap, so the cost is per-pixel material shading: `masonry.gdshader` (2.2k lines, many per-site branches), `terrain.gdshader` (1.2k), the water shader's screen-space reflection march, and foliage overdraw. Next step: per-group GPU-time attribution in `render_profile.gd` (hide a group, read GPU time) to rank them, then simplify the worst shader paths with distance-based LOD branches.
