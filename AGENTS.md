@@ -26,10 +26,21 @@ cargo build --manifest-path core/Cargo.toml -p keep-gd --release
 cargo fmt --manifest-path core/Cargo.toml --check
 cargo clippy --manifest-path core/Cargo.toml --all-targets
 
+# Godot: import assets once after clone or after changing import presets
+# (textures load as VRAM-compressed imported resources; see tools/apply_texture_import_presets.py)
+godot --headless --path game --import
+
 # Godot headless verification
 godot --headless --path game --quit
 godot --headless --path game --script res://tests/run.gd
 ```
+
+## Rendering & Asset Rules (Godot 4.8)
+
+- Load authored textures only through `game/scripts/texture_loader.gd` (imported resource first). Never `Image.load_from_file` in game code: it skips VRAM compression and mipmaps and breaks exports.
+- New texture files: run `python3 tools/apply_texture_import_presets.py`, then `godot --headless --path game --import`, and commit the `.import` files.
+- Measure render cost with `godot --path game --resolution 1280x720 --script res://tools/render_profile.gd -- --shot overview` (per-group triangles/draws, texture memory). Frame-time A/B runs must be back-to-back; the GPU clocks drift between sessions.
+- Upgrade plan and audit: [`docs/GODOT_4_8_UPGRADE.md`](docs/GODOT_4_8_UPGRADE.md).
 
 ## Development Workflow
 

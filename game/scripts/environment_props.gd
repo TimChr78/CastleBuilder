@@ -247,6 +247,7 @@ var _cliff_slab_meshes: Array[ArrayMesh] = []
 var _grass_material: Material
 var _grass_carpet_material: Material
 const GRASS_TUFT_TEX_PATH := "res://assets/textures/grass_tuft_card.png"
+const TEXTURE_LOADER := preload("res://scripts/texture_loader.gd")
 var _reduced_motion := false
 ## Live visual season shared with `main.gd` ("summer" default). Every scatter
 ## layer keeps its material reference so a season switch re-tints the whole
@@ -485,6 +486,10 @@ func rebuild(
 		_build_coastal_distant_isles(water_level)
 		# Staggered coastal ridges frame the sea behind the castle.
 		_build_coastal_peninsulas(water_level)
+
+	# Split map-wide MultiMeshes into spatial cells so frustum culling and
+	# mesh LOD selection work per cell instead of per whole island.
+	_cellify_layers()
 
 	# Adopt the current live season on every freshly built layer, so a rebuild
 	# (site switch, edit) never snaps back to plain summer.
@@ -2415,6 +2420,104 @@ func _create_layer(
 	return mmi
 
 
+## Return `mesh` with automatic LODs (meshoptimizer via ImporterMesh). Meshes
+## built at runtime from GLTFDocument or surface arrays carry no LODs, so the
+## renderer would draw full-detail rocks and trees at any distance.
+func _with_lods(mesh: Mesh) -> Mesh:
+	if mesh == null or not (mesh is ArrayMesh) or mesh.get_surface_count() == 0:
+		return mesh
+	var source := mesh as ArrayMesh
+	if source.surface_get_primitive_type(0) != Mesh.PRIMITIVE_TRIANGLES:
+		return mesh
+	var importer := ImporterMesh.new()
+	for surface in range(source.get_surface_count()):
+		importer.add_surface(
+			source.surface_get_primitive_type(surface),
+			source.surface_get_arrays(surface),
+			[],
+			{},
+			source.surface_get_material(surface),
+			source.surface_get_name(surface)
+		)
+	importer.generate_lods(25.0, 60.0, [])
+	var out := importer.get_mesh()
+	return out if out != null else mesh
+
+
+const LAYER_CELL_SIZE := 64.0
+const LAYER_CELL_MIN_INSTANCES := 24
+
+
+## Split every large, spatially spread MultiMeshInstance3D layer into
+## LAYER_CELL_SIZE square cells. One MultiMesh spanning the whole site is
+## culled and LOD-selected as a single object, so a rock 400 m away was
+## drawn at full detail because another sat at the camera's feet. Cells keep
+## the shared mesh/material resources, so season tints still apply in one go.
+func _cellify_layers() -> void:
+	var originals := _layer_nodes.duplicate()
+	for node in originals:
+		if not (node is MultiMeshInstance3D) or node == _bohus_ice:
+			continue
+		var mmi := node as MultiMeshInstance3D
+		if String(mmi.name).begins_with("GrassChunk"):
+			continue
+		var mm := mmi.multimesh
+		if mm == null or mm.mesh == null or mm.transform_format != MultiMesh.TRANSFORM_3D:
+			continue
+		var count := mm.visible_instance_count if mm.visible_instance_count >= 0 else mm.instance_count
+		if count < LAYER_CELL_MIN_INSTANCES:
+			continue
+		var buckets := {}
+		for i in range(count):
+			var xf := mm.get_instance_transform(i)
+			var key := Vector2i(
+				floori(xf.origin.x / LAYER_CELL_SIZE), floori(xf.origin.z / LAYER_CELL_SIZE)
+			)
+			if not buckets.has(key):
+				buckets[key] = []
+			# Plain Array: a PackedInt32Array stored in a Dictionary is a
+			# copy-on-write value, so appending to it would be lost.
+			(buckets[key] as Array).append(i)
+		if buckets.size() < 2:
+			continue
+		var keys := buckets.keys()
+		keys.sort()
+		for key in keys:
+			var ids: Array = buckets[key]
+			var cell_mm := MultiMesh.new()
+			cell_mm.transform_format = MultiMesh.TRANSFORM_3D
+			cell_mm.use_colors = mm.use_colors
+			cell_mm.use_custom_data = mm.use_custom_data
+			cell_mm.mesh = mm.mesh
+			cell_mm.instance_count = ids.size()
+			for j in range(ids.size()):
+				var src: int = ids[j]
+				cell_mm.set_instance_transform(j, mm.get_instance_transform(src))
+				if mm.use_colors:
+					cell_mm.set_instance_color(j, mm.get_instance_color(src))
+				if mm.use_custom_data:
+					cell_mm.set_instance_custom_data(j, mm.get_instance_custom_data(src))
+			var cell := MultiMeshInstance3D.new()
+			cell.name = "%s_cell_%d_%d" % [mmi.name, key.x, key.y]
+			cell.multimesh = cell_mm
+			cell.material_override = mmi.material_override
+			cell.cast_shadow = mmi.cast_shadow
+			cell.gi_mode = mmi.gi_mode
+			cell.layers = mmi.layers
+			cell.lod_bias = mmi.lod_bias
+			cell.visibility_range_begin = mmi.visibility_range_begin
+			cell.visibility_range_end = mmi.visibility_range_end
+			cell.visibility_range_begin_margin = mmi.visibility_range_begin_margin
+			cell.visibility_range_end_margin = mmi.visibility_range_end_margin
+			cell.visibility_range_fade_mode = mmi.visibility_range_fade_mode
+			cell.transform = mmi.transform
+			mmi.get_parent().add_child(cell)
+			_layer_nodes.append(cell)
+		_layer_nodes.erase(mmi)
+		mmi.get_parent().remove_child(mmi)
+		mmi.free()
+
+
 ## Build one MultiMesh layer per imported GLB variant so each species scatters
 ## three distinct branching silhouettes. Imported material colours and vertex
 ## colours carry the crown palette, so the layers must not use per-instance
@@ -2553,16 +2656,7 @@ func _make_grass_carpet_material() -> Material:
 	var mat := _make_grass_material()
 	if mat is ShaderMaterial:
 		var dup := (mat as ShaderMaterial).duplicate() as ShaderMaterial
-		var tex: Texture2D = null
-		if ResourceLoader.exists(GRASS_TUFT_TEX_PATH):
-			tex = load(GRASS_TUFT_TEX_PATH) as Texture2D
-		if tex == null:
-			var abs_path := ProjectSettings.globalize_path(GRASS_TUFT_TEX_PATH)
-			if FileAccess.file_exists(abs_path):
-				var img := Image.load_from_file(abs_path)
-				if img != null and not img.is_empty():
-					img.generate_mipmaps()
-					tex = ImageTexture.create_from_image(img)
+		var tex: Texture2D = TEXTURE_LOADER.texture(GRASS_TUFT_TEX_PATH)
 		if tex != null:
 			dup.set_shader_parameter("use_tuft_card", true)
 			dup.set_shader_parameter("tuft_tex", tex)
@@ -3356,7 +3450,9 @@ func _scatter_wall_ivy_and_shrubs(
 		_ivy_patch_mesh,
 		null,
 		ivy_target * 3 + towers.size() * 9 + 10,
-		true, false
+		# Godot 4.8 directional contact shadows ground the ivy on the wall face;
+		# casting into the 4-split shadow map only added speckled acne.
+		false, false
 	)
 	var ivy_mm := ivy_layer.multimesh
 	var ivy_capacity := ivy_mm.instance_count
@@ -4289,7 +4385,7 @@ func _scatter_wall_base_grounding(
 	)
 	flower_layer.visibility_range_end = 105.0
 	var cobble_layer := _create_layer(
-		"WallBaseCobbles", _boulder_mesh, cobble_material, 420, true
+		"WallBaseCobbles", _boulder_mesh, cobble_material, 420, false
 	)
 	cobble_layer.visibility_range_end = 60.0
 	var grass_mm := grass_layer.multimesh
@@ -5807,7 +5903,7 @@ func _load_glb_mesh(res_path: String) -> Mesh:
 	var mesh_instance := _find_tree_mesh_instance(scene)
 	var mesh: Mesh = null
 	if mesh_instance != null:
-		mesh = mesh_instance.mesh
+		mesh = _with_lods(mesh_instance.mesh)
 	scene.free()
 	return mesh
 
@@ -5894,19 +5990,9 @@ func _make_card_material(
 	return _make_leaf_card_material(false)
 
 
-## Load a PNG straight from disk so it works before the editor import cache
-## exists, with a ResourceLoader fallback once the texture is imported.
+## Load an authored card/surface texture through the shared loader.
 func _load_surface_texture(res_path: String) -> Texture2D:
-	if not FileAccess.file_exists(res_path):
-		if ResourceLoader.exists(res_path):
-			return ResourceLoader.load(res_path) as Texture2D
-		return null
-	var image := Image.load_from_file(ProjectSettings.globalize_path(res_path))
-	if image != null and not image.is_empty():
-		return ImageTexture.create_from_image(image)
-	if ResourceLoader.exists(res_path):
-		return ResourceLoader.load(res_path) as Texture2D
-	return null
+	return TEXTURE_LOADER.texture(res_path)
 
 
 func _ensure_meshes() -> void:
@@ -6210,6 +6296,9 @@ func _load_cc0_rock_mesh(gltf_res_path: String) -> ArrayMesh:
 			arrays[Mesh.ARRAY_VERTEX] = norm_verts
 			out_mesh = ArrayMesh.new()
 			out_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+			# The 12.4k-tri scan is instanced ~150x; without LODs it alone cost
+			# 9 M triangles per frame across the main and shadow passes.
+			out_mesh = _with_lods(out_mesh)
 
 			if found_mat is StandardMaterial3D:
 				var mat := (found_mat as StandardMaterial3D).duplicate() as StandardMaterial3D

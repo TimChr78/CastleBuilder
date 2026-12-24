@@ -13,6 +13,7 @@ extends RefCounted
 ## only perform cheap per-pixel composition. The result is cached by the caller.
 
 const SIZE := 256
+const TEXTURE_LOADER := preload("res://scripts/texture_loader.gd")
 const PIXELS := SIZE * SIZE
 const COURSE_COUNT := 6
 const COURSE_HEIGHT := float(SIZE) / float(COURSE_COUNT)
@@ -138,20 +139,10 @@ static func _load_pbr_set() -> Dictionary:
 	return out
 
 
-## Load one authored PBR map from disk with a full hardware mip chain. The PNGs
-## are not imported Resources, so `Image.load_from_file` reads the bytes direct
-## off disk; `generate_mipmaps()` then gives the anisotropic sampler a trilinear
-## chain exactly like the procedural maps above.
-static func _load_pbr_texture(res_path: String) -> ImageTexture:
-	var absolute := ProjectSettings.globalize_path(res_path)
-	if not FileAccess.file_exists(absolute):
-		return null
-	var img := Image.load_from_file(absolute)
-	if img == null or img.is_empty():
-		return null
-	if not img.has_mipmaps():
-		img.generate_mipmaps()
-	return ImageTexture.create_from_image(img)
+## Load one authored PBR map through the shared loader (imported, VRAM
+## compressed, importer mips; raw-file fallback on a fresh checkout).
+static func _load_pbr_texture(res_path: String) -> Texture2D:
+	return TEXTURE_LOADER.texture(res_path)
 
 
 # --- Noise setup -------------------------------------------------------------

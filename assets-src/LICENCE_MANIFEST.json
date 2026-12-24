@@ -642,9 +642,9 @@
       "ai_generated": false
     },
     {
-      "path": "game/assets/textures/pbr/cc0_castle_brick_02_red",
-      "kind": "pbr_texture_set",
-      "source": "Poly Haven CC0 photogrammetry scan: castle_brick_02_red (albedo, normal, roughness, ao, height) for Trakai Island Castle Baltic Gothic brickwork.",
+      "path": "game/assets/textures/pbr/cc0_castle_brick_02_red/albedo.png",
+      "kind": "texture",
+      "source": "Poly Haven CC0 photogrammetry scan: castle_brick_02_red (albedo map) for Trakai Island Castle Baltic Gothic brickwork.",
       "author": "Poly Haven",
       "licence": "CC0-1.0",
       "url": "https://polyhaven.com/a/castle_brick_02_red",
@@ -652,9 +652,49 @@
       "ai_generated": false
     },
     {
-      "path": "game/assets/textures/pbr/cc0_clay_roof_tiles_02",
-      "kind": "pbr_texture_set",
-      "source": "Poly Haven CC0 photogrammetry scan: clay_roof_tiles_02 (albedo, normal, roughness, ao, height) for Trakai Island Castle terracotta clay-tile roofs.",
+      "path": "game/assets/textures/pbr/cc0_castle_brick_02_red/ao.png",
+      "kind": "texture",
+      "source": "Poly Haven CC0 photogrammetry scan: castle_brick_02_red (ao map) for Trakai Island Castle Baltic Gothic brickwork.",
+      "author": "Poly Haven",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/castle_brick_02_red",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/textures/pbr/cc0_castle_brick_02_red/height.png",
+      "kind": "texture",
+      "source": "Poly Haven CC0 photogrammetry scan: castle_brick_02_red (height map) for Trakai Island Castle Baltic Gothic brickwork.",
+      "author": "Poly Haven",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/castle_brick_02_red",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/textures/pbr/cc0_castle_brick_02_red/normal.png",
+      "kind": "texture",
+      "source": "Poly Haven CC0 photogrammetry scan: castle_brick_02_red (normal map) for Trakai Island Castle Baltic Gothic brickwork.",
+      "author": "Poly Haven",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/castle_brick_02_red",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/textures/pbr/cc0_castle_brick_02_red/roughness.png",
+      "kind": "texture",
+      "source": "Poly Haven CC0 photogrammetry scan: castle_brick_02_red (roughness map) for Trakai Island Castle Baltic Gothic brickwork.",
+      "author": "Poly Haven",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/castle_brick_02_red",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/textures/pbr/cc0_clay_roof_tiles_02/albedo.png",
+      "kind": "texture",
+      "source": "Poly Haven CC0 photogrammetry scan: clay_roof_tiles_02 (albedo map) for Trakai Island Castle terracotta clay-tile roofs.",
       "author": "Poly Haven",
       "licence": "CC0-1.0",
       "url": "https://polyhaven.com/a/clay_roof_tiles_02",
@@ -662,14 +702,214 @@
       "ai_generated": false
     },
     {
-      "path": "game/assets/textures/pbr/cc0_weathered_brown_planks",
-      "kind": "pbr_texture_set",
-      "source": "Poly Haven CC0 photogrammetry scan: weathered_brown_planks (albedo, normal, roughness, ao, height) for Trakai Island Castle Lake Galve wooden footbridge and jetties.",
+      "path": "game/assets/textures/pbr/cc0_clay_roof_tiles_02/ao.png",
+      "kind": "texture",
+      "source": "Poly Haven CC0 photogrammetry scan: clay_roof_tiles_02 (ao map) for Trakai Island Castle terracotta clay-tile roofs.",
+      "author": "Poly Haven",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/clay_roof_tiles_02",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/textures/pbr/cc0_clay_roof_tiles_02/height.png",
+      "kind": "texture",
+      "source": "Poly Haven CC0 photogrammetry scan: clay_roof_tiles_02 (height map) for Trakai Island Castle terracotta clay-tile roofs.",
+      "author": "Poly Haven",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/clay_roof_tiles_02",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/textures/pbr/cc0_clay_roof_tiles_02/normal.png",
+      "kind": "texture",
+      "source": "Poly Haven CC0 photogrammetry scan: clay_roof_tiles_02 (normal map) for Trakai Island Castle terracotta clay-tile roofs.",
+      "author": "Poly Haven",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/clay_roof_tiles_02",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/textures/pbr/cc0_clay_roof_tiles_02/roughness.png",
+      "kind": "texture",
+      "source": "Poly Haven CC0 photogrammetry scan: clay_roof_tiles_02 (roughness map) for Trakai Island Castle terracotta clay-tile roofs.",
+      "author": "Poly Haven",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/clay_roof_tiles_02",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/textures/pbr/cc0_weathered_brown_planks/albedo.png",
+      "kind": "texture",
+      "source": "Poly Haven CC0 photogrammetry scan: weathered_brown_planks (albedo map) for Trakai Island Castle Lake Galve wooden footbridge and jetties.",
       "author": "Poly Haven",
       "licence": "CC0-1.0",
       "url": "https://polyhaven.com/a/weathered_brown_planks",
       "shipped": true,
       "ai_generated": false
+    },
+    {
+      "path": "game/assets/textures/pbr/cc0_weathered_brown_planks/ao.png",
+      "kind": "texture",
+      "source": "Poly Haven CC0 photogrammetry scan: weathered_brown_planks (ao map) for Trakai Island Castle Lake Galve wooden footbridge and jetties.",
+      "author": "Poly Haven",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/weathered_brown_planks",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/textures/pbr/cc0_weathered_brown_planks/height.png",
+      "kind": "texture",
+      "source": "Poly Haven CC0 photogrammetry scan: weathered_brown_planks (height map) for Trakai Island Castle Lake Galve wooden footbridge and jetties.",
+      "author": "Poly Haven",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/weathered_brown_planks",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/textures/pbr/cc0_weathered_brown_planks/normal.png",
+      "kind": "texture",
+      "source": "Poly Haven CC0 photogrammetry scan: weathered_brown_planks (normal map) for Trakai Island Castle Lake Galve wooden footbridge and jetties.",
+      "author": "Poly Haven",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/weathered_brown_planks",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/textures/pbr/cc0_weathered_brown_planks/roughness.png",
+      "kind": "texture",
+      "source": "Poly Haven CC0 photogrammetry scan: weathered_brown_planks (roughness map) for Trakai Island Castle Lake Galve wooden footbridge and jetties.",
+      "author": "Poly Haven",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/weathered_brown_planks",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/textures/pbr/brick_baltic_normal.png",
+      "kind": "texture",
+      "source": "AI-generated 1024x1024 seamless PBR weathered Baltic red brick texture set (albedo + derived normal/roughness) — normal map.",
+      "author": "TimChr78",
+      "licence": "self-made",
+      "url": "https://github.com/TimChr78/CastleBuilder",
+      "shipped": true,
+      "ai_generated": true
+    },
+    {
+      "path": "game/assets/textures/pbr/brick_baltic_roughness.png",
+      "kind": "texture",
+      "source": "AI-generated 1024x1024 seamless PBR weathered Baltic red brick texture set (albedo + derived normal/roughness) — roughness map.",
+      "author": "TimChr78",
+      "licence": "self-made",
+      "url": "https://github.com/TimChr78/CastleBuilder",
+      "shipped": true,
+      "ai_generated": true
+    },
+    {
+      "path": "game/assets/textures/pbr/slate_roof_normal.png",
+      "kind": "texture",
+      "source": "AI-generated 1024x1024 seamless PBR weathered hand-split medieval slate roof shingle texture set (albedo + derived normal/roughness) — normal map.",
+      "author": "TimChr78",
+      "licence": "self-made",
+      "url": "https://github.com/TimChr78/CastleBuilder",
+      "shipped": true,
+      "ai_generated": true
+    },
+    {
+      "path": "game/assets/textures/pbr/slate_roof_roughness.png",
+      "kind": "texture",
+      "source": "AI-generated 1024x1024 seamless PBR weathered hand-split medieval slate roof shingle texture set (albedo + derived normal/roughness) — roughness map.",
+      "author": "TimChr78",
+      "licence": "self-made",
+      "url": "https://github.com/TimChr78/CastleBuilder",
+      "shipped": true,
+      "ai_generated": true
+    },
+    {
+      "path": "game/assets/textures/pbr/granite_nordic_normal.png",
+      "kind": "texture",
+      "source": "AI-generated 1024x1024 seamless PBR weathered Nordic Bohus granite masonry texture set (albedo + derived normal/roughness) — normal map.",
+      "author": "TimChr78",
+      "licence": "self-made",
+      "url": "https://github.com/TimChr78/CastleBuilder",
+      "shipped": true,
+      "ai_generated": true
+    },
+    {
+      "path": "game/assets/textures/pbr/granite_nordic_roughness.png",
+      "kind": "texture",
+      "source": "AI-generated 1024x1024 seamless PBR weathered Nordic Bohus granite masonry texture set (albedo + derived normal/roughness) — roughness map.",
+      "author": "TimChr78",
+      "licence": "self-made",
+      "url": "https://github.com/TimChr78/CastleBuilder",
+      "shipped": true,
+      "ai_generated": true
+    },
+    {
+      "path": "game/assets/textures/pbr/sandstone_welsh_normal.png",
+      "kind": "texture",
+      "source": "AI-generated 1024x1024 seamless PBR weathered Edwardian Welsh sandstone ashlar texture set (albedo + derived normal/roughness) — normal map.",
+      "author": "TimChr78",
+      "licence": "self-made",
+      "url": "https://github.com/TimChr78/CastleBuilder",
+      "shipped": true,
+      "ai_generated": true
+    },
+    {
+      "path": "game/assets/textures/pbr/sandstone_welsh_roughness.png",
+      "kind": "texture",
+      "source": "AI-generated 1024x1024 seamless PBR weathered Edwardian Welsh sandstone ashlar texture set (albedo + derived normal/roughness) — roughness map.",
+      "author": "TimChr78",
+      "licence": "self-made",
+      "url": "https://github.com/TimChr78/CastleBuilder",
+      "shipped": true,
+      "ai_generated": true
+    },
+    {
+      "path": "game/assets/textures/pbr/limestone_dressed_normal.png",
+      "kind": "texture",
+      "source": "AI-generated 1024x1024 seamless PBR weathered dressed limestone coping/merlon texture set (albedo + derived normal/roughness) — normal map.",
+      "author": "TimChr78",
+      "licence": "self-made",
+      "url": "https://github.com/TimChr78/CastleBuilder",
+      "shipped": true,
+      "ai_generated": true
+    },
+    {
+      "path": "game/assets/textures/pbr/limestone_dressed_roughness.png",
+      "kind": "texture",
+      "source": "AI-generated 1024x1024 seamless PBR weathered dressed limestone coping/merlon texture set (albedo + derived normal/roughness) — roughness map.",
+      "author": "TimChr78",
+      "licence": "self-made",
+      "url": "https://github.com/TimChr78/CastleBuilder",
+      "shipped": true,
+      "ai_generated": true
+    },
+    {
+      "path": "game/assets/textures/pbr/cliff_granite_normal.png",
+      "kind": "texture",
+      "source": "AI-generated 1024x1024 seamless PBR fractured Nordic coastal granite cliff rock texture set (albedo + derived normal/roughness) — normal map.",
+      "author": "TimChr78",
+      "licence": "self-made",
+      "url": "https://github.com/TimChr78/CastleBuilder",
+      "shipped": true,
+      "ai_generated": true
+    },
+    {
+      "path": "game/assets/textures/pbr/cliff_granite_roughness.png",
+      "kind": "texture",
+      "source": "AI-generated 1024x1024 seamless PBR fractured Nordic coastal granite cliff rock texture set (albedo + derived normal/roughness) — roughness map.",
+      "author": "TimChr78",
+      "licence": "self-made",
+      "url": "https://github.com/TimChr78/CastleBuilder",
+      "shipped": true,
+      "ai_generated": true
     }
   ]
 }

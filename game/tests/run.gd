@@ -1285,6 +1285,30 @@ func _check_bohus(bridge: Object, failures: Array[String]) -> void:
 					failures.append("EnvironmentProps scattered no pines on Bagaholmen.")
 				if int((counts as Dictionary).get("boulders", 0)) <= 0:
 					failures.append("EnvironmentProps scattered no boulders on Bagaholmen.")
+				# Godot 4.8 upgrade: map-wide layers are split into spatial
+				# cells so culling and mesh LOD work per cell. Every placed
+				# boulder must survive the split (no empty or lost cells). The
+				# headless dummy renderer keeps no MultiMesh buffers (transforms
+				# read back as identity), so the split is only checked on a GPU.
+				if DisplayServer.get_name() != "headless":
+					var boulder_cells := 0
+					var boulder_instances := 0
+					for child in (props as Node).get_children():
+						if child is MultiMeshInstance3D and str(child.name).begins_with("Boulders"):
+							var mm: MultiMesh = (child as MultiMeshInstance3D).multimesh
+							var n := mm.visible_instance_count if mm.visible_instance_count >= 0 else mm.instance_count
+							if str(child.name).contains("_cell_"):
+								boulder_cells += 1
+								if n <= 0:
+									failures.append("EnvironmentProps produced an empty boulder cell %s." % child.name)
+							boulder_instances += n
+					if boulder_cells < 2:
+						failures.append("EnvironmentProps did not split boulders into spatial cells (%d)." % boulder_cells)
+					if boulder_instances != int((counts as Dictionary).get("boulders", 0)):
+						failures.append(
+							"Boulder cells hold %d instances but %d were placed."
+							% [boulder_instances, int((counts as Dictionary).get("boulders", 0))]
+						)
 			(props as Node).free()
 
 	# Track 1B castle life must cap every round tower of the intact fortress.

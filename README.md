@@ -30,7 +30,7 @@ Release 1 is a single-player castle builder with any number of MCP agents workin
 
 ## Tech Stack (Pinned in `tools/versions.toml`)
 
-- **Engine / Renderer / UI:** Godot 4.7 (Forward+), GDScript for glue and UI
+- **Engine / Renderer / UI:** Godot 4.8 (Forward+), GDScript for glue and UI
 - **Core Model & Procedural Masonry:** Rust (`core/keep-core`, engine-agnostic, deterministic)
 - **Engine Binding:** `godot-rust` (`gdext` 0.5.6, `api-4-7`) in the thin crate `core/keep-gd`
 - **Agent Interface:** Rust MCP sidecar (`core/keep-mcp`) plus shared protocol (`core/keep-proto`)
@@ -49,7 +49,7 @@ CastleBuilder/
 │   └── CREDITS.md          # Generated asset attribution
 ├── core/                   # Rust workspace (keep-core, keep-gd, keep-mcp, keep-proto)
 │   └── keep-core/src/bin/keep_bench.rs  # keep-bench Release 1 benchmark
-├── game/                   # Godot 4.7 project (scripts, shaders, UI, minimal scenes, tests)
+├── game/                   # Godot 4.8 project (scripts, shaders, UI, minimal scenes, tests)
 ├── assets-src/             # .blend hero sources (Git LFS), export scripts, manifest
 ├── styles/                 # Historical style packs with source notes
 ├── sites/                  # Curated terrain site metadata

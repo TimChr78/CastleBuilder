@@ -1,8 +1,8 @@
 # Pinned toolchain versions for Keepwright (checked by build/CI scripts)
 
 [godot]
-version = "4.7.2"
-api_feature = "api-4-7"
+version = "4.8.0"
+api_feature = "api-4-7"  # gdext 0.5.6 has no api-4-8 yet; 4.7 API is forward compatible with 4.8
 
 [gdext]
 crate = "godot"

@@ -242,6 +242,8 @@ func _run() -> void:
 		quit(1)
 		return
 
+	# Frame times are meaningless under vsync (they quantise to the refresh).
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	var packed: PackedScene = load("res://scenes/main.tscn")
 	if packed == null:
 		push_error("lookdev_capture: could not load res://scenes/main.tscn")
@@ -264,7 +266,6 @@ func _run() -> void:
 		_apply_gray_clay_override(main)
 
 	var camera: Camera3D = main.get("_camera")
-	var sun: DirectionalLight3D = main.get("_sun")
 	var bridge = main.get("_bridge")
 	if camera == null:
 		push_error("lookdev_capture: main._camera is null")
@@ -310,8 +311,6 @@ func _run() -> void:
 		var dist := eye.distance_to(target)
 		camera.set("_distance", dist)
 		camera.set("_target_distance", dist)
-		if sun != null and camera.has_method("update_shadow_splits"):
-			camera.call("update_shadow_splits", sun)
 		if main.has_method("_update_dof_distances"):
 			main.call("_update_dof_distances", dist)
 
@@ -321,7 +320,7 @@ func _run() -> void:
 
 		# Measure average frame time across 6 settled frames.
 		var t0 := Time.get_ticks_usec()
-		const SAMPLE_FRAMES := 6
+		const SAMPLE_FRAMES := 30
 		for _s in range(SAMPLE_FRAMES):
 			await RenderingServer.frame_post_draw
 		var elapsed_us := Time.get_ticks_usec() - t0

@@ -1,0 +1,122 @@
+# Godot 4.8 upgrade, audit and plan
+
+Status: 2026-12-24. Engine on the dev PC: `4.8.stable.arch_linux.6b1d9928d`. GPU: Radeon RX 6600 (Navi 23).
+Baseline captures: `docs/lookdev/shots/48_00_baseline` (Bohus, 1280x720, 4.8, before any change).
+
+## 1. What Godot 4.8 brings that matters here
+
+Checked against the release notes, the 4.8 migration guide and the 4.8 binary's own class reference (`godot --doctool`).
+
+| 4.8 feature | API | Relevance to Keepwright |
+|---|---|---|
+| Multi-bounce AO (Forward+) | `rendering/lights_and_shadows/multi_bounce_occlusion/enabled` (on only for *new* projects) | **High.** Pale granite/limestone under strong SSAO (intensity 1.55, power 1.45) goes muddy in creases. Multi-bounce keeps bright stone bright. |
+| Directional contact shadows (Forward+) | `rendering/lights_and_shadows/contact_shadow/{enabled,shadow_length,surface_thickness}`, `Light3D.shadow_contact_shadows_allow`, `Light3D.shadow_contact_shadows_blur` | **High.** Grounds grass, heath, ivy, rubble and boulders. They don't need to cast into the 4-split shadow map, and sub-texel masonry joints get contact hardening. Screen-space casting works for objects with Cast Shadow off. |
+| Non-volumetric fog in sky reflections | behaviour change, no API | **Medium.** Depth fog now tints sky reflections, so the river and lake pick up the horizon haze. Verify the water look; no code change expected. |
+| Texture mip streaming (experimental) | `rendering/textures/streaming/*`, "Texture2D Streamed" importer, `STREAMING_LOD` in shaders | **Low for now.** Material textures are about 170 MB. The docs say projects that fit in VRAM should leave it off. The masonry, terrain and cliff shaders sample world-space/triplanar UVs and would need `STREAMING_LOD`. Revisit when material sets grow past about 500 MB. |
+| Preserve alpha-test coverage on import | importer `mipmaps/preserve_alpha_test_coverage`, `mipmaps/alpha_test_threshold` | **Medium.** Foliage cards and grass tufts thin out at distance. This needs the textures to go through the importer, not `Image.load_from_file` (see A3). |
+| Trail3D node | `Trail3D` | Low. Later option for swallows, crane rope sway or banner trails. Not planned. |
+| Deterministic shader hashes / shader baker | export-time | Relevant once export presets exist (D3). |
+| GDShader bool→numeric | none | No impact. |
+| Breaking: inner-class self-inheritance, `Node3D._enter_world`, `ClassDB.can_instantiate`, `Image.compress` args | none | Grepped: **not used**. |
+| GDExtension: no superclass-shadowing members | none | `keep-gd` loads cleanly on 4.8 (gdext 0.5.6, `api-4-7`; no `api-4-8` feature published yet; forward compatible). |
+
+Tests: `godot --headless --path game --script res://tests/run.gd` passes on 4.8 unchanged (EXIT 0).
+
+## 2. Critical audit
+
+### 2.1 Performance (measured: `game/tools/render_profile.gd`, overview shot)
+
+| Finding | Evidence | Severity |
+|---|---|---|
+| **21.6 M triangles per frame** against the architecture's 2 M budget (§5.2); 35.5 M on the close-wall shot | 858 draws, 15.3 ms at 720p | Critical |
+| `Boulders`: **9.0 M tris** from one MultiMesh of the 12.4k-tri Poly Haven rock_09, **no LODs** | rock is rebuilt as a fresh `ArrayMesh` from `surface_get_arrays`, which drops LODs; one map-wide MultiMesh means LOD is chosen from the nearest instance anyway; casts shadows into 4 cascades | Critical |
+| Trees (`Pines`, `Broadleaf`, `Birches`): **9.5 M tris** | ~3k-tri GLBs loaded at runtime via `GLTFDocument` (bypassing importer LODs), map-wide MultiMeshes, all casting shadows | Critical |
+| Texture memory **1.35 GB** (video 1.51 GB) | SDFGI alone holds 342 MB; material textures about 170 MB, all **uncompressed RGBA8** `ImageTexture`s with CPU-generated mips | High |
+| Shadow rig fights itself every frame | `orbit_camera.update_shadow_splits()` retunes distance/normal bias, then `main._enforce_shadow_rig()` writes the site values back in the same `_process` | Medium |
+
+### 2.2 Technical implementation
+
+| Finding | Where | Severity |
+|---|---|---|
+| **Imported resources are bypassed.** Seven near-duplicate loaders read PNG/JPG/EXR/GLB with `Image.load_from_file` / `GLTFDocument.append_from_file`. Effects: no VRAM compression, no importer LODs, slow CPU mipmapping at startup, and **broken exports**. Godot warns at startup: *"Loaded resource as image file, this will not work on export"* | `procedural_textures.gd:145`, `main.gd:283,621,783`, `castle_life.gd:5623`, `environment_props.gd:2555,5899,5794,6166` | High |
+| `.import` and `.uid` files are inconsistently tracked (some committed, 60+ untracked), so import settings aren't reproducible | git status | Medium |
+| Licence check is broken: `tools/check_licences.py` fails (unknown kind `pbr_texture_set`, paths that are directories) | `assets-src/LICENCE_MANIFEST.json` entries 64–66 | Medium (rule 6) |
+| The in-game credits are wrong: they say "no photogrammetry, scanned textures" but the game ships Poly Haven/ambientCG scans | `settings_panel.gd` `CREDITS_TEXT` | Medium |
+| Site-specific branching is spread through core scripts: about 260 `bohus`/`trakai`/`site_id ==` branches in `environment_props.gd` (7.5k lines), `castle_life.gd` (6.6k), `main.gd` (4k), plus per-site booleans in shaders | | Medium (tech debt) |
+| `masonry.gdshader` and `masonry_cutaway.gdshader` are 2.2k-line near-copies | | Medium |
+| No graphics-quality settings: SDFGI, volumetric fog, SSIL and 4096 shadows are always on | `settings_panel.gd` | Medium |
+| No `export_presets.cfg` and no export smoke test, so export breakage goes unnoticed | | Medium |
+
+### 2.3 Assets (from the baseline captures)
+
+| Finding | Shot | Severity |
+|---|---|---|
+| **Boulders read as a tiled carpet**: one rock mesh at near-uniform scale, dense regular spacing, bright green sprigs evenly sprinkled between them | 04_river, 03_overview | High |
+| Trees read as uniform "lollipop" clones, with ruler-straight rows on the east bank | 03_overview, 04_river | High |
+| Inner-range roofs show dark slots/voids at overview distance | 03_overview | Medium |
+| Wall ivy is oversaturated flat green and reads as stickers | 01_close_wall | Medium |
+| Horizon farmland is smeared low-frequency colour bands | 03_overview | Low |
+| Mixed texel density: 2k slate set beside 1k sets, and three generator-made "self-made" 1k sets beside CC0 scans | `assets/textures/pbr` | Low |
+
+## 3. Plan
+
+Each step follows the look-dev rule: capture locked shots before and after, change one thing at a time, and run tests.
+
+### Phase A: toolchain and hygiene (no intended visual change)
+- **A1** Pin Godot 4.8 in `tools/versions.toml` and `project.godot` (`config/features`). Keep gdext 0.5.6/`api-4-7` until gdext publishes `api-4-8`.
+- **A2** Track all `.uid` and `.import` files so import settings are part of the repo.
+- **A3** One shared `TextureLoader` helper: imported resource first (VRAM-compressed, importer mips), raw file only as a dev fallback. Import presets: BPTC for albedo, BC5 (normal-map mode) for normals, mipmaps on, `detect_3d` off. Remove the duplicate loaders.
+- **A4** Fix the licence manifest and the in-game credits text.
+
+### Phase B: adopt the 4.8 renderer features
+- **B1** Enable multi-bounce AO, then retune SSAO intensity down if stone looks too bright in creases.
+- **B2** Enable directional contact shadows (project setting plus sun `shadow_contact_shadows_allow`, mild blur). Then stop small scatter (heath tufts, rubble, ivy, grass, wall-base grass) from casting into the cascaded shadow map.
+- **B3** Verify fog-in-sky-reflection on river and lake water; retune water reflection tint if it washes out.
+- **B4** Turn on preserve-alpha-test-coverage for foliage card and grass tuft textures, with the threshold matched to the shaders' `alpha_scissor`.
+- **B5** Record the texture-streaming decision (off), with the revisit trigger.
+
+### Phase C: performance back within budget
+- **C1** Generate mesh LODs for boulders and trees (`ImporterMesh.generate_lods`) and split map-wide MultiMeshes into spatial cells, so LOD and culling work per cell. Shadow casting only for near cells or hero trees.
+- **C2** Fix the shadow-rig fight: one owner for cascade parameters.
+- **C3** Graphics quality presets in Settings (Low/Medium/High/Ultra): SDFGI, volumetric fog, SSIL, contact shadows, shadow atlas size, FSR 2.2/3D scaling.
+- Target: overview < 4 M tris, < 900 draws, 1440p 60 fps on the RX 6600.
+
+### Phase D: code health (incremental)
+- **D1** Move per-site look parameters out of `main.gd`/`environment_props.gd`/`castle_life.gd` branches into data (a per-site look profile next to `sites/`).
+- **D2** Shared `.gdshaderinc` for masonry and masonry_cutaway.
+- **D3** Linux/Windows `export_presets.cfg` plus a CI-able export smoke test that loads every asset through `ResourceLoader`.
+
+### Phase E: assets
+- **E1** Boulders: add 3–4 more CC0 rock scans (Poly Haven), wider scale distribution, clustered (Poisson + cluster) placement instead of uniform scatter, fewer bright sprigs.
+- **E2** Trees: more silhouette variety (age/scale classes), break row alignment, and cheaper far LOD/impostor cards for horizon belts.
+- **E3** Fix the dark inner-roof slots; desaturate and break up the ivy.
+- **E4** Normalise texel density (all wall sets at 2k, or all at 1k plus detail normals).
+
+## 4. Progress log
+
+### 2026-12-24: first implementation pass (branch `godot-4.8-upgrade`)
+
+Done:
+- **A1** Godot 4.8 pinned (`tools/versions.toml`, `project.godot`, README). gdext stays 0.5.6/`api-4-7`.
+- **A3** `game/scripts/texture_loader.gd` replaces the 7 raw loaders. `tools/apply_texture_import_presets.py` sets BC7/BC6H/lossless-LUT presets on all 61 textures. The "will not work on export" warning is gone.
+- **A4** Licence manifest fixed (expanded `pbr_texture_set` entries, listed 12 missing normal/roughness maps; `check_licences.py` passes, `docs/CREDITS.md` regenerated). In-game credits corrected: they now mention the Poly Haven scans and the AI-generated surface textures the policy allows.
+- **B1** Multi-bounce AO on.
+- **B2** Directional contact shadows on (length 2, sun blur 1.5); wall ivy and wall-base cobbles no longer cast into the cascades.
+- **B4** Preserve-alpha-test-coverage on the 4 foliage/grass cards (thresholds match the shaders). Distant canopies are visibly fuller.
+- **C1** `_with_lods()` (ImporterMesh LODs) on the CC0 rock, tree GLBs and cliff GLBs. `_cellify_layers()` splits map-wide MultiMeshes into 64 m cells. Fixed a copy-on-write `PackedInt32Array` bug found during this work. A test asserts no instances are lost; it only runs on a GPU, because the headless dummy renderer keeps no MultiMesh buffers.
+- **C2** Removed the dead camera-reactive shadow retune; the per-site rig is the single owner.
+- Tools: `render_profile.gd` (per-group cost, texture memory, effect toggles). Capture tools now disable vsync and sample 30 frames (vsync had quantised earlier timings to 16.7 ms).
+
+Measured (1280x720, RX 6600, back-to-back against commit ec55f0c on the same 4.8 binary):
+
+| Shot | Triangles before → after | Frame before → after |
+|---|---|---|
+| 01 close wall | 35.5 M → 3.3 M | 12.0 → 8.4 ms |
+| 03 overview | 21.6 M → 2.8 M | 15.7 → 13.0 ms |
+| 04 river | 21.4 M → 2.9 M | 16.1 → 12.6 ms |
+
+Material textures: 168 MB → 50 MB. Total texture memory: 1355 → 1140 MB; SDFGI accounts for 342 MB of the remainder. Draw calls rose 860 → 1199 (cells × shadow passes), within the 2,000 budget. Contact shadows cost ~0.6 ms; multi-bounce AO is within noise.
+
+B3 note: fog-in-sky-reflections is already active in every 4.8 capture. No 4.7 binary is installed for a before/after; river and lake water show no regression against the baseline.
+
+Next up: C3 (quality presets, SDFGI as the first toggle), D3 (export preset + smoke test), E1/E2 (boulder and tree variety, placement), D1 (site look profiles), and moving GLBs to imported scenes (`load()`) instead of runtime `GLTFDocument`.

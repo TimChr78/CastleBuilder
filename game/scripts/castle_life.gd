@@ -70,6 +70,7 @@ const CLOTH_ROWS := 3
 ## The same procedural water shader the river uses, so the *Konsten* basin is a
 ## real rippling reservoir surface rather than a flat blue tarp.
 const WATER_SHADER := preload("res://shaders/water.gdshader")
+const TEXTURE_LOADER := preload("res://scripts/texture_loader.gd")
 ## Ribbed architectural metal roof shader (copper dome / slate cones). Loaded
 ## defensively so the castle still builds if the shader is absent.
 const COPPER_ROOF_SHADER_PATH := "res://shaders/copper_roof.gdshader"
@@ -5623,15 +5624,7 @@ var _decal_textures: Dictionary = {}
 func _get_decal_texture(res_path: String) -> Texture2D:
 	if _decal_textures.has(res_path):
 		return _decal_textures[res_path]
-	var tex: Texture2D = null
-	var abs_path := ProjectSettings.globalize_path(res_path)
-	if FileAccess.file_exists(abs_path):
-		var img := Image.load_from_file(abs_path)
-		if img != null and not img.is_empty():
-			img.generate_mipmaps()
-			tex = ImageTexture.create_from_image(img)
-	elif ResourceLoader.exists(res_path):
-		tex = load(res_path) as Texture2D
+	var tex: Texture2D = TEXTURE_LOADER.texture(res_path)
 	_decal_textures[res_path] = tex
 	return tex
 

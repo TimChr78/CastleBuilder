@@ -1,0 +1,208 @@
+extends SceneTree
+## Per-group render cost profiler for Keepwright.
+##
+## Loads the Bohus showcase, locks the camera on the overview (or close-wall)
+## shot, then hides each group of GeometryInstance3D nodes in turn and records
+## how many draw calls and primitives disappear. Also reports VRAM monitors.
+## Groups are keyed by node name with trailing digits/underscores stripped, so
+## "GrassChunk_12" and "GrassChunk_13" are costed together.
+##
+## Usage:
+##   godot --path game --resolution 1280x720 --script res://tools/render_profile.gd -- [--shot close|overview] [--top 25]
+
+const SHOTS := {
+	"overview": {"eye": Vector3(68.0, 56.0, 74.0), "target": Vector3(0.0, 21.0, 2.0), "fov": 45.0},
+	"close": {"eye": Vector3(-46.5, 24.5, 10.5), "target": Vector3(-31.5, 22.8, 5.0), "fov": 52.0},
+}
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _group_key(node: Node) -> String:
+	var n := String(node.name)
+	var regex := RegEx.create_from_string("[_\\-]?[0-9@]+$")
+	while true:
+		var stripped := regex.sub(n, "")
+		if stripped == n:
+			break
+		n = stripped
+	if n.is_empty() or n.begins_with("@"):
+		n = node.get_class()
+	# Prefix with the parent's name for context (e.g. EnvironmentProps/Grass).
+	var parent := node.get_parent()
+	var pn := String(parent.name) if parent != null else ""
+	pn = RegEx.create_from_string("[_\\-]?[0-9@]+$").sub(pn, "")
+	return "%s/%s" % [pn, n]
+
+
+func _collect(node: Node, out: Dictionary) -> void:
+	if node is GeometryInstance3D and (node as GeometryInstance3D).visible:
+		var key := _group_key(node)
+		if not out.has(key):
+			out[key] = []
+		out[key].append(node)
+	for child in node.get_children():
+		_collect(child, out)
+
+
+func _collect_textures(node: Node, out: Dictionary) -> void:
+	if node is GeometryInstance3D:
+		var mats: Array = []
+		var gi := node as GeometryInstance3D
+		if gi.material_override != null:
+			mats.append(gi.material_override)
+		var mesh: Mesh = null
+		if gi is MeshInstance3D:
+			mesh = (gi as MeshInstance3D).mesh
+			for s in range((gi as MeshInstance3D).get_surface_override_material_count()):
+				mats.append((gi as MeshInstance3D).get_surface_override_material(s))
+		elif gi is MultiMeshInstance3D and (gi as MultiMeshInstance3D).multimesh != null:
+			mesh = (gi as MultiMeshInstance3D).multimesh.mesh
+		if mesh != null:
+			for s in range(mesh.get_surface_count()):
+				mats.append(mesh.surface_get_material(s))
+		for m in mats:
+			_collect_material_textures(m, String(node.name), out)
+	if node is WorldEnvironment and (node as WorldEnvironment).environment != null:
+		var env := (node as WorldEnvironment).environment
+		if env.sky != null:
+			_collect_material_textures(env.sky.sky_material, "Sky", out)
+	for child in node.get_children():
+		_collect_textures(child, out)
+
+
+func _collect_material_textures(m: Material, owner_name: String, out: Dictionary) -> void:
+	if m == null:
+		return
+	for prop in m.get_property_list():
+		var v = m.get(prop["name"])
+		if v is Texture2D and not out.has(v):
+			var label := (v as Texture2D).resource_path
+			if label.is_empty():
+				label = "<runtime> %s.%s" % [owner_name, prop["name"]]
+			out[v] = label
+	if m is ShaderMaterial and (m as ShaderMaterial).shader != null:
+		var sm := m as ShaderMaterial
+		for u in sm.shader.get_shader_uniform_list():
+			var v = sm.get_shader_parameter(u["name"])
+			if v is Texture2D and not out.has(v):
+				var label := (v as Texture2D).resource_path
+				if label.is_empty():
+					label = "<runtime> %s:%s" % [sm.shader.resource_path.get_file(), u["name"]]
+				out[v] = label
+
+
+func _settle(frames: int = 5) -> void:
+	for _i in range(frames):
+		await RenderingServer.frame_post_draw
+
+
+func _measure() -> Vector2i:
+	await _settle(4)
+	return Vector2i(
+		int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)),
+		int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME))
+	)
+
+
+func _run() -> void:
+	var shot_name := "overview"
+	var top := 25
+	var args := OS.get_cmdline_user_args()
+	for i in range(args.size()):
+		if args[i] == "--shot" and i + 1 < args.size():
+			shot_name = args[i + 1]
+		elif args[i] == "--top" and i + 1 < args.size():
+			top = int(args[i + 1])
+
+	# Frame times are meaningless under vsync (they quantise to the refresh).
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	var main: Node = (load("res://scenes/main.tscn") as PackedScene).instantiate()
+	root.add_child(main)
+	await _settle(12)
+	for prop in ["_hud", "_agent_panel", "_photo_mode", "_codex_panel", "_commission_panel", "_settings_panel", "_coplay_panel"]:
+		var ui = main.get(prop)
+		if ui is CanvasItem or ui is CanvasLayer:
+			ui.visible = false
+
+	var camera: Camera3D = main.get("_camera")
+	camera.set_process(false)
+	camera.set_process_input(false)
+	camera.set_process_unhandled_input(false)
+	var shot: Dictionary = SHOTS.get(shot_name, SHOTS["overview"])
+	camera.fov = shot["fov"]
+	camera.global_position = shot["eye"]
+	camera.look_at(shot["target"], Vector3.UP)
+
+	var base := await _measure()
+	print("render_profile: shot=%s total draws=%d prims=%.2fM" % [shot_name, base.x, base.y / 1.0e6])
+	print("render_profile: texture_mem=%.1f MB  buffer_mem=%.1f MB  video_mem=%.1f MB" % [
+		Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED) / 1048576.0,
+		Performance.get_monitor(Performance.RENDER_BUFFER_MEM_USED) / 1048576.0,
+		Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0,
+	])
+
+	# Largest textures referenced by scene materials (estimated GPU bytes).
+	var textures := {}
+	_collect_textures(main, textures)
+	var tex_rows: Array = []
+	var tex_total := 0
+	for tex in textures.keys():
+		var t := tex as Texture2D
+		var img: Image = t.get_image() if t.get_width() * t.get_height() <= 4096 * 4096 else null
+		var bytes := 0
+		var fmt := -1
+		var mips := false
+		if img != null:
+			bytes = img.get_data_size()
+			fmt = img.get_format()
+			mips = img.has_mipmaps()
+		tex_total += bytes
+		tex_rows.append({"bytes": bytes, "w": t.get_width(), "h": t.get_height(), "fmt": fmt, "mips": mips,
+			"cls": t.get_class(), "path": textures[tex]})
+	tex_rows.sort_custom(func(a, b): return a["bytes"] > b["bytes"])
+	print("render_profile: %d material textures, %.1f MB estimated; largest:" % [tex_rows.size(), tex_total / 1048576.0])
+	for i in range(mini(top, tex_rows.size())):
+		var r: Dictionary = tex_rows[i]
+		print("render_profile:   %7.1f MB %5dx%-5d fmt=%-2d mips=%-5s %-18s %s" % [
+			r["bytes"] / 1048576.0, r["w"], r["h"], r["fmt"], str(r["mips"]), r["cls"], r["path"]])
+
+	# Attribute render-buffer memory by toggling the heavy Environment effects.
+	var env: Environment = main.get("_environment")
+	if env != null:
+		for fx in ["sdfgi_enabled", "volumetric_fog_enabled", "ssil_enabled", "ssao_enabled", "glow_enabled"]:
+			if not bool(env.get(fx)):
+				continue
+			var before := Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED)
+			var t0 := Time.get_ticks_usec()
+			await _settle(6)
+			var on_ms := (Time.get_ticks_usec() - t0) / 6000.0
+			env.set(fx, false)
+			await _settle(6)
+			t0 = Time.get_ticks_usec()
+			await _settle(6)
+			var off_ms := (Time.get_ticks_usec() - t0) / 6000.0
+			var after := Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED)
+			print("render_profile: %-24s frees %6.1f MB texture mem, frame %.2f -> %.2f ms" % [fx, (before - after) / 1048576.0, on_ms, off_ms])
+			env.set(fx, true)
+			await _settle(6)
+
+	var groups := {}
+	_collect(main, groups)
+	var rows: Array = []
+	for key in groups.keys():
+		var nodes: Array = groups[key]
+		for n in nodes:
+			(n as GeometryInstance3D).visible = false
+		var without := await _measure()
+		for n in nodes:
+			(n as GeometryInstance3D).visible = true
+		rows.append({"key": key, "count": nodes.size(), "draws": base.x - without.x, "prims": base.y - without.y})
+	rows.sort_custom(func(a, b): return a["prims"] > b["prims"])
+	print("render_profile: %-48s %6s %7s %10s" % ["group", "nodes", "draws", "prims"])
+	for i in range(mini(top, rows.size())):
+		var r: Dictionary = rows[i]
+		print("render_profile: %-48s %6d %7d %9.2fM" % [r["key"], r["count"], r["draws"], r["prims"] / 1.0e6])
+	quit(0)

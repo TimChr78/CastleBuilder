@@ -52,11 +52,23 @@ Keepwright ships only procedural, self-made, MIT, CC0-1.0, CC-BY-4.0, or AI-gene
 | lut_summer_golden.png | `game/assets/textures/lut_summer_golden.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
 | lut_winter_nordic.png | `game/assets/textures/lut_winter_nordic.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
 | brick_baltic_albedo.png | `game/assets/textures/pbr/brick_baltic_albedo.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
+| brick_baltic_normal.png | `game/assets/textures/pbr/brick_baltic_normal.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
+| brick_baltic_roughness.png | `game/assets/textures/pbr/brick_baltic_roughness.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
+| albedo.png | `game/assets/textures/pbr/cc0_castle_brick_02_red/albedo.png` | Poly Haven | CC0-1.0 | [polyhaven.com/a/castle_brick_02_red](https://polyhaven.com/a/castle_brick_02_red) |
+| ao.png | `game/assets/textures/pbr/cc0_castle_brick_02_red/ao.png` | Poly Haven | CC0-1.0 | [polyhaven.com/a/castle_brick_02_red](https://polyhaven.com/a/castle_brick_02_red) |
+| height.png | `game/assets/textures/pbr/cc0_castle_brick_02_red/height.png` | Poly Haven | CC0-1.0 | [polyhaven.com/a/castle_brick_02_red](https://polyhaven.com/a/castle_brick_02_red) |
+| normal.png | `game/assets/textures/pbr/cc0_castle_brick_02_red/normal.png` | Poly Haven | CC0-1.0 | [polyhaven.com/a/castle_brick_02_red](https://polyhaven.com/a/castle_brick_02_red) |
+| roughness.png | `game/assets/textures/pbr/cc0_castle_brick_02_red/roughness.png` | Poly Haven | CC0-1.0 | [polyhaven.com/a/castle_brick_02_red](https://polyhaven.com/a/castle_brick_02_red) |
 | albedo.jpg | `game/assets/textures/pbr/cc0_castle_wall_slates/albedo.jpg` | Poly Haven (Dimitrios Savva / Rico Cilliers) | CC0-1.0 | [polyhaven.com/a/castle_wall_slates](https://polyhaven.com/a/castle_wall_slates) |
 | ao.png | `game/assets/textures/pbr/cc0_castle_wall_slates/ao.png` | Poly Haven (Dimitrios Savva / Rico Cilliers) | CC0-1.0 | [polyhaven.com/a/castle_wall_slates](https://polyhaven.com/a/castle_wall_slates) |
 | height.png | `game/assets/textures/pbr/cc0_castle_wall_slates/height.png` | Poly Haven (Dimitrios Savva / Rico Cilliers) | CC0-1.0 | [polyhaven.com/a/castle_wall_slates](https://polyhaven.com/a/castle_wall_slates) |
 | normal.png | `game/assets/textures/pbr/cc0_castle_wall_slates/normal.png` | Poly Haven (Dimitrios Savva / Rico Cilliers) | CC0-1.0 | [polyhaven.com/a/castle_wall_slates](https://polyhaven.com/a/castle_wall_slates) |
 | roughness.png | `game/assets/textures/pbr/cc0_castle_wall_slates/roughness.png` | Poly Haven (Dimitrios Savva / Rico Cilliers) | CC0-1.0 | [polyhaven.com/a/castle_wall_slates](https://polyhaven.com/a/castle_wall_slates) |
+| albedo.png | `game/assets/textures/pbr/cc0_clay_roof_tiles_02/albedo.png` | Poly Haven | CC0-1.0 | [polyhaven.com/a/clay_roof_tiles_02](https://polyhaven.com/a/clay_roof_tiles_02) |
+| ao.png | `game/assets/textures/pbr/cc0_clay_roof_tiles_02/ao.png` | Poly Haven | CC0-1.0 | [polyhaven.com/a/clay_roof_tiles_02](https://polyhaven.com/a/clay_roof_tiles_02) |
+| height.png | `game/assets/textures/pbr/cc0_clay_roof_tiles_02/height.png` | Poly Haven | CC0-1.0 | [polyhaven.com/a/clay_roof_tiles_02](https://polyhaven.com/a/clay_roof_tiles_02) |
+| normal.png | `game/assets/textures/pbr/cc0_clay_roof_tiles_02/normal.png` | Poly Haven | CC0-1.0 | [polyhaven.com/a/clay_roof_tiles_02](https://polyhaven.com/a/clay_roof_tiles_02) |
+| roughness.png | `game/assets/textures/pbr/cc0_clay_roof_tiles_02/roughness.png` | Poly Haven | CC0-1.0 | [polyhaven.com/a/clay_roof_tiles_02](https://polyhaven.com/a/clay_roof_tiles_02) |
 | albedo.jpg | `game/assets/textures/pbr/cc0_rock_face_03/albedo.jpg` | Poly Haven (Dimitrios Savva / Rico Cilliers) | CC0-1.0 | [polyhaven.com/a/rock_face_03](https://polyhaven.com/a/rock_face_03) |
 | ao.png | `game/assets/textures/pbr/cc0_rock_face_03/ao.png` | Poly Haven (Dimitrios Savva / Rico Cilliers) | CC0-1.0 | [polyhaven.com/a/rock_face_03](https://polyhaven.com/a/rock_face_03) |
 | normal.png | `game/assets/textures/pbr/cc0_rock_face_03/normal.png` | Poly Haven (Dimitrios Savva / Rico Cilliers) | CC0-1.0 | [polyhaven.com/a/rock_face_03](https://polyhaven.com/a/rock_face_03) |
@@ -65,11 +77,26 @@ Keepwright ships only procedural, self-made, MIT, CC0-1.0, CC-BY-4.0, or AI-gene
 | ao.png | `game/assets/textures/pbr/cc0_roof_slates_03/ao.png` | Poly Haven (Dimitrios Savva / Rico Cilliers) | CC0-1.0 | [polyhaven.com/a/roof_slates_03](https://polyhaven.com/a/roof_slates_03) |
 | normal.png | `game/assets/textures/pbr/cc0_roof_slates_03/normal.png` | Poly Haven (Dimitrios Savva / Rico Cilliers) | CC0-1.0 | [polyhaven.com/a/roof_slates_03](https://polyhaven.com/a/roof_slates_03) |
 | roughness.png | `game/assets/textures/pbr/cc0_roof_slates_03/roughness.png` | Poly Haven (Dimitrios Savva / Rico Cilliers) | CC0-1.0 | [polyhaven.com/a/roof_slates_03](https://polyhaven.com/a/roof_slates_03) |
+| albedo.png | `game/assets/textures/pbr/cc0_weathered_brown_planks/albedo.png` | Poly Haven | CC0-1.0 | [polyhaven.com/a/weathered_brown_planks](https://polyhaven.com/a/weathered_brown_planks) |
+| ao.png | `game/assets/textures/pbr/cc0_weathered_brown_planks/ao.png` | Poly Haven | CC0-1.0 | [polyhaven.com/a/weathered_brown_planks](https://polyhaven.com/a/weathered_brown_planks) |
+| height.png | `game/assets/textures/pbr/cc0_weathered_brown_planks/height.png` | Poly Haven | CC0-1.0 | [polyhaven.com/a/weathered_brown_planks](https://polyhaven.com/a/weathered_brown_planks) |
+| normal.png | `game/assets/textures/pbr/cc0_weathered_brown_planks/normal.png` | Poly Haven | CC0-1.0 | [polyhaven.com/a/weathered_brown_planks](https://polyhaven.com/a/weathered_brown_planks) |
+| roughness.png | `game/assets/textures/pbr/cc0_weathered_brown_planks/roughness.png` | Poly Haven | CC0-1.0 | [polyhaven.com/a/weathered_brown_planks](https://polyhaven.com/a/weathered_brown_planks) |
 | cliff_granite_albedo.png | `game/assets/textures/pbr/cliff_granite_albedo.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
+| cliff_granite_normal.png | `game/assets/textures/pbr/cliff_granite_normal.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
+| cliff_granite_roughness.png | `game/assets/textures/pbr/cliff_granite_roughness.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
 | granite_nordic_albedo.png | `game/assets/textures/pbr/granite_nordic_albedo.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
+| granite_nordic_normal.png | `game/assets/textures/pbr/granite_nordic_normal.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
+| granite_nordic_roughness.png | `game/assets/textures/pbr/granite_nordic_roughness.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
 | limestone_dressed_albedo.png | `game/assets/textures/pbr/limestone_dressed_albedo.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
+| limestone_dressed_normal.png | `game/assets/textures/pbr/limestone_dressed_normal.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
+| limestone_dressed_roughness.png | `game/assets/textures/pbr/limestone_dressed_roughness.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
 | sandstone_welsh_albedo.png | `game/assets/textures/pbr/sandstone_welsh_albedo.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
+| sandstone_welsh_normal.png | `game/assets/textures/pbr/sandstone_welsh_normal.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
+| sandstone_welsh_roughness.png | `game/assets/textures/pbr/sandstone_welsh_roughness.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
 | slate_roof_albedo.png | `game/assets/textures/pbr/slate_roof_albedo.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
+| slate_roof_normal.png | `game/assets/textures/pbr/slate_roof_normal.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
+| slate_roof_roughness.png | `game/assets/textures/pbr/slate_roof_roughness.png` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
 | sky_autumn_amber.exr | `game/assets/textures/sky_autumn_amber.exr` | Poly Haven (Greg Zaal / Jarod Guest) | CC0-1.0 | [polyhaven.com/a/kloppenheim_06_puresky](https://polyhaven.com/a/kloppenheim_06_puresky) |
 | sky_summer_golden.exr | `game/assets/textures/sky_summer_golden.exr` | Poly Haven (Greg Zaal / Sergej Majboroda / Jarod Guest) | CC0-1.0 | [polyhaven.com/a/sunflowers_puresky](https://polyhaven.com/a/sunflowers_puresky) |
 | sky_winter_nordic.exr | `game/assets/textures/sky_winter_nordic.exr` | Poly Haven (Greg Zaal / Jarod Guest) | CC0-1.0 | [polyhaven.com/a/evening_road_01_puresky](https://polyhaven.com/a/evening_road_01_puresky) |
@@ -99,7 +126,7 @@ Keepwright ships only procedural, self-made, MIT, CC0-1.0, CC-BY-4.0, or AI-gene
 
 | Licence | Shipped entries |
 | --- | ---: |
-| CC0-1.0 | 21 |
-| self-made | 43 |
+| CC0-1.0 | 36 |
+| self-made | 55 |
 
 Manifest schema version 1.

@@ -43,6 +43,7 @@ const SETTINGS_PANEL_SCRIPT := preload("res://scripts/settings_panel.gd")
 const COPLAY_NET_SCRIPT := preload("res://scripts/coplay_net.gd")
 const COPLAY_PANEL_SCRIPT := preload("res://scripts/coplay_panel.gd")
 const PROCEDURAL_TEXTURES := preload("res://scripts/procedural_textures.gd")
+const TEXTURE_LOADER := preload("res://scripts/texture_loader.gd")
 
 ## Preferred loopback port for the live MCP/JSON-RPC control server.
 const CONTROL_PORT := 17731
@@ -214,8 +215,10 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
-	if _camera != null and _sun != null:
-		_camera.call("update_shadow_splits", _sun)
+	if _sun != null:
+		# The per-site cascade rig is the single owner of the sun's shadow
+		# parameters (the old camera-reactive retune was overwritten here
+		# every frame anyway).
 		_enforce_shadow_rig()
 
 	if _camera_attributes != null and _camera != null:
@@ -281,15 +284,7 @@ func _process(delta: float) -> void:
 
 
 func _load_pbr_texture(res_path: String) -> Texture2D:
-	var abs_path := ProjectSettings.globalize_path(res_path)
-	if FileAccess.file_exists(abs_path):
-		var img := Image.load_from_file(abs_path)
-		if img != null and not img.is_empty():
-			img.generate_mipmaps()
-			return ImageTexture.create_from_image(img)
-	if ResourceLoader.exists(res_path):
-		return load(res_path) as Texture2D
-	return null
+	return TEXTURE_LOADER.texture(res_path)
 
 
 const MASONRY_SIMPLE_SHADER := preload("res://shaders/masonry_simple.gdshader")
@@ -620,15 +615,8 @@ func _configure_water(
 
 func _load_hdr_sky_texture(res_path: String) -> Texture2D:
 	if not _hdr_sky_textures.has(res_path):
-		var texture: Texture2D
-		var path := ProjectSettings.globalize_path(res_path)
-		if FileAccess.file_exists(path):
-			var image := Image.load_from_file(path)
-			if image != null and not image.is_empty():
-				texture = ImageTexture.create_from_image(image)
-		if texture == null and ResourceLoader.exists(res_path, "Texture2D"):
-			texture = ResourceLoader.load(res_path, "Texture2D") as Texture2D
-		_hdr_sky_textures[res_path] = texture
+		# Imported as BC6H (tools/apply_texture_import_presets.py).
+		_hdr_sky_textures[res_path] = TEXTURE_LOADER.texture(res_path)
 	return _hdr_sky_textures[res_path]
 
 
@@ -785,14 +773,9 @@ func _load_color_lut(res_path: String) -> ImageTexture3D:
 		return _color_luts[res_path]
 
 	const LUT_SIZE := 33
-	var strip: Image
-	if FileAccess.file_exists(res_path):
-		strip = Image.load_from_file(res_path)
-	elif ResourceLoader.exists(res_path, "Texture2D"):
-		# Exported projects can package the imported texture instead of the PNG.
-		var texture := load(res_path) as Texture2D
-		if texture != null:
-			strip = texture.get_image()
+	# LUT strips are imported lossless without mipmaps, so the imported
+	# texture's pixels are the exact authored strip (and work on export).
+	var strip := TEXTURE_LOADER.image(res_path)
 	if strip == null or strip.get_size() != Vector2i(LUT_SIZE * LUT_SIZE, LUT_SIZE):
 		push_warning("Missing or invalid color LUT strip: %s" % res_path)
 		return null
@@ -846,6 +829,11 @@ func _setup_sun() -> void:
 	# widening the cascade and losing depth precision.
 	_sun.directional_shadow_pancake_size = 25.0
 	_sun.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_AND_SKY
+	# Godot 4.8 directional contact shadows (project setting
+	# rendering/lights_and_shadows/contact_shadow/enabled). A little blur keeps
+	# grass and heath contact shading soft instead of pixel-hard.
+	_sun.shadow_contact_shadows_allow = true
+	_sun.shadow_contact_shadows_blur = 1.5
 	add_child(_sun)
 
 	# Adopt the photo-mode lighting rig at the default golden-hour time so the
