@@ -84,7 +84,7 @@ Each step follows the look-dev rule: capture locked shots before and after, chan
 ### Phase D: code health (incremental)
 - **D1** Move per-site look parameters out of `main.gd`/`environment_props.gd`/`castle_life.gd` branches into data (a per-site look profile next to `sites/`). **Done 2026-12-25** for the look (terrain, water, shadow rig, sun, fog, ambient); prop placement and heraldry stay in code (see log).
 - **D2** Shared `.gdshaderinc` for masonry and masonry_cutaway. **Done 2026-12-25** (see log).
-- **D3** Linux/Windows `export_presets.cfg` plus a CI-able export smoke test that loads every asset through `ResourceLoader`. **Done 2026-12-25.** The Linux release binary export is verified. The Windows binary export needs a Windows build of keep-gd (see log).
+- **D3** Linux/Windows `export_presets.cfg` plus a CI-able export smoke test that loads every asset through `ResourceLoader`. **Done 2026-12-25.** Linux and Windows release binary exports are verified; Windows is cross-compiled and run under Wine (see log).
 
 ### Phase E: assets
 - **E1** Boulders: add 3–4 more CC0 rock scans (Poly Haven), wider scale distribution, clustered (Poisson + cluster) placement instead of uniform scatter, fewer bright sprigs. **Done 2026-12-25** (see log).
@@ -254,6 +254,13 @@ C4 has reached diminishing returns. The remaining per-material costs at High are
 - **Driver:** `tools/export_smoke.py` runs import, the load-all test, and `--export-pack` for every preset. That validates presets, filters and resource conversion without export templates. Both PCKs build (75 MB).
 - **Export blocker fixed:** `environment_props.gd` parsed the tree, cliff and CC0 rock models at runtime with `GLTFDocument` from the source `.glb`/`.gltf`, behind a `FileAccess.file_exists("res://…")` guard. Exported PCKs contain only the imported scenes, so in a real build every tree, cliff and scanned boulder would have silently vanished. `_instantiate_model()` now loads the imported `PackedScene` through `ResourceLoader` and keeps the GLTFDocument parse only as the fresh-checkout fallback. Look-dev captures are unchanged: identical means, with per-pixel differences only from the animated grass.
 - **Not verified here:** full binary exports (`--export-release`), which need the 4.8 export templates. That includes whether the GDExtension library, referenced as `res://../core/target/release/libkeep_gd.so` outside the project folder, is copied next to the binary. (Fixed below: the library now lives in `res://bin/`.) Next step once templates are installed: export Linux release and run the binary headless for a few hundred frames.
+
+### 2026-12-25: Windows cross-compile of keep-gd
+
+- **Toolchain:** Arch's `rust` package ships no Windows standard library, so the Windows target comes from a user-local rustup: `~/.rustup`, toolchain 1.100.1 (the same compiler as the system Rust), `--profile minimal`, target `x86_64-pc-windows-gnu`. It was installed with `--no-modify-path`, so PATH and the system `rust` package are untouched. The linker is pacman's `mingw-w64-gcc`. `tools/versions.toml` now pins rust 1.100.1, which `build_core.py` reads for the toolchain.
+- **Build:** `python3 tools/build_core.py --windows [--release|--all]` cross-compiles into `core/target/cross/` (separate from the host build, so the two don't invalidate each other) and stages `game/bin/keep_gd.windows.{debug,release}.x86_64.dll`. The release DLL is 5.8 MB and imports only Windows system DLLs (UCRT, kernel32, ws2_32, bcrypt, advapi32, ntdll), so no mingw runtime DLLs need to ship.
+- **Verified:** `--export-release Windows` writes `keepwright.exe`, `keepwright.pck` and the DLL. Under Wine 11.23, launched from an unrelated directory, the exe loads godot-rust and builds Bohus (19,455 blocks), headless for 300 frames and windowed on Vulkan/RX 6600 for 600 frames. The only warning is Wine not reporting an SDR white level. That is a Wine/HDR query, not the game.
+- **Smoke:** `export_smoke.py --full` now runs the Windows binary under Wine as well when Wine is installed. It uses a prefix in `build/wineprefix` with Mono/Gecko disabled, because the install prompt otherwise hangs `wineboot`. Wine is not real Windows: a test on a Windows machine is still worth doing before shipping.
 
 ### 2026-12-25: Full binary export with the 4.8 templates
 

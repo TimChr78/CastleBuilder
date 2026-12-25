@@ -11,7 +11,7 @@ With `--full`, also run `--export-release` for every preset whose release
 GDExtension library is staged in game/bin/ (python3 tools/build_core.py
 --release), check the library was copied next to the binary, and run the
 host-platform binary headless for 300 frames from an unrelated working
-directory. Needs the Godot export templates for the pinned version.
+directory (on Linux the Windows binary too, under Wine, when installed). Needs the Godot export templates for the pinned version.
 Presets without a staged library are skipped with a note, not failed.
 
 Usage:  python3 tools/export_smoke.py [--godot godot] [--out build/export_smoke] [--full]
@@ -21,7 +21,9 @@ from __future__ import annotations
 import argparse
 import configparser
 import pathlib
+import os
 import platform
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -71,17 +73,25 @@ def full_export(godot: str, name: str, out_dir: pathlib.Path) -> None:
             sys.exit(f"[export_smoke] export release {name}: missing {path}")
     print(f"  {name}: {binary} + pck + {library} -> {target}")
     host = "windows" if platform.system().lower().startswith("win") else "linux"
+    cmd = [str(target / binary), "--headless", "--quit-after", "300"]
+    env = None
     if plat != host:
-        return
+        if not (plat == "windows" and shutil.which("wine")):
+            return
+        # Run the Windows build under Wine with a project-local prefix
+        # (build/wineprefix, gitignored); Mono/Gecko prompts would hang wineboot.
+        cmd = ["wine"] + cmd
+        env = dict(os.environ, WINEPREFIX=str(ROOT / "build" / "wineprefix"),
+                   WINEDLLOVERRIDES="mscoree,mshtml=", WINEDEBUG="-all")
     with tempfile.TemporaryDirectory() as elsewhere:
-        proc = subprocess.run([str(target / binary), "--headless", "--quit-after", "300"],
-                              cwd=elsewhere, capture_output=True, text=True, timeout=300)
+        proc = subprocess.run(cmd, cwd=elsewhere, env=env, capture_output=True, text=True, timeout=600)
     out = proc.stdout + proc.stderr
     errors = [l for l in out.splitlines() if "ERROR" in l]
     if proc.returncode != 0 or errors or "godot-rust" not in out or " built in " not in out:
         print(out[-4000:])
         sys.exit(f"[export_smoke] exported {name} binary did not run cleanly")
-    print(f"  {name}: binary ran 300 frames headless from {elsewhere}, keep-gd loaded, site built")
+    runner = " under Wine" if env else ""
+    print(f"  {name}: binary ran 300 frames headless{runner} from {elsewhere}, keep-gd loaded, site built")
 
 
 def preset_names() -> list[str]:

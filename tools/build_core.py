@@ -25,6 +25,17 @@ Usage:
     python3 tools/build_core.py --all          # both profiles
     python3 tools/build_core.py --stage-only   # stage whatever is built, no cargo
     python3 tools/build_core.py --check        # exit 1 unless the host debug lib is staged and current
+    python3 tools/build_core.py --windows --release   # cross-compile the Windows DLL from Linux
+
+Cross-compiling (`--windows` on a Linux host) targets x86_64-pc-windows-gnu
+with a user-local rustup (`~/.cargo/bin/rustup`, toolchain pinned by
+[rust] version in tools/versions.toml, plus the x86_64-pc-windows-gnu
+target) and the mingw-w64 linker (`x86_64-w64-mingw32-gcc`). It builds
+into core/target/cross/ so it doesn't invalidate the host build.
+One-time setup on Arch:
+    sudo pacman -S mingw-w64-gcc
+    rustup-init -y --no-modify-path --profile minimal --default-toolchain none
+    ~/.cargo/bin/rustup toolchain install <version> --profile minimal --target x86_64-pc-windows-gnu
 """
 
 from __future__ import annotations
@@ -36,10 +47,13 @@ import platform
 import shutil
 import subprocess
 import sys
+import tomllib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CORE = ROOT / "core"
 BIN = ROOT / "game" / "bin"
+CROSS_TARGET = "x86_64-pc-windows-gnu"
+CROSS_DIR = CORE / "target" / "cross"
 
 
 def host_platform() -> str:
@@ -54,7 +68,10 @@ def host_platform() -> str:
 def artifact(plat: str, profile: str) -> tuple[pathlib.Path, pathlib.Path]:
     """(cargo output, staged path) for one platform/profile."""
     if plat == "windows":
-        built = CORE / "target" / profile / "keep_gd.dll"
+        if host_platform() == "windows":
+            built = CORE / "target" / profile / "keep_gd.dll"
+        else:
+            built = CROSS_DIR / CROSS_TARGET / profile / "keep_gd.dll"
         staged = BIN / f"keep_gd.windows.{profile}.x86_64.dll"
     elif plat == "macos":
         built = CORE / "target" / profile / "libkeep_gd.dylib"
@@ -65,16 +82,33 @@ def artifact(plat: str, profile: str) -> tuple[pathlib.Path, pathlib.Path]:
     return built, staged
 
 
-def cargo_build(profile: str) -> None:
-    cmd = ["cargo", "build", "--manifest-path", str(CORE / "Cargo.toml"), "-p", "keep-gd"]
+def pinned_rust() -> str:
+    with open(ROOT / "tools" / "versions.toml", "rb") as f:
+        return tomllib.load(f)["rust"]["version"]
+
+
+def cross_cargo() -> list[str]:
+    cargo = pathlib.Path.home() / ".cargo" / "bin" / "cargo"
+    if not cargo.exists():
+        sys.exit("[build_core] --windows needs a user-local rustup (~/.cargo/bin/cargo); see --help")
+    if shutil.which("x86_64-w64-mingw32-gcc") is None:
+        sys.exit("[build_core] --windows needs the mingw-w64 linker (sudo pacman -S mingw-w64-gcc)")
+    return [str(cargo), f"+{pinned_rust()}"]
+
+
+def cargo_build(profile: str, cross: bool = False) -> None:
+    cargo = cross_cargo() if cross else ["cargo"]
+    cmd = cargo + ["build", "--manifest-path", str(CORE / "Cargo.toml"), "-p", "keep-gd"]
+    if cross:
+        cmd += ["--target", CROSS_TARGET, "--target-dir", str(CROSS_DIR)]
     if profile == "release":
         cmd.append("--release")
     print(f"[build_core] {' '.join(cmd)}", flush=True)
     subprocess.run(cmd, check=True)
 
 
-def stage(profile: str, copy: bool) -> bool:
-    built, staged = artifact(host_platform(), profile)
+def stage(profile: str, copy: bool, plat: str | None = None) -> bool:
+    built, staged = artifact(plat or host_platform(), profile)
     if not built.exists():
         print(f"[build_core] {profile}: {built.relative_to(ROOT)} not built, skipped")
         return False
@@ -112,20 +146,23 @@ def main() -> int:
     parser.add_argument("--stage-only", action="store_true", help="skip cargo, stage existing builds")
     parser.add_argument("--copy", action="store_true", help="copy instead of symlink (default on Windows)")
     parser.add_argument("--check", action="store_true", help="verify the host debug library is staged")
+    parser.add_argument("--windows", action="store_true", help="cross-compile and stage the Windows DLL (Linux host)")
     args = parser.parse_args()
 
     if args.check:
         return check()
     profiles = ["release"] if args.release else ["debug", "release"] if args.all else ["debug"]
     copy = args.copy or host_platform() == "windows"
+    cross = args.windows and host_platform() != "windows"
+    plat = "windows" if args.windows else None
     staged_any = False
     for profile in profiles:
         if not args.stage_only:
-            cargo_build(profile)
-        staged_any |= stage(profile, copy)
+            cargo_build(profile, cross)
+        staged_any |= stage(profile, copy, plat)
     if args.stage_only and not args.release and not args.all:
         # --stage-only with no profile flag: stage every profile that exists.
-        staged_any |= stage("release", copy)
+        staged_any |= stage("release", copy, plat)
     return 0 if staged_any else 1
 
 

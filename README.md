@@ -66,6 +66,7 @@ cargo test --manifest-path core/Cargo.toml
 # Build the GDExtension library (debug / release)
 python3 tools/build_core.py            # cargo build keep-gd (debug) and stage it in game/bin/
 python3 tools/build_core.py --release  # same for the release library used by exports
+python3 tools/build_core.py --windows --release  # cross-compile the Windows DLL from Linux
 
 # Build and launch the game
 godot --path game
