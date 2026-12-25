@@ -5,7 +5,9 @@ compatibility_minimum = "4.7"
 
 [libraries]
 
-linux.debug.x86_64 = "res://../core/target/debug/libkeep_gd.so"
-linux.release.x86_64 = "res://../core/target/release/libkeep_gd.so"
-windows.debug.x86_64 = "res://../core/target/debug/keep_gd.dll"
-windows.release.x86_64 = "res://../core/target/release/keep_gd.dll"
+; Staged into the project by `python3 tools/build_core.py` (gitignored), so the
+; library resolves inside res:// for the editor, headless runs and exports.
+linux.debug.x86_64 = "res://bin/libkeep_gd.linux.debug.x86_64.so"
+linux.release.x86_64 = "res://bin/libkeep_gd.linux.release.x86_64.so"
+windows.debug.x86_64 = "res://bin/keep_gd.windows.debug.x86_64.dll"
+windows.release.x86_64 = "res://bin/keep_gd.windows.release.x86_64.dll"

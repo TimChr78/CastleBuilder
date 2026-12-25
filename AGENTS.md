@@ -18,9 +18,12 @@ Read [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) before making architectural 
 # Rust workspace unit & integration tests
 cargo test --manifest-path core/Cargo.toml
 
-# Build GDExtension shared library (debug / release)
-cargo build --manifest-path core/Cargo.toml -p keep-gd
-cargo build --manifest-path core/Cargo.toml -p keep-gd --release
+# Build the GDExtension and stage it in game/bin/ (debug / release / both).
+# game/keep_gd.gdextension loads res://bin/..., so stage once after clone;
+# on Linux the staged files are symlinks, so later plain cargo builds are picked up.
+python3 tools/build_core.py
+python3 tools/build_core.py --release
+python3 tools/build_core.py --all
 
 # Check formatting and lints
 cargo fmt --manifest-path core/Cargo.toml --check

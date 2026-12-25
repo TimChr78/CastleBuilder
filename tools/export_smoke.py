@@ -53,6 +53,8 @@ def main() -> None:
     out_dir = pathlib.Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
 
+    # The GDExtension loads from game/bin/ (staged by tools/build_core.py).
+    run([sys.executable, str(ROOT / "tools" / "build_core.py"), "--check"], "gdextension staged")
     run([args.godot, "--headless", "--path", str(GAME), "--import"], "import")
     log = run([args.godot, "--headless", "--path", str(GAME), "--script", "res://tools/resource_smoke.gd"], "resource load")
     for line in log.splitlines():

@@ -64,8 +64,8 @@ CastleBuilder/
 cargo test --manifest-path core/Cargo.toml
 
 # Build the GDExtension library (debug / release)
-cargo build --manifest-path core/Cargo.toml -p keep-gd
-cargo build --manifest-path core/Cargo.toml -p keep-gd --release
+python3 tools/build_core.py            # cargo build keep-gd (debug) and stage it in game/bin/
+python3 tools/build_core.py --release  # same for the release library used by exports
 
 # Build and launch the game
 godot --path game
