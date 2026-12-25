@@ -6513,7 +6513,27 @@ func _finalize_tree_mesh(mesh: ArrayMesh, is_pine: bool) -> ArrayMesh:
 ## Load a Poly Haven CC0 photogrammetry rock GLTF at runtime, normalising it to
 ## a ~1 m unit radius so it drops into all boulder, rubble and wall-base cobble
 ## scatter layers with its baked 1K PBR diffuse/normal/ORM material intact.
+## Baked twin of a rock scan source: `<dir>/<scan>_baked.res`.
+func rock_baked_path(gltf_res_path: String) -> String:
+	return "%s/%s_baked.res" % [gltf_res_path.get_base_dir(), gltf_res_path.get_file().get_basename()]
+
+
+## Load a rock scan. Exports ship only the baked mesh (normalised, decimated
+## to ROCK_SCAN_MAX_TRIS, LOD chain, graded material referencing the imported
+## textures) written by `tools/bake_rock_scans.gd`; the full-resolution glTF
+## sources are excluded from export presets. Without a bake (fresh checkout,
+## source changed) the scan is rebuilt from the glTF at load.
 func _load_cc0_rock_mesh(gltf_res_path: String) -> ArrayMesh:
+	var baked := rock_baked_path(gltf_res_path)
+	if ResourceLoader.exists(baked):
+		var mesh := load(baked) as ArrayMesh
+		if mesh != null:
+			return mesh
+	return build_cc0_rock_mesh(gltf_res_path)
+
+
+## Normalise, decimate and LOD one rock scan from its glTF source.
+func build_cc0_rock_mesh(gltf_res_path: String) -> ArrayMesh:
 	var scene := _instantiate_model(gltf_res_path)
 	if scene == null:
 		return null

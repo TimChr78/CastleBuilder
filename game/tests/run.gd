@@ -2457,8 +2457,27 @@ func _check_rock_scans(failures: Array[String]) -> void:
 		var bounds := mesh.get_aabb()
 		if bounds.size.length() < 1.0 or bounds.size.length() > 3.5:
 			failures.append("Rock scan %d is not normalised to ~1 m radius (%s)." % [i, bounds.size])
+	# Exports ship only the baked twins; they must exist, reference the
+	# imported scan textures (not embed them) and match a fresh source build.
+	for i in range(paths.size()):
+		var baked: String = props.call("rock_baked_path", paths[i])
+		if not ResourceLoader.exists(baked):
+			failures.append("Rock scan %s has no baked mesh; run tools/bake_rock_scans.gd." % paths[i])
+			continue
+		var deps := ResourceLoader.get_dependencies(baked)
+		var tex_deps := 0
+		for dep in deps:
+			if str(dep).contains("/textures/"):
+				tex_deps += 1
+		if tex_deps < 3:
+			failures.append("Baked rock %s references %d scan textures, expected >= 3." % [baked, tex_deps])
+		var fresh: ArrayMesh = props.call("build_cc0_rock_mesh", paths[i])
+		var stored := load(baked) as ArrayMesh
+		if fresh == null or stored == null or fresh.get_faces().size() != stored.get_faces().size() \
+				or not fresh.get_aabb().is_equal_approx(stored.get_aabb()):
+			failures.append("Baked rock %s is stale; rerun tools/bake_rock_scans.gd." % baked)
 	props.free()
-	print("E1 rock scans OK: %d scans, <= %d tris each" % [meshes.size(), budget])
+	print("E1 rock scans OK: %d scans, <= %d tris each, baked twins in sync" % [meshes.size(), budget])
 
 
 ## E2: tree age classes span saplings to veterans with independent crown

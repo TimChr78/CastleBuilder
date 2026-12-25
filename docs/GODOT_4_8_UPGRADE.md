@@ -320,3 +320,15 @@ C4 has reached diminishing returns. The remaining per-material costs at High are
   - Export PCK 99.7 → 111.7 MB for the 2k rock maps.
   - About +16 MB of VRAM (4 maps at 4× the texels). No measurable GPU time change; the extra mip level only samples close up.
   - At 1440p the 1k map was under one texel per pixel only within ~10 m, so the gain is in close shoreline and courtyard views.
+
+### 2026-12-25: pre-decimated rock scans in exports
+
+- **Problem:** after E1 the export PCK carried each CC0 rock scan's full-resolution imported scene (12k–90k triangles, 9.3 MB in total) only to decimate it to ≤ 2,000 triangles at load.
+- **Bake:** `game/tools/bake_rock_scans.gd` runs the runtime pipeline (`build_cc0_rock_mesh()`: normalise, decimate, compact, LOD chain, graded material) and saves `<scan>_1k_baked.res` next to each source. These are 33–50 KB each, with 2–7 LODs, and the material references the imported scan textures rather than embedding them. `_load_cc0_rock_mesh()` loads the bake and falls back to building from the glTF when it is missing.
+- **Export:** both presets exclude `assets/models/rocks_cc0/*/*.gltf`. The sources stay in the repo for re-baking. PCK size 111.7 → 103.0 MB.
+- **Verified:**
+  - The exported PCK lists only the five `_baked.res` files.
+  - Run from an isolated directory with `--main-pack`, the game has no glTF sources and loads all five rocks from the bakes (Bohus: 145 boulders and 762 shore rocks, as before).
+  - Captures differ only in animated water, foliage and flags; the rock pixels are identical.
+- **Guard:** `_check_rock_scans` now requires each bake to exist, to reference ≥ 3 scan textures, and to match a fresh source build (triangle count and bounds). Changing `ROCK_SCAN_MAX_TRIS` without re-baking fails as "stale".
+- **Remaining size:** the scans' 15 × 1k BPTC textures (~21 MB with mips) are now the bulk of the rock cost. Halving the ARM (AO/roughness/metal) maps to 512 would save ~5 MB if needed.
