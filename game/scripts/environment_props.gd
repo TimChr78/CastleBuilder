@@ -5883,21 +5883,30 @@ func _load_tree_variants(
 		target.append(mesh)
 
 
-## Runtime GLB loader that works headlessly and on a fresh checkout before the
-## editor has populated `.godot/imported/`. Parses the file through
-## GLTFDocument, extracts the first tree MeshInstance3D's mesh, frees the
-## temporary scene, and returns the mesh resource (which outlives the scene).
-func _load_glb_mesh(res_path: String) -> Mesh:
-	if not FileAccess.file_exists(res_path):
+## Instantiate a glTF/GLB model as a temporary scene (caller frees it).
+## Prefers the imported PackedScene: exported builds pack only the imported
+## scene, never the source .glb, so parsing the raw file there finds nothing
+## and the trees, cliffs and rocks vanish. Falls back to parsing the source
+## with GLTFDocument on a fresh checkout that has not been imported yet.
+func _instantiate_model(res_path: String) -> Node:
+	if ResourceLoader.exists(res_path):
+		var packed := load(res_path) as PackedScene
+		if packed != null:
+			return packed.instantiate()
+	var abs_path := ProjectSettings.globalize_path(res_path)
+	if not FileAccess.file_exists(abs_path):
 		return null
 	var document := GLTFDocument.new()
 	var state := GLTFState.new()
-	var error := document.append_from_file(
-		ProjectSettings.globalize_path(res_path), state
-	)
-	if error != OK:
+	if document.append_from_file(abs_path, state) != OK:
 		return null
-	var scene := document.generate_scene(state)
+	return document.generate_scene(state)
+
+
+## Load a model and return its tree MeshInstance3D's mesh (with LODs); the
+## mesh resource outlives the temporary scene, which is freed.
+func _load_glb_mesh(res_path: String) -> Mesh:
+	var scene := _instantiate_model(res_path)
 	if scene == null:
 		return null
 	var mesh_instance := _find_tree_mesh_instance(scene)
@@ -6250,14 +6259,7 @@ func _finalize_tree_mesh(mesh: ArrayMesh, is_pine: bool) -> ArrayMesh:
 ## a ~1 m unit radius so it drops into all boulder, rubble and wall-base cobble
 ## scatter layers with its baked 1K PBR diffuse/normal/ORM material intact.
 func _load_cc0_rock_mesh(gltf_res_path: String) -> ArrayMesh:
-	var abs_path := ProjectSettings.globalize_path(gltf_res_path)
-	if not FileAccess.file_exists(abs_path):
-		return null
-	var doc := GLTFDocument.new()
-	var state := GLTFState.new()
-	if doc.append_from_file(abs_path, state) != OK:
-		return null
-	var scene := doc.generate_scene(state)
+	var scene := _instantiate_model(gltf_res_path)
 	if scene == null:
 		return null
 

@@ -84,7 +84,7 @@ Each step follows the look-dev rule: capture locked shots before and after, chan
 ### Phase D: code health (incremental)
 - **D1** Move per-site look parameters out of `main.gd`/`environment_props.gd`/`castle_life.gd` branches into data (a per-site look profile next to `sites/`).
 - **D2** Shared `.gdshaderinc` for masonry and masonry_cutaway. **Done 2026-12-25** (see log).
-- **D3** Linux/Windows `export_presets.cfg` plus a CI-able export smoke test that loads every asset through `ResourceLoader`.
+- **D3** Linux/Windows `export_presets.cfg` plus a CI-able export smoke test that loads every asset through `ResourceLoader`. **Done 2026-12-25**, except the full binary export, which needs templates (see log).
 
 ### Phase E: assets
 - **E1** Boulders: add 3–4 more CC0 rock scans (Poly Haven), wider scale distribution, clustered (Poisson + cluster) placement instead of uniform scatter, fewer bright sprigs.
@@ -246,3 +246,11 @@ C4 has reached diminishing returns. The remaining per-material costs at High are
   - Tests check that every `discard` sits inside the define, that both passes expose the hot-path uniforms, and that duplicated parameters survive the shader swap.
 - **Cut-height bug** (pre-existing): on Bohus the horizontal cut landed at 5.98 m, below the whole castle (wall foot at 13.2 m), so the dollhouse showed an empty plateau. Cause: `debug_hud.set_cutaway_range()` assigned `min_value`, and Godot re-snapped the slider value to the step grid and emitted `value_changed`, which overrode main's 18.7 m default. The HUD now blocks signals while re-ranging. The test suite gained a deferred in-tree phase for this check, because Range only emits inside a live tree; the test fails without the fix.
 - The normal view is unchanged (mean difference under 1/255).
+
+### 2026-12-25: D3 export presets and smoke test; GLBs load as imported scenes
+
+- **Export presets:** `game/export_presets.cfg` adds Linux and Windows x86_64 presets: BPTC/S3TC textures, `tools/*` and `tests/*` excluded, output under `build/` (gitignored). It was previously gitignored as a Godot 3 habit; Godot 4 keeps signing credentials in `.godot/export_credentials.cfg`, so the presets file is now tracked.
+- **Load-all test:** `game/tools/resource_smoke.gd` loads every scene, script, shader, include and imported asset (116 resources) through `ResourceLoader`. It fails on load errors, scripts that don't compile, shaders with uniforms that don't compile, and scenes that can't be instantiated. A planted broken script and broken shader were both caught.
+- **Driver:** `tools/export_smoke.py` runs import, the load-all test, and `--export-pack` for every preset. That validates presets, filters and resource conversion without export templates. Both PCKs build (75 MB).
+- **Export blocker fixed:** `environment_props.gd` parsed the tree, cliff and CC0 rock models at runtime with `GLTFDocument` from the source `.glb`/`.gltf`, behind a `FileAccess.file_exists("res://…")` guard. Exported PCKs contain only the imported scenes, so in a real build every tree, cliff and scanned boulder would have silently vanished. `_instantiate_model()` now loads the imported `PackedScene` through `ResourceLoader` and keeps the GLTFDocument parse only as the fresh-checkout fallback. Look-dev captures are unchanged: identical means, with per-pixel differences only from the animated grass.
+- **Not verified here:** full binary exports (`--export-release`), which need the 4.8 export templates. That includes whether the GDExtension library, referenced as `res://../core/target/release/libkeep_gd.so` outside the project folder, is copied next to the binary. Next step once templates are installed: export Linux release and run the binary headless for a few hundred frames.

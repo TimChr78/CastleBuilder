@@ -7,7 +7,6 @@
 game/.godot/
 game/.import/
 *.translation
-export_presets.cfg
 
 # Compiled GDExtension binaries
 game/bin/*.so
@@ -35,3 +34,6 @@ __pycache__/
 
 # Look-dev captured PNG runs & generated comparison HTML
 docs/lookdev/shots/
+
+# Export output
+/build/
