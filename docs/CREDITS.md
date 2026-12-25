@@ -11,9 +11,9 @@ Keepwright ships only procedural, self-made, MIT, CC0-1.0, CC-BY-4.0, or AI-gene
 | Asset | Path | Author | Licence | Source |
 | --- | --- | --- | --- | --- |
 | foliage_card.gdshader | `game/shaders/foliage_card.gdshader` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
-| masonry.gdshader | `game/shaders/masonry.gdshader` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
 | masonry_cutaway.gdshader | `game/shaders/masonry_cutaway.gdshader` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
 | masonry_simple.gdshader | `game/shaders/masonry_simple.gdshader` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
+| masonry_simple.gdshaderinc | `game/shaders/masonry_simple.gdshaderinc` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
 | terrain.gdshader | `game/shaders/terrain.gdshader` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
 | water.gdshader | `game/shaders/water.gdshader` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
 
@@ -39,6 +39,18 @@ Keepwright ships only procedural, self-made, MIT, CC0-1.0, CC-BY-4.0, or AI-gene
 
 | Asset | Path | Author | Licence | Source |
 | --- | --- | --- | --- | --- |
+| boulder_01_arm_1k.jpg | `game/assets/models/rocks_cc0/boulder_01/textures/boulder_01_arm_1k.jpg` | Poly Haven (Rico Cilliers) | CC0-1.0 | [polyhaven.com/a/boulder_01](https://polyhaven.com/a/boulder_01) |
+| boulder_01_diff_1k.jpg | `game/assets/models/rocks_cc0/boulder_01/textures/boulder_01_diff_1k.jpg` | Poly Haven (Rico Cilliers) | CC0-1.0 | [polyhaven.com/a/boulder_01](https://polyhaven.com/a/boulder_01) |
+| boulder_01_nor_gl_1k.jpg | `game/assets/models/rocks_cc0/boulder_01/textures/boulder_01_nor_gl_1k.jpg` | Poly Haven (Rico Cilliers) | CC0-1.0 | [polyhaven.com/a/boulder_01](https://polyhaven.com/a/boulder_01) |
+| namaqualand_boulder_04_arm_1k.jpg | `game/assets/models/rocks_cc0/namaqualand_boulder_04/textures/namaqualand_boulder_04_arm_1k.jpg` | Poly Haven (Jenelle van Heerden) | CC0-1.0 | [polyhaven.com/a/namaqualand_boulder_04](https://polyhaven.com/a/namaqualand_boulder_04) |
+| namaqualand_boulder_04_diff_1k.jpg | `game/assets/models/rocks_cc0/namaqualand_boulder_04/textures/namaqualand_boulder_04_diff_1k.jpg` | Poly Haven (Jenelle van Heerden) | CC0-1.0 | [polyhaven.com/a/namaqualand_boulder_04](https://polyhaven.com/a/namaqualand_boulder_04) |
+| namaqualand_boulder_04_nor_gl_1k.jpg | `game/assets/models/rocks_cc0/namaqualand_boulder_04/textures/namaqualand_boulder_04_nor_gl_1k.jpg` | Poly Haven (Jenelle van Heerden) | CC0-1.0 | [polyhaven.com/a/namaqualand_boulder_04](https://polyhaven.com/a/namaqualand_boulder_04) |
+| namaqualand_boulder_05_arm_1k.jpg | `game/assets/models/rocks_cc0/namaqualand_boulder_05/textures/namaqualand_boulder_05_arm_1k.jpg` | Poly Haven (Dario Barresi / Jenelle van Heerden) | CC0-1.0 | [polyhaven.com/a/namaqualand_boulder_05](https://polyhaven.com/a/namaqualand_boulder_05) |
+| namaqualand_boulder_05_diff_1k.jpg | `game/assets/models/rocks_cc0/namaqualand_boulder_05/textures/namaqualand_boulder_05_diff_1k.jpg` | Poly Haven (Dario Barresi / Jenelle van Heerden) | CC0-1.0 | [polyhaven.com/a/namaqualand_boulder_05](https://polyhaven.com/a/namaqualand_boulder_05) |
+| namaqualand_boulder_05_nor_gl_1k.jpg | `game/assets/models/rocks_cc0/namaqualand_boulder_05/textures/namaqualand_boulder_05_nor_gl_1k.jpg` | Poly Haven (Dario Barresi / Jenelle van Heerden) | CC0-1.0 | [polyhaven.com/a/namaqualand_boulder_05](https://polyhaven.com/a/namaqualand_boulder_05) |
+| rock_07_arm_1k.jpg | `game/assets/models/rocks_cc0/rock_07/textures/rock_07_arm_1k.jpg` | Poly Haven (Jenelle van Heerden) | CC0-1.0 | [polyhaven.com/a/rock_07](https://polyhaven.com/a/rock_07) |
+| rock_07_diff_1k.jpg | `game/assets/models/rocks_cc0/rock_07/textures/rock_07_diff_1k.jpg` | Poly Haven (Jenelle van Heerden) | CC0-1.0 | [polyhaven.com/a/rock_07](https://polyhaven.com/a/rock_07) |
+| rock_07_nor_gl_1k.jpg | `game/assets/models/rocks_cc0/rock_07/textures/rock_07_nor_gl_1k.jpg` | Poly Haven (Jenelle van Heerden) | CC0-1.0 | [polyhaven.com/a/rock_07](https://polyhaven.com/a/rock_07) |
 | rock_09_arm_1k.jpg | `game/assets/models/rocks_cc0/rock_09/textures/rock_09_arm_1k.jpg` | Poly Haven (Dimitrios Savva / Rico Cilliers) | CC0-1.0 | [polyhaven.com/a/rock_09](https://polyhaven.com/a/rock_09) |
 | rock_09_diff_1k.jpg | `game/assets/models/rocks_cc0/rock_09/textures/rock_09_diff_1k.jpg` | Poly Haven (Dimitrios Savva / Rico Cilliers) | CC0-1.0 | [polyhaven.com/a/rock_09](https://polyhaven.com/a/rock_09) |
 | rock_09_nor_gl_1k.jpg | `game/assets/models/rocks_cc0/rock_09/textures/rock_09_nor_gl_1k.jpg` | Poly Haven (Dimitrios Savva / Rico Cilliers) | CC0-1.0 | [polyhaven.com/a/rock_09](https://polyhaven.com/a/rock_09) |
@@ -110,6 +122,14 @@ Keepwright ships only procedural, self-made, MIT, CC0-1.0, CC-BY-4.0, or AI-gene
 | cliff_2.glb | `game/assets/models/cliffs/cliff_2.glb` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
 | cliff_3.glb | `game/assets/models/cliffs/cliff_3.glb` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
 | cliff_4.glb | `game/assets/models/cliffs/cliff_4.glb` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
+| boulder_01.bin | `game/assets/models/rocks_cc0/boulder_01/boulder_01.bin` | Poly Haven (Rico Cilliers) | CC0-1.0 | [polyhaven.com/a/boulder_01](https://polyhaven.com/a/boulder_01) |
+| boulder_01_1k.gltf | `game/assets/models/rocks_cc0/boulder_01/boulder_01_1k.gltf` | Poly Haven (Rico Cilliers) | CC0-1.0 | [polyhaven.com/a/boulder_01](https://polyhaven.com/a/boulder_01) |
+| namaqualand_boulder_04.bin | `game/assets/models/rocks_cc0/namaqualand_boulder_04/namaqualand_boulder_04.bin` | Poly Haven (Jenelle van Heerden) | CC0-1.0 | [polyhaven.com/a/namaqualand_boulder_04](https://polyhaven.com/a/namaqualand_boulder_04) |
+| namaqualand_boulder_04_1k.gltf | `game/assets/models/rocks_cc0/namaqualand_boulder_04/namaqualand_boulder_04_1k.gltf` | Poly Haven (Jenelle van Heerden) | CC0-1.0 | [polyhaven.com/a/namaqualand_boulder_04](https://polyhaven.com/a/namaqualand_boulder_04) |
+| namaqualand_boulder_05.bin | `game/assets/models/rocks_cc0/namaqualand_boulder_05/namaqualand_boulder_05.bin` | Poly Haven (Dario Barresi / Jenelle van Heerden) | CC0-1.0 | [polyhaven.com/a/namaqualand_boulder_05](https://polyhaven.com/a/namaqualand_boulder_05) |
+| namaqualand_boulder_05_1k.gltf | `game/assets/models/rocks_cc0/namaqualand_boulder_05/namaqualand_boulder_05_1k.gltf` | Poly Haven (Dario Barresi / Jenelle van Heerden) | CC0-1.0 | [polyhaven.com/a/namaqualand_boulder_05](https://polyhaven.com/a/namaqualand_boulder_05) |
+| rock_07.bin | `game/assets/models/rocks_cc0/rock_07/rock_07.bin` | Poly Haven (Jenelle van Heerden) | CC0-1.0 | [polyhaven.com/a/rock_07](https://polyhaven.com/a/rock_07) |
+| rock_07_1k.gltf | `game/assets/models/rocks_cc0/rock_07/rock_07_1k.gltf` | Poly Haven (Jenelle van Heerden) | CC0-1.0 | [polyhaven.com/a/rock_07](https://polyhaven.com/a/rock_07) |
 | rock_09.bin | `game/assets/models/rocks_cc0/rock_09/rock_09.bin` | Poly Haven (Dimitrios Savva / Rico Cilliers) | CC0-1.0 | [polyhaven.com/a/rock_09](https://polyhaven.com/a/rock_09) |
 | rock_09_1k.gltf | `game/assets/models/rocks_cc0/rock_09/rock_09_1k.gltf` | Poly Haven (Dimitrios Savva / Rico Cilliers) | CC0-1.0 | [polyhaven.com/a/rock_09](https://polyhaven.com/a/rock_09) |
 | birch_0.glb | `game/assets/models/trees/birch_0.glb` | TimChr78 | self-made | [github.com/TimChr78/CastleBuilder](https://github.com/TimChr78/CastleBuilder) |
@@ -126,7 +146,7 @@ Keepwright ships only procedural, self-made, MIT, CC0-1.0, CC-BY-4.0, or AI-gene
 
 | Licence | Shipped entries |
 | --- | ---: |
-| CC0-1.0 | 36 |
+| CC0-1.0 | 56 |
 | self-made | 55 |
 
 Manifest schema version 1.

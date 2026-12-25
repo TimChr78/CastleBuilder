@@ -8,7 +8,7 @@ extends SceneTree
 ## "GrassChunk_12" and "GrassChunk_13" are costed together.
 ##
 ## Usage:
-##   godot --path game --resolution 1280x720 --script res://tools/render_profile.gd -- [--shot close|overview] [--top 25] [--quality ultra] [--only StandardMaterial3D]
+##   godot --path game --resolution 1280x720 --script res://tools/render_profile.gd -- [--shot close|overview] [--top 25] [--quality ultra] [--only StandardMaterial3D] [--prefix Boulders,BohusShoreline]
 
 const SHOTS := {
 	"overview": {"eye": Vector3(68.0, 56.0, 74.0), "target": Vector3(0.0, 21.0, 2.0), "fov": 45.0},
@@ -124,6 +124,46 @@ func _measure() -> Vector2i:
 	)
 
 
+var _prefixes := PackedStringArray()
+
+
+## Cost of every visible GeometryInstance3D whose name starts with one of
+## `prefixes`, hidden together: interleaved shown/hidden rounds, median delta.
+func _prefix_cost(main: Node, prefixes: PackedStringArray) -> void:
+	var nodes: Array = []
+	var stack: Array[Node] = [main]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		if n is GeometryInstance3D and (n as GeometryInstance3D).visible:
+			for prefix in prefixes:
+				if String(n.name).begins_with(prefix):
+					nodes.append(n)
+					break
+		for child in n.get_children():
+			stack.append(child)
+	var deltas: Array = []
+	var shown_ms: Array = []
+	var counts := Vector2i.ZERO
+	for _round in range(7):
+		var shown := await _gpu_ms(30)
+		var with := await _measure()
+		for n in nodes:
+			n.visible = false
+		var hidden := await _gpu_ms(30)
+		var without := await _measure()
+		for n in nodes:
+			n.visible = true
+		deltas.append(shown - hidden)
+		shown_ms.append(shown)
+		counts = with - without
+	deltas.sort()
+	shown_ms.sort()
+	print("render_profile: prefix %s: %d nodes, %d draws, %.2fM prims, GPU %.2f ms of %.2f ms" % [
+		",".join(prefixes), nodes.size(), counts.x, counts.y / 1.0e6,
+		deltas[deltas.size() / 2], shown_ms[shown_ms.size() / 2],
+	])
+
+
 func _run() -> void:
 	var shot_name := "overview"
 	var top := 25
@@ -138,6 +178,8 @@ func _run() -> void:
 			quality = args[i + 1]
 		elif args[i] == "--only" and i + 1 < args.size():
 			_only = args[i + 1]
+		elif args[i] == "--prefix" and i + 1 < args.size():
+			_prefixes = args[i + 1].split(",", false)
 
 	# Frame times are meaningless under vsync (they quantise to the refresh).
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
@@ -161,6 +203,10 @@ func _run() -> void:
 
 	_vp_rid = root.get_viewport().get_viewport_rid()
 	RenderingServer.viewport_set_measure_render_time(_vp_rid, true)
+	if not _prefixes.is_empty():
+		await _prefix_cost(main, _prefixes)
+		quit(0)
+		return
 	var base := await _measure()
 	var base_gpu := await _gpu_ms(60)
 	var win := DisplayServer.window_get_size()

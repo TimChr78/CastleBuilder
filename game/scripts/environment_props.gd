@@ -166,6 +166,28 @@ const CLIFF_MODEL_PATHS: Array[String] = [
 	"res://assets/models/cliffs/cliff_4.glb",
 ]
 
+# Poly Haven CC0 photogrammetry rock scans (E1). Index 0 (rock_09) also feeds
+# the wall-base cobbles. Each scan is normalised to a ~1 m radius and decimated
+# to ROCK_SCAN_MAX_TRIS before LODs are generated.
+const ROCK_SCAN_PATHS: Array[String] = [
+	"res://assets/models/rocks_cc0/rock_09/rock_09_1k.gltf",
+	"res://assets/models/rocks_cc0/namaqualand_boulder_05/namaqualand_boulder_05_1k.gltf",
+	"res://assets/models/rocks_cc0/namaqualand_boulder_04/namaqualand_boulder_04_1k.gltf",
+	"res://assets/models/rocks_cc0/boulder_01/boulder_01_1k.gltf",
+	"res://assets/models/rocks_cc0/rock_07/rock_07_1k.gltf",
+]
+# Per-scan linear albedo multiplier that maps each diffuse map's mean colour
+# onto rock_09's, so all scans grade to the same charcoal granite. Measured
+# from the 1k diffuse maps (mean linear RGB, rock_09 / scan).
+const ROCK_SCAN_ALBEDO_FACTORS: Array[Vector3] = [
+	Vector3(1.0, 1.0, 1.0),
+	Vector3(0.224, 0.190, 0.157),
+	Vector3(0.458, 0.508, 0.492),
+	Vector3(0.493, 0.443, 0.332),
+	Vector3(0.456, 0.418, 0.332),
+]
+const ROCK_SCAN_MAX_TRIS := 2000
+
 # Imported Blender branching tree variants (real-world authored height). Each
 # species ships three deterministic silhouettes that are scattered evenly.
 const PINE_TREE_PATHS: Array[String] = [
@@ -237,6 +259,11 @@ var _birch_bark_mat: StandardMaterial3D
 var _broadleaf_bark_mat: StandardMaterial3D
 var _boulder_mesh: ArrayMesh
 var _cc0_rock_material: StandardMaterial3D
+## All loaded rock scans (E1) and their graded scan materials, same order as
+## ROCK_SCAN_PATHS minus any that failed to load. _boulder_mesh is entry 0.
+var _rock_scan_meshes: Array[ArrayMesh] = []
+var _rock_scan_materials: Array[StandardMaterial3D] = []
+var _rock_scan_factors: Array[Vector3] = []
 var _tuft_mesh: ArrayMesh
 var _grass_clump_mesh: ArrayMesh
 var _grass_blade_mesh: ArrayMesh
@@ -967,9 +994,8 @@ func _scatter_boulders(
 	var target := _boulder_target(site_id)
 	var bohus := site_id == "bohus_bagaholmen"
 	var coastal := site_id == "coastal_headland"
-	var boulder_mat: Material = _cc0_rock_material if _cc0_rock_material != null else _make_material()
-	var mmi := _create_layer("Boulders", _boulder_mesh, boulder_mat, target, true)
-	var mm := mmi.multimesh
+	# E1: every CC0 scan, each with its own graded photogrammetry material.
+	var rocks := _create_rock_set("Boulders", null, target, true)
 	var placed := 0
 	for _i in range(target * 40):
 		if placed >= target:
@@ -1023,43 +1049,22 @@ func _scatter_boulders(
 		# than dusting every slope evenly.
 		if rocky_shore and rng.randf() > _clump_density(spot, site_id, 3.1):
 			continue
-		var scale := rng.randf_range(0.55, 1.45)
+		# Power-law sizes: mostly modest rocks with the odd big erratic.
+		var scale := _rock_size(rng, 0.65, 2.6, 1.6)
 		if rocky_shore:
 			# Keep shoreline rocks bedded: oversized chips read as a pasted
-			# boulder stack on the Bohus shore. The Bohus branch below restores
-			# real mass deliberately, on far fewer rocks.
+			# boulder stack on the shore.
 			scale *= rng.randf_range(0.78, 1.00)
-		# Non-uniform scale gives each faceted rock its own granite silhouette.
-		var x_scale := scale * rng.randf_range(0.78, 1.30)
-		var y_scale := scale * rng.randf_range(0.60, 1.05)
-		var z_scale := scale * rng.randf_range(0.78, 1.30)
+		var bed := Vector2(0.26, 0.40)
 		if bohus:
-			# Phase 32B: the surviving Bagaholmen outcrops are 1.45-1.95x larger
-			# in XZ and 1.55x+ taller in Y, so they read as massive craggy
-			# Nordic granite bedrock shoulders with genuine vertical relief —
-			# never flat lily-pad plates on the foreshore.
-			x_scale *= rng.randf_range(1.45, 1.95)
-			z_scale *= rng.randf_range(1.45, 1.95)
-			y_scale *= rng.randf_range(1.55, 1.85)
-		var sink := y_scale * rng.randf_range(0.58, 0.80)
-		if bohus:
-			# Bed each outcrop 42% of its own height into the crag slope plus a
-			# touch of jitter: it grows out of the island bedrock instead of
-			# resting on the turf.
-			sink = y_scale * rng.randf_range(0.40, 0.46) + 0.12
+			# Phase 32B: the surviving Bagaholmen outcrops are massive craggy
+			# granite shoulders that grow out of the bedrock, never flat plates.
+			scale *= rng.randf_range(1.45, 1.85)
+			bed = Vector2(0.22, 0.30)
 		elif coastal:
-			# Coastal rocks vary 0.7-1.8x in mass and sit deeper, so the
-			# sea-washed edge breaks into boulders of genuinely different size.
-			var coast_vary := rng.randf_range(0.70, 1.80)
-			x_scale *= coast_vary
-			z_scale *= coast_vary
-			y_scale *= coast_vary * rng.randf_range(0.85, 1.12)
-			sink = y_scale * rng.randf_range(0.52, 0.70) + 0.10
-		var basis := Basis(Vector3.UP, rng.randf_range(0.0, TAU))
-		basis = basis * Basis(Vector3.RIGHT, rng.randf_range(-0.35, 0.35))
-		basis = basis * Basis(Vector3.FORWARD, rng.randf_range(-0.35, 0.35))
-		basis = basis.scaled(Vector3(x_scale, y_scale, z_scale))
-		mm.set_instance_transform(placed, Transform3D(basis, spot - Vector3(0.0, sink, 0.0)))
+			# Sea-washed rocks vary in mass and sit deeper.
+			scale *= rng.randf_range(0.70, 1.80)
+			bed = Vector2(0.30, 0.42)
 		var tint := Color(
 			rng.randf_range(0.82, 1.08),
 			rng.randf_range(0.82, 1.08),
@@ -1085,9 +1090,14 @@ func _scatter_boulders(
 		# pale pink-white granite tint that read as beach pebbles on turf.
 		if coastal:
 			tint = Color(tint.r * 0.70, tint.g * 0.73, tint.b * 0.76)
-		mm.set_instance_color(placed, tint)
-		placed += 1
-	mm.visible_instance_count = placed
+		# Shore rocks gather a couple of smaller satellites; inland rocks
+		# occasionally get one, so they read as small groups, not a grid.
+		var satellites := rng.randi_range(0, 2) if rocky_shore else (1 if rng.randf() < 0.3 else 0)
+		placed += _place_rock_cluster(
+			rocks, spot, normal, scale, mini(satellites, target - placed - 1), bed, tint, rng,
+			zones, water_level + 0.1
+		)
+	rocks.finish()
 	_counts["boulders"] = placed
 
 
@@ -2351,6 +2361,19 @@ func _apply_season_tints() -> void:
 		# seasons (without letting summer's white season tint reset it to brown).
 		cobble_tint = Vector3(cliff.x * 0.24, cliff.y * 0.28, cliff.z * 0.33)
 	_apply_material_season(_base_cobble_material, cobble_tint, cliff_snow * 0.85, warmth)
+	# E1: every rock scan takes the same grade, then its own albedo factor so
+	# the brighter Namaqualand and boulder_01 maps land on rock_09's granite.
+	var scan_tint := Vector3(cliff.x * 0.24, cliff.y * 0.28, cliff.z * 0.33)
+	for i in range(_rock_scan_materials.size()):
+		var scan_material := _rock_scan_materials[i]
+		if scan_material == null or (scan_material == _base_cobble_material and i == 0):
+			continue
+		_apply_material_season(scan_material, scan_tint, cliff_snow * 0.85, warmth)
+		var linear := scan_material.albedo_color.srgb_to_linear()
+		var factor := _rock_scan_factors[i]
+		scan_material.albedo_color = Color(
+			linear.r * factor.x, linear.g * factor.y, linear.b * factor.z
+		).linear_to_srgb()
 
 
 func _apply_tree_season(
@@ -2541,6 +2564,132 @@ func _create_tree_layers(
 			)
 		)
 	return layers
+
+
+## E1: one MultiMesh layer per rock scan, so every silhouette appears and
+## each keeps its own LOD chain. `put()` picks a random scan and falls through
+## to the next one when that layer is full.
+class RockSet:
+	var layers: Array[MultiMeshInstance3D] = []
+	var counters := PackedInt32Array()
+	## Per-variant mesh bottom (AABB min y) and height, in mesh units. The
+	## scans are normalised by their longest axis, so a flat slab is far
+	## shallower than a round boulder and needs its own bedding depth.
+	var bottoms := PackedFloat32Array()
+	var heights := PackedFloat32Array()
+
+	## Place one rock standing on `ground` with `bed` (0..1) of its height buried.
+	func put(
+		basis: Basis, y_scale: float, ground: Vector3, bed: float, color: Color,
+		rng: RandomNumberGenerator
+	) -> bool:
+		if layers.is_empty():
+			return false
+		var start := rng.randi_range(0, layers.size() - 1)
+		for step in range(layers.size()):
+			var i := (start + step) % layers.size()
+			var mm := layers[i].multimesh
+			if counters[i] < mm.instance_count:
+				var lift := (-bottoms[i] - bed * heights[i]) * y_scale
+				mm.set_instance_transform(counters[i], Transform3D(basis, ground + Vector3(0.0, lift, 0.0)))
+				if mm.use_colors:
+					mm.set_instance_color(counters[i], color)
+				counters[i] += 1
+				return true
+		return false
+
+	func count() -> int:
+		var total := 0
+		for c in counters:
+			total += c
+		return total
+
+	func finish() -> void:
+		for i in range(layers.size()):
+			layers[i].multimesh.visible_instance_count = counters[i]
+
+
+## Build a RockSet named `<base_name>_<variant>`. A null `material` keeps each
+## scan's graded photogrammetry material; otherwise it overrides all of them
+## (the triplanar cliff material on Bohus). Falls back to `_boulder_mesh`.
+func _create_rock_set(
+	base_name: String, material: Material, capacity: int, cast_shadow: bool
+) -> RockSet:
+	var rocks := RockSet.new()
+	var meshes: Array[ArrayMesh] = _rock_scan_meshes
+	if meshes.is_empty():
+		meshes = [_boulder_mesh]
+	var per_variant := int(ceil(float(capacity) / float(meshes.size())))
+	for i in range(meshes.size()):
+		var layer_material: Material = material
+		if layer_material == null:
+			layer_material = (
+				_rock_scan_materials[i] if i < _rock_scan_materials.size() else _make_material()
+			)
+		rocks.layers.append(
+			_create_layer("%s_%d" % [base_name, i], meshes[i], layer_material, per_variant, cast_shadow)
+		)
+		rocks.counters.append(0)
+		var bounds := meshes[i].get_aabb()
+		rocks.bottoms.append(bounds.position.y)
+		rocks.heights.append(bounds.size.y)
+	return rocks
+
+
+## Truncated power-law (Pareto) size between `lo` and `hi`: many small rocks,
+## a few big ones. `alpha` ~1.5 matches natural boulder fields.
+func _rock_size(rng: RandomNumberGenerator, lo: float, hi: float, alpha: float = 1.5) -> float:
+	var ratio := pow(lo / hi, alpha)
+	var u := rng.randf()
+	return lo / pow(1.0 - u * (1.0 - ratio), 1.0 / alpha)
+
+
+## One natural rock cluster: an anchor rock plus `satellites` smaller ones
+## bedded around it, following the local slope. `sink` is the range of the
+## fraction of each rock's height buried. Returns how many rocks were placed.
+func _place_rock_cluster(
+	rocks: RockSet,
+	centre: Vector3,
+	normal: Vector3,
+	anchor: float,
+	satellites: int,
+	sink: Vector2,
+	tint: Color,
+	rng: RandomNumberGenerator,
+	zones: Array = [],
+	min_y: float = -INF,
+	small_rocks: RockSet = null,
+	small_below: float = 0.0
+) -> int:
+	var placed := 0
+	for k in range(satellites + 1):
+		var size := anchor
+		var pos := centre
+		if k > 0:
+			size = anchor * rng.randf_range(0.28, 0.62)
+			var off := Vector2.from_angle(rng.randf_range(0.0, TAU)) * anchor * rng.randf_range(0.85, 1.9)
+			var rise := -(normal.x * off.x + normal.z * off.y) / maxf(normal.y, 0.25)
+			pos = centre + Vector3(off.x, clampf(rise, -1.8, 1.8), off.y)
+			if pos.y < min_y:
+				continue
+			if not zones.is_empty() and _is_excluded(Vector2(pos.x, pos.z), zones):
+				continue
+		var y_scale := size * rng.randf_range(0.62, 1.0)
+		var basis := Basis(Vector3.UP, rng.randf_range(0.0, TAU))
+		basis = basis * Basis(Vector3.RIGHT, rng.randf_range(-0.30, 0.30))
+		basis = basis * Basis(Vector3.FORWARD, rng.randf_range(-0.30, 0.30))
+		basis = basis.scaled(Vector3(
+			size * rng.randf_range(0.82, 1.22), y_scale, size * rng.randf_range(0.82, 1.22)
+		))
+		var jitter := rng.randf_range(0.90, 1.10)
+		var color := Color(tint.r * jitter, tint.g * jitter, tint.b * jitter)
+		# Rocks under `small_below` go to the non-shadow-casting set: contact
+		# shadows and SSAO ground them, and the 4-cascade shadow map is the
+		# expensive part of a big rock field.
+		var target_set := small_rocks if small_rocks != null and size < small_below else rocks
+		if target_set.put(basis, y_scale, pos, rng.randf_range(sink.x, sink.y), color, rng):
+			placed += 1
+	return placed
 
 
 ## Commit the per-layer visible counts after an even variant scatter.
@@ -3826,23 +3975,25 @@ func _scatter_bohus_heath(
 ) -> void:
 	if verts.is_empty() or normals.size() != verts.size():
 		return
-	var shrub_target := 2500
+	# E1: 2500 -> 1700 heath cushions. The evenly sprinkled bright sprigs
+	# read as confetti between the shore rocks.
+	var shrub_target := 1700
 	var tuft_target := 5800
-	var shore_boulder_target := 980
+	# E1: ~600 scanned rocks in noise-masked clusters (anchor + satellites)
+	# replace the 980 faceted spheres that carpeted the shore evenly.
+	var shore_boulder_target := 760
 	var shrub_mm := _create_layer(
 		"BohusHeath", _shrub_mesh, null, shrub_target, false
 	).multimesh
 	var tuft_mm := _create_layer(
 		"BohusHeathTufts", _tuft_mesh, _make_tuft_material(), tuft_target, false
 	).multimesh
+	# The scans take the triplanar cliff material so they share the slabs'
+	# moss caps, wet waterline and winter snow.
 	var rock_mat: Material = _cliff_season_material if _cliff_season_material != null else _make_material()
-	var rock_mesh := _build_boulder_mesh()
-	var cobble_mm := _create_layer(
-		"BohusCreviceRubble", rock_mesh, rock_mat, 640, false
-	).multimesh
-	var shore_mm := _create_layer(
-		"BohusShorelineBoulders", rock_mesh, rock_mat, shore_boulder_target, true
-	).multimesh
+	var rubble := _create_rock_set("BohusCreviceRubble", rock_mat, 640, false)
+	var shore := _create_rock_set("BohusShorelineBoulders", rock_mat, 300, true)
+	var shore_small := _create_rock_set("BohusShorelineStones", rock_mat, shore_boulder_target, false)
 	var cobble_placed := 0
 	var shrub_placed := 0
 	var tuft_placed := 0
@@ -3866,8 +4017,12 @@ func _scatter_bohus_heath(
 			continue
 		candidates.append(i)
 
-	# Continuous ring of dark mossy shoreline & lower cliff-skirt boulders
-	# anchoring the island crag (including steep western overhangs) into the river.
+	# Shoreline and lower cliff-skirt boulders anchoring the crag into the
+	# river. A low-frequency mask gathers them into rock fields with bare
+	# wet shore between; each field is an anchor boulder with smaller
+	# satellites, sizes drawn from a power law (many small, few massive).
+	var shore_seed := _site_seed("bohus_bagaholmen") + 311
+	var granite := Color(GRANITE_MID.r, GRANITE_MID.g, GRANITE_MID.b)
 	while not shore_candidates.is_empty() and shore_placed < shore_boulder_target:
 		var spick := rng.randi_range(0, shore_candidates.size() - 1)
 		var sidx := shore_candidates[spick]
@@ -3880,28 +4035,17 @@ func _scatter_bohus_heath(
 			continue
 		if _is_excluded_margin(splanar, zones, 0.8):
 			continue
-		var cluster := rng.randi_range(2, 3)
-		for _ci in range(cluster):
-			if shore_placed >= shore_boulder_target:
-				break
-			var off := Vector2.from_angle(rng.randf_range(0.0, TAU)) * rng.randf_range(0.0, 2.25)
-			var rise := -(sn.x * off.x + sn.z * off.y) / maxf(sn.y, 0.25)
-			var bpos := sv + Vector3(off.x, clampf(rise, -1.6, 1.6), off.y)
-			if bpos.y < water_level - 0.35 or bpos.y > water_level + 9.0:
-				continue
-			var bx := rng.randf_range(1.20, 3.05)
-			var by := rng.randf_range(0.85, 2.05)
-			var bz := rng.randf_range(1.20, 3.05)
-			var bbasis := Basis(Vector3.UP, rng.randf_range(0.0, TAU))
-			bbasis = bbasis * Basis(Vector3.RIGHT, rng.randf_range(-0.28, 0.28))
-			bbasis = bbasis * Basis(Vector3.FORWARD, rng.randf_range(-0.28, 0.28))
-			bbasis = bbasis.scaled(Vector3(bx, by, bz))
-			var bsink := by * rng.randf_range(0.40, 0.56)
-			shore_mm.set_instance_transform(
-				shore_placed, Transform3D(bbasis, bpos - Vector3(0.0, bsink, 0.0))
-			)
-			shore_mm.set_instance_color(shore_placed, Color(1.0, 1.0, 1.0))
-			shore_placed += 1
+		var field := _value_noise(splanar.x * 0.055, splanar.y * 0.055, shore_seed)
+		var in_field := field > 0.36
+		# Outside the fields only an occasional lone rock survives.
+		if not in_field and rng.randf() > 0.16:
+			continue
+		var anchor := _rock_size(rng, 2.0, 6.0, 1.3) if in_field else _rock_size(rng, 1.3, 2.8, 1.8)
+		var satellites := rng.randi_range(2, 4) if in_field else rng.randi_range(0, 1)
+		shore_placed += _place_rock_cluster(
+			shore, sv, sn, anchor, satellites, Vector2(0.18, 0.32), granite, rng,
+			zones, water_level - 0.35, shore_small, 2.2
+		)
 
 	# Dense sunlit mossy heather & wild-grass carpet across the crag slopes,
 	# jittered off the terrain vertex grid so lower slopes read as lush living
@@ -3918,7 +4062,7 @@ func _scatter_bohus_heath(
 		var drift := _value_noise(planar.x * 0.20, planar.y * 0.20, seed_value)
 		var crag := normal.y < 0.74
 		var low_shore := ground.y < water_level + 14.0
-		var threshold := rng.randf_range(0.24, 0.54) - (0.28 if crag else 0.0) - (0.26 if low_shore else 0.0)
+		var threshold := rng.randf_range(0.30, 0.60) - (0.24 if crag else 0.0) - (0.22 if low_shore else 0.0)
 		if drift < threshold:
 			continue
 		if _distance_squared_to_segment(planar, path_a, path_b) < 1.6 * 1.6:
@@ -3947,24 +4091,29 @@ func _scatter_bohus_heath(
 			shrub_mm.set_instance_transform(
 				shrub_placed, Transform3D(basis, cpos - up_dir * 0.14)
 			)
-			# _shrub_mesh already bakes deep green SHRUB_LEAF vertex colors, so
-			# keep instance tints bright (0.78..1.15) for sunlit coastal olive,
-			# golden moss and warm heather-rose blooms instead of crushing black.
+			# _shrub_mesh already bakes deep green SHRUB_LEAF vertex colors.
+			# E1: muted olive, dry moss and heather-rose instead of the bright
+			# saturated green that read as sprigs sprinkled over the crag.
 			var tint: Color
-			if rng.randf() < 0.18 and low_shore:
-				tint = Color(1.16, 0.72, 0.80)
+			if rng.randf() < 0.22 and low_shore:
+				tint = Color(0.98, 0.66, 0.72)
 			elif crag or low_shore:
-				tint = Color(0.76, 0.90, 0.56).lerp(Color(1.06, 1.02, 0.62), rng.randf())
+				tint = Color(0.70, 0.76, 0.52).lerp(Color(0.94, 0.86, 0.58), rng.randf())
 			else:
-				tint = Color(0.80, 0.92, 0.60)
+				tint = Color(0.72, 0.80, 0.56)
 			shrub_mm.set_instance_color(shrub_placed, tint * rng.randf_range(0.84, 1.08))
 			shrub_placed += 1
 
-		if crag and cobble_placed < cobble_mm.instance_count:
+		if crag:
 			var downhill := Vector2(normal.x, normal.z).normalized() * rng.randf_range(0.38, 0.95)
 			var drop := -Vector2(normal.x, normal.z).dot(downhill) / maxf(normal.y, 0.26)
 			var rubble_spot := ground + Vector3(downhill.x, drop, downhill.y)
-			cobble_placed = _place_base_cobble(cobble_mm, cobble_placed, rubble_spot, rng)
+			if cobble_placed < 640:
+				var chip := rng.randf_range(0.24, 0.46)
+				cobble_placed += _place_rock_cluster(
+					rubble, rubble_spot, normal, chip, 0, Vector2(0.12, 0.22),
+					Color(0.276, 0.347, 0.254), rng
+				)
 		var tuft_reps := 6 if (crag and low_shore) else 2
 		for _companion in range(tuft_reps):
 			if tuft_placed >= tuft_target:
@@ -3984,8 +4133,10 @@ func _scatter_bohus_heath(
 				tuft_col = tuft_col.lerp(Color(0.42, 0.44, 0.16), rng.randf_range(0.18, 0.46))
 			tuft_mm.set_instance_color(tuft_placed, tuft_col)
 			tuft_placed += 1
-	shore_mm.visible_instance_count = shore_placed
-	cobble_mm.visible_instance_count = cobble_placed
+	shore.finish()
+	shore_small.finish()
+	rubble.finish()
+	_counts["bohus_shore_rocks"] = shore_placed
 	shrub_mm.visible_instance_count = shrub_placed
 	tuft_mm.visible_instance_count = tuft_placed
 	_counts["bohus_heath_shrubs"] = shrub_placed
@@ -6013,9 +6164,16 @@ func _ensure_meshes() -> void:
 	if _broadleaf_mesh == null:
 		_broadleaf_mesh = _build_broadleaf_mesh()
 	if _boulder_mesh == null:
-		var loaded := _load_cc0_rock_mesh("res://assets/models/rocks_cc0/rock_09/rock_09_1k.gltf")
-		if loaded != null:
-			_boulder_mesh = loaded
+		for i in range(ROCK_SCAN_PATHS.size()):
+			var loaded := _load_cc0_rock_mesh(ROCK_SCAN_PATHS[i])
+			if loaded == null:
+				continue
+			_rock_scan_meshes.append(loaded)
+			_rock_scan_materials.append(loaded.surface_get_material(0) as StandardMaterial3D)
+			_rock_scan_factors.append(ROCK_SCAN_ALBEDO_FACTORS[i])
+		if not _rock_scan_meshes.is_empty():
+			_boulder_mesh = _rock_scan_meshes[0]
+			_cc0_rock_material = _rock_scan_materials[0]
 		else:
 			_boulder_mesh = _build_boulder_mesh()
 	if _tuft_mesh == null:
@@ -6296,10 +6454,13 @@ func _load_cc0_rock_mesh(gltf_res_path: String) -> ArrayMesh:
 				v.y += 0.15
 				norm_verts[i] = v
 			arrays[Mesh.ARRAY_VERTEX] = norm_verts
+			# The scans are 12k-90k triangles and instanced hundreds of times;
+			# their baked normal maps carry the surface detail, so LOD0 is
+			# decimated to a budget and then gets its own LOD chain. Without
+			# LODs rock_09 alone cost 9 M triangles per frame.
+			arrays = _decimate_arrays(arrays, ROCK_SCAN_MAX_TRIS)
 			out_mesh = ArrayMesh.new()
 			out_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-			# The 12.4k-tri scan is instanced ~150x; without LODs it alone cost
-			# 9 M triangles per frame across the main and shadow passes.
 			out_mesh = _with_lods(out_mesh)
 
 			if found_mat is StandardMaterial3D:
@@ -6311,11 +6472,58 @@ func _load_cc0_rock_mesh(gltf_res_path: String) -> ArrayMesh:
 				mat.roughness = 1.0
 				mat.metallic = 0.0
 				mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
-				_cc0_rock_material = mat
 				out_mesh.surface_set_material(0, mat)
 
 	scene.free()
 	return out_mesh
+
+
+## Replace a triangle surface's index buffer with the first meshoptimizer LOD
+## at or under `max_tris`. Unreferenced vertices stay (memory only).
+func _decimate_arrays(arrays: Array, max_tris: int) -> Array:
+	var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+	if indices.is_empty() or indices.size() / 3 <= max_tris:
+		return arrays
+	var importer := ImporterMesh.new()
+	importer.add_surface(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	importer.generate_lods(25.0, 60.0, [])
+	for lod in range(importer.get_surface_lod_count(0)):
+		var lod_indices := importer.get_surface_lod_indices(0, lod)
+		if lod_indices.size() / 3 <= max_tris:
+			return _compact_arrays(arrays, lod_indices)
+	return arrays
+
+
+## Keep only the vertices `indices` references, in first-use order, so the
+## decimated scan doesn't drag its full-resolution vertex buffer along.
+func _compact_arrays(arrays: Array, indices: PackedInt32Array) -> Array:
+	var remap := {}
+	var order := PackedInt32Array()
+	var new_indices := PackedInt32Array()
+	new_indices.resize(indices.size())
+	for i in range(indices.size()):
+		var old := indices[i]
+		if not remap.has(old):
+			remap[old] = order.size()
+			order.append(old)
+		new_indices[i] = remap[old]
+	var out := []
+	out.resize(Mesh.ARRAY_MAX)
+	for slot in range(Mesh.ARRAY_MAX):
+		var source: Variant = arrays[slot]
+		if source == null or slot == Mesh.ARRAY_INDEX:
+			continue
+		var per_vertex := 1
+		if slot == Mesh.ARRAY_TANGENT or slot == Mesh.ARRAY_WEIGHTS or slot == Mesh.ARRAY_BONES:
+			per_vertex = 4
+		var packed: Variant = source.duplicate()
+		packed.resize(order.size() * per_vertex)
+		for v in range(order.size()):
+			for k in range(per_vertex):
+				packed[v * per_vertex + k] = source[order[v] * per_vertex + k]
+		out[slot] = packed
+	out[Mesh.ARRAY_INDEX] = new_indices
+	return out
 
 
 func _build_boulder_mesh() -> ArrayMesh:

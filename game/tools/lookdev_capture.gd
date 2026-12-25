@@ -8,6 +8,7 @@ extends SceneTree
 ##
 ## Usage:
 ##   godot --path game --resolution 1280x720 --script res://tools/lookdev_capture.gd -- --out /abs/path
+##   [--shots 04_river,03_overview_summer] [--hide Boulders,BohusHeath] (hide layers by name prefix)
 
 const SHOTS := [
 	{
@@ -139,6 +140,8 @@ func _parse_args() -> Dictionary:
 	var preset := "bohus"
 	var gray_clay := false
 	var quality := "ultra"
+	var hide := PackedStringArray()
+	var only_shots := PackedStringArray()
 	var user_args := OS.get_cmdline_user_args()
 	var i := 0
 	while i < user_args.size():
@@ -155,12 +158,21 @@ func _parse_args() -> Dictionary:
 		elif arg == "--quality" and i + 1 < user_args.size():
 			quality = user_args[i + 1]
 			i += 2
+		elif arg == "--hide" and i + 1 < user_args.size():
+			hide = user_args[i + 1].split(",", false)
+			i += 2
+		elif arg == "--shots" and i + 1 < user_args.size():
+			only_shots = user_args[i + 1].split(",", false)
+			i += 2
 		elif arg == "--gray-clay":
 			gray_clay = true
 			i += 1
 		else:
 			i += 1
-	return {"out_dir": out_dir, "label": label, "preset": preset, "gray_clay": gray_clay, "quality": quality}
+	return {
+		"out_dir": out_dir, "label": label, "preset": preset, "gray_clay": gray_clay, "quality": quality,
+		"hide": hide, "only_shots": only_shots,
+	}
 
 
 func _is_foliage_card_node(node: Node) -> bool:
@@ -218,6 +230,41 @@ func _apply_gray_clay_override(main: Node) -> void:
 		env.adjustment_color_correction = null
 
 
+## Sites without authored shots: three summer views around the orbit camera's
+## framed focus (front, a low shoreline view and a high three-quarter view).
+func _orbit_shots(camera: Camera3D) -> Array:
+	var focus: Vector3 = camera.get("_target_focus")
+	var distance: float = camera.get("_target_distance")
+	var shots: Array = []
+	var views := [
+		["01_orbit_front", 35.0, 24.0, 1.0],
+		["02_orbit_low", 150.0, 9.0, 0.85],
+		["03_orbit_high", 260.0, 38.0, 1.15],
+	]
+	for view in views:
+		var yaw := deg_to_rad(float(view[1]))
+		var pitch := deg_to_rad(float(view[2]))
+		var d := distance * float(view[3])
+		var eye := focus + Vector3(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch)) * d
+		shots.append({
+			"id": view[0], "label": view[0], "season": "summer",
+			"eye": eye, "target": focus, "fov": 46.0,
+		})
+	return shots
+
+
+## Hide every GeometryInstance3D whose name starts with one of `prefixes`
+## (layer attribution: `--hide Boulders,BohusHeath`).
+func _hide_by_prefix(node: Node, prefixes: PackedStringArray) -> void:
+	if node is GeometryInstance3D:
+		for prefix in prefixes:
+			if String(node.name).begins_with(prefix):
+				(node as GeometryInstance3D).visible = false
+				break
+	for child in node.get_children():
+		_hide_by_prefix(child, prefixes)
+
+
 func _hide_ui(main: Node) -> void:
 	for prop in [
 		"_hud",
@@ -261,8 +308,10 @@ func _run() -> void:
 	# Let the default showcase build, then switch preset if requested.
 	for _i in range(12):
 		await RenderingServer.frame_post_draw
-	if preset == "trakai" and main.has_method("_rebuild"):
-		main.call("_rebuild", "trakai")
+	if preset != "bohus" and main.has_method("_rebuild"):
+		# Any main._rebuild() key: trakai, showcase (promontory), edwardian
+		# (coastal headland), m2 (lake island), m0b.
+		main.call("_rebuild", preset)
 		for _i in range(12):
 			await RenderingServer.frame_post_draw
 
@@ -272,6 +321,9 @@ func _run() -> void:
 		main.call("_apply_graphics_quality", quality)
 	if gray_clay:
 		_apply_gray_clay_override(main)
+	var hide: PackedStringArray = opts["hide"]
+	if not hide.is_empty():
+		_hide_by_prefix(main, hide)
 
 	var camera: Camera3D = main.get("_camera")
 	var bridge = main.get("_bridge")
@@ -289,9 +341,16 @@ func _run() -> void:
 	var vp_size := vp.get_visible_rect().size if vp != null else Vector2(1280, 720)
 	var shot_records: Array = []
 
-	var active_shots: Array = TRAKAI_SHOTS if preset == "trakai" else SHOTS
+	var active_shots: Array = SHOTS
+	if preset == "trakai":
+		active_shots = TRAKAI_SHOTS
+	elif preset != "bohus":
+		active_shots = _orbit_shots(camera)
+	var only_shots: PackedStringArray = opts["only_shots"]
 	for shot in active_shots:
 		var shot_id: String = shot["id"]
+		if not only_shots.is_empty() and not shot_id in only_shots:
+			continue
 		var shot_label: String = shot["label"]
 		var season: String = shot["season"]
 		var eye: Vector3 = shot["eye"]

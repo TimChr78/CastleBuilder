@@ -2,9 +2,9 @@
   "schema_version": 1,
   "entries": [
     {
-      "path": "game/shaders/masonry.gdshader",
+      "path": "game/shaders/masonry_simple.gdshaderinc",
       "kind": "procedural_shader",
-      "source": "Self-made procedural coursed-ashlar shader with GPU build-front animation, weathering and LOD transitions.",
+      "source": "Self-made shared masonry shading body (PBR wall sets, detail fade, parallax, snow and weathering) included by the hot-path and dollhouse cutaway shaders.",
       "author": "TimChr78",
       "licence": "self-made",
       "url": "https://github.com/TimChr78/CastleBuilder",
@@ -558,6 +558,206 @@
       "author": "Poly Haven (Dimitrios Savva / Rico Cilliers)",
       "licence": "CC0-1.0",
       "url": "https://polyhaven.com/a/rock_09",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/models/rocks_cc0/namaqualand_boulder_05/namaqualand_boulder_05.bin",
+      "kind": "model",
+      "source": "Poly Haven namaqualand_boulder_05 1K photogrammetry CC0 rock asset.",
+      "author": "Poly Haven (Dario Barresi / Jenelle van Heerden)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/namaqualand_boulder_05",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/models/rocks_cc0/namaqualand_boulder_05/namaqualand_boulder_05_1k.gltf",
+      "kind": "model",
+      "source": "Poly Haven namaqualand_boulder_05 1K photogrammetry CC0 rock asset.",
+      "author": "Poly Haven (Dario Barresi / Jenelle van Heerden)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/namaqualand_boulder_05",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/models/rocks_cc0/namaqualand_boulder_05/textures/namaqualand_boulder_05_arm_1k.jpg",
+      "kind": "texture",
+      "source": "Poly Haven namaqualand_boulder_05 1K photogrammetry CC0 rock asset.",
+      "author": "Poly Haven (Dario Barresi / Jenelle van Heerden)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/namaqualand_boulder_05",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/models/rocks_cc0/namaqualand_boulder_05/textures/namaqualand_boulder_05_diff_1k.jpg",
+      "kind": "texture",
+      "source": "Poly Haven namaqualand_boulder_05 1K photogrammetry CC0 rock asset.",
+      "author": "Poly Haven (Dario Barresi / Jenelle van Heerden)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/namaqualand_boulder_05",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/models/rocks_cc0/namaqualand_boulder_05/textures/namaqualand_boulder_05_nor_gl_1k.jpg",
+      "kind": "texture",
+      "source": "Poly Haven namaqualand_boulder_05 1K photogrammetry CC0 rock asset.",
+      "author": "Poly Haven (Dario Barresi / Jenelle van Heerden)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/namaqualand_boulder_05",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/models/rocks_cc0/namaqualand_boulder_04/namaqualand_boulder_04.bin",
+      "kind": "model",
+      "source": "Poly Haven namaqualand_boulder_04 1K photogrammetry CC0 rock asset.",
+      "author": "Poly Haven (Jenelle van Heerden)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/namaqualand_boulder_04",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/models/rocks_cc0/namaqualand_boulder_04/namaqualand_boulder_04_1k.gltf",
+      "kind": "model",
+      "source": "Poly Haven namaqualand_boulder_04 1K photogrammetry CC0 rock asset.",
+      "author": "Poly Haven (Jenelle van Heerden)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/namaqualand_boulder_04",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/models/rocks_cc0/namaqualand_boulder_04/textures/namaqualand_boulder_04_arm_1k.jpg",
+      "kind": "texture",
+      "source": "Poly Haven namaqualand_boulder_04 1K photogrammetry CC0 rock asset.",
+      "author": "Poly Haven (Jenelle van Heerden)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/namaqualand_boulder_04",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/models/rocks_cc0/namaqualand_boulder_04/textures/namaqualand_boulder_04_diff_1k.jpg",
+      "kind": "texture",
+      "source": "Poly Haven namaqualand_boulder_04 1K photogrammetry CC0 rock asset.",
+      "author": "Poly Haven (Jenelle van Heerden)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/namaqualand_boulder_04",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/models/rocks_cc0/namaqualand_boulder_04/textures/namaqualand_boulder_04_nor_gl_1k.jpg",
+      "kind": "texture",
+      "source": "Poly Haven namaqualand_boulder_04 1K photogrammetry CC0 rock asset.",
+      "author": "Poly Haven (Jenelle van Heerden)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/namaqualand_boulder_04",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/models/rocks_cc0/boulder_01/boulder_01.bin",
+      "kind": "model",
+      "source": "Poly Haven boulder_01 1K photogrammetry CC0 rock asset.",
+      "author": "Poly Haven (Rico Cilliers)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/boulder_01",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/models/rocks_cc0/boulder_01/boulder_01_1k.gltf",
+      "kind": "model",
+      "source": "Poly Haven boulder_01 1K photogrammetry CC0 rock asset.",
+      "author": "Poly Haven (Rico Cilliers)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/boulder_01",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/models/rocks_cc0/boulder_01/textures/boulder_01_arm_1k.jpg",
+      "kind": "texture",
+      "source": "Poly Haven boulder_01 1K photogrammetry CC0 rock asset.",
+      "author": "Poly Haven (Rico Cilliers)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/boulder_01",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/models/rocks_cc0/boulder_01/textures/boulder_01_diff_1k.jpg",
+      "kind": "texture",
+      "source": "Poly Haven boulder_01 1K photogrammetry CC0 rock asset.",
+      "author": "Poly Haven (Rico Cilliers)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/boulder_01",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/models/rocks_cc0/boulder_01/textures/boulder_01_nor_gl_1k.jpg",
+      "kind": "texture",
+      "source": "Poly Haven boulder_01 1K photogrammetry CC0 rock asset.",
+      "author": "Poly Haven (Rico Cilliers)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/boulder_01",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/models/rocks_cc0/rock_07/rock_07.bin",
+      "kind": "model",
+      "source": "Poly Haven rock_07 1K photogrammetry CC0 rock asset.",
+      "author": "Poly Haven (Jenelle van Heerden)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/rock_07",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/models/rocks_cc0/rock_07/rock_07_1k.gltf",
+      "kind": "model",
+      "source": "Poly Haven rock_07 1K photogrammetry CC0 rock asset.",
+      "author": "Poly Haven (Jenelle van Heerden)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/rock_07",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/models/rocks_cc0/rock_07/textures/rock_07_arm_1k.jpg",
+      "kind": "texture",
+      "source": "Poly Haven rock_07 1K photogrammetry CC0 rock asset.",
+      "author": "Poly Haven (Jenelle van Heerden)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/rock_07",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/models/rocks_cc0/rock_07/textures/rock_07_diff_1k.jpg",
+      "kind": "texture",
+      "source": "Poly Haven rock_07 1K photogrammetry CC0 rock asset.",
+      "author": "Poly Haven (Jenelle van Heerden)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/rock_07",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/models/rocks_cc0/rock_07/textures/rock_07_nor_gl_1k.jpg",
+      "kind": "texture",
+      "source": "Poly Haven rock_07 1K photogrammetry CC0 rock asset.",
+      "author": "Poly Haven (Jenelle van Heerden)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/rock_07",
       "shipped": true,
       "ai_generated": false
     },

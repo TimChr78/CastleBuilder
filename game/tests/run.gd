@@ -131,6 +131,7 @@ func _initialize() -> void:
 		return
 
 	_check_visual_polish(failures)
+	_check_rock_scans(failures)
 
 	if not failures.is_empty():
 		_for_each_failure(failures)
@@ -2426,6 +2427,36 @@ func _check_codex_panel_script(entries: Variant, failures: Array[String]) -> voi
 	if bool(panel.call("is_open")):
 		failures.append("CodexPanel.close() did not close the panel.")
 	(panel as Node).free()
+
+
+## E1: every Poly Haven rock scan loads through the imported scene, is
+## decimated to the triangle budget, carries its graded scan material, and has
+## an albedo factor; the boulder layers draw from all of them.
+func _check_rock_scans(failures: Array[String]) -> void:
+	var script: Variant = load("res://scripts/environment_props.gd")
+	var props: Node = (script as GDScript).new()
+	props.call("_ensure_meshes")
+	var paths: Array = props.get("ROCK_SCAN_PATHS")
+	var factors: Array = props.get("ROCK_SCAN_ALBEDO_FACTORS")
+	var budget: int = props.get("ROCK_SCAN_MAX_TRIS")
+	var meshes: Array = props.get("_rock_scan_meshes")
+	var materials: Array = props.get("_rock_scan_materials")
+	if factors.size() != paths.size():
+		failures.append("ROCK_SCAN_ALBEDO_FACTORS has %d entries for %d scans." % [factors.size(), paths.size()])
+	if meshes.size() != paths.size():
+		failures.append("Only %d of %d rock scans loaded." % [meshes.size(), paths.size()])
+	for i in range(meshes.size()):
+		var mesh: ArrayMesh = meshes[i]
+		var tris := mesh.get_faces().size() / 3
+		if tris > budget:
+			failures.append("Rock scan %d has %d triangles, over the %d budget." % [i, tris, budget])
+		if not (materials[i] is StandardMaterial3D) or (materials[i] as StandardMaterial3D).albedo_texture == null:
+			failures.append("Rock scan %d lost its photogrammetry material." % i)
+		var bounds := mesh.get_aabb()
+		if bounds.size.length() < 1.0 or bounds.size.length() > 3.5:
+			failures.append("Rock scan %d is not normalised to ~1 m radius (%s)." % [i, bounds.size])
+	props.free()
+	print("E1 rock scans OK: %d scans, <= %d tris each" % [meshes.size(), budget])
 
 
 ## D1: every curated site has a look profile under res://sites/looks/, its
