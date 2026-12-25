@@ -131,6 +131,10 @@ func _initialize() -> void:
 		return
 
 	_check_visual_polish(failures)
+	_check_rock_scans(failures)
+	_check_tree_variety(failures)
+	_check_wall_ivy(failures)
+	_check_tree_shadow_split(failures)
 
 	if not failures.is_empty():
 		_for_each_failure(failures)
@@ -138,6 +142,41 @@ func _initialize() -> void:
 		return
 
 	print("M0b feel scripts OK")
+	# Some UI contracts only hold inside a live scene tree (Range only emits
+	# value_changed there), so they run after the first frame.
+	_check_in_tree.call_deferred()
+
+
+## Checks that need nodes inside the running scene tree.
+func _check_in_tree() -> void:
+	await process_frame
+	var failures: Array[String] = []
+	var hud_script: Variant = load("res://scripts/debug_hud.gd")
+	if hud_script is GDScript:
+		var hud: Node = (hud_script as GDScript).new()
+		root.add_child(hud)
+		await process_frame
+		# Re-ranging the cut slider must not echo a re-snapped value back to
+		# main.gd: changing min_value snapped 6.0 to 5.98 and overrode the
+		# Bohus default cut, which then sliced off the whole castle.
+		if hud.get("_cutaway_slider") == null:
+			failures.append("DebugHud built no cutaway slider.")
+		else:
+			var echoed: Array = []
+			hud.connect("cutaway_position_changed", func(v): echoed.append(v))
+			hud.call("set_cutaway_range", -2.0, 24.0, 6.0)
+			echoed.clear()
+			hud.call("set_cutaway_range", -7.57, 45.0, 18.73)
+			if not echoed.is_empty():
+				failures.append("DebugHud.set_cutaway_range() emitted cutaway_position_changed(%s)." % str(echoed))
+			if absf(float(hud.call("get_cutaway_position")) - 18.73) > 0.06:
+				failures.append("DebugHud.set_cutaway_range() did not keep the requested cut height (got %s)." % str(hud.call("get_cutaway_position")))
+		hud.queue_free()
+	if not failures.is_empty():
+		_for_each_failure(failures)
+		quit(1)
+		return
+	print("In-tree UI checks OK: cutaway slider re-range")
 	quit(0)
 
 
@@ -544,6 +583,7 @@ func _check_m1(bridge: Object, failures: Array[String]) -> void:
 			for key in ["id", "name", "description"]:
 				if str((site as Dictionary).get(key, "")).is_empty():
 					failures.append("list_sites()[%d] is missing \"%s\"." % [index, key])
+		_check_site_looks(sites as Array, failures)
 
 	var lake_data := _require_ok(
 		bridge.call("load_site", "lake_island"), "load_site(lake_island)", failures
@@ -1285,6 +1325,30 @@ func _check_bohus(bridge: Object, failures: Array[String]) -> void:
 					failures.append("EnvironmentProps scattered no pines on Bagaholmen.")
 				if int((counts as Dictionary).get("boulders", 0)) <= 0:
 					failures.append("EnvironmentProps scattered no boulders on Bagaholmen.")
+				# Godot 4.8 upgrade: map-wide layers are split into spatial
+				# cells so culling and mesh LOD work per cell. Every placed
+				# boulder must survive the split (no empty or lost cells). The
+				# headless dummy renderer keeps no MultiMesh buffers (transforms
+				# read back as identity), so the split is only checked on a GPU.
+				if DisplayServer.get_name() != "headless":
+					var boulder_cells := 0
+					var boulder_instances := 0
+					for child in (props as Node).get_children():
+						if child is MultiMeshInstance3D and str(child.name).begins_with("Boulders"):
+							var mm: MultiMesh = (child as MultiMeshInstance3D).multimesh
+							var n := mm.visible_instance_count if mm.visible_instance_count >= 0 else mm.instance_count
+							if str(child.name).contains("_cell_"):
+								boulder_cells += 1
+								if n <= 0:
+									failures.append("EnvironmentProps produced an empty boulder cell %s." % child.name)
+							boulder_instances += n
+					if boulder_cells < 2:
+						failures.append("EnvironmentProps did not split boulders into spatial cells (%d)." % boulder_cells)
+					if boulder_instances != int((counts as Dictionary).get("boulders", 0)):
+						failures.append(
+							"Boulder cells hold %d instances but %d were placed."
+							% [boulder_instances, int((counts as Dictionary).get("boulders", 0))]
+						)
 			(props as Node).free()
 
 	# Track 1B castle life must cap every round tower of the intact fortress.
@@ -1339,28 +1403,64 @@ func _check_bohus(bridge: Object, failures: Array[String]) -> void:
 
 func _check_m4(failures: Array[String]) -> void:
 	# --- Early-Z shader split -----------------------------------------
-	var masonry_source := _read_text("res://shaders/masonry.gdshader", failures)
+	# Both passes share masonry_simple.gdshaderinc; only the wrappers differ.
+	var masonry_source := _read_text("res://shaders/masonry_simple.gdshader", failures)
 	if not masonry_source.is_empty():
 		if masonry_source.find("cull_back") == -1:
-			failures.append("masonry.gdshader does not use cull_back for the hot path.")
-		if masonry_source.find("cull_disabled") != -1:
-			failures.append("masonry.gdshader still declares cull_disabled.")
-		if masonry_source.find("discard") != -1:
-			failures.append("masonry.gdshader still discards fragments in the hot path.")
+			failures.append("masonry_simple.gdshader does not use cull_back for the hot path.")
+		if masonry_source.find("cull_disabled") != -1 or masonry_source.find("MASONRY_CUTAWAY") != -1:
+			failures.append("masonry_simple.gdshader enables cutaway behaviour in the hot path.")
+		if masonry_source.find("masonry_simple.gdshaderinc") == -1:
+			failures.append("masonry_simple.gdshader does not include the shared masonry body.")
 
 	var cutaway_source := _read_text("res://shaders/masonry_cutaway.gdshader", failures)
 	if not cutaway_source.is_empty():
 		if cutaway_source.find("cull_disabled") == -1:
 			failures.append("masonry_cutaway.gdshader does not use cull_disabled.")
-		if cutaway_source.find("cutaway_mode") == -1:
-			failures.append("masonry_cutaway.gdshader has no cutaway_mode uniform.")
-		if cutaway_source.find("discard") == -1:
-			failures.append("masonry_cutaway.gdshader never clips the active plane.")
-		for token in ["winter_frost", "build_front", "material_palette"]:
-			if cutaway_source.find(token) == -1:
-				failures.append(
-					"masonry_cutaway.gdshader is missing shared token \"%s\"." % token
-				)
+		if cutaway_source.find("#define MASONRY_CUTAWAY") == -1 \
+				or cutaway_source.find("masonry_simple.gdshaderinc") == -1:
+			failures.append("masonry_cutaway.gdshader is not the shared body with MASONRY_CUTAWAY.")
+
+	var include_source := _read_text("res://shaders/masonry_simple.gdshaderinc", failures)
+	if not include_source.is_empty():
+		# Every discard statement must sit inside an open #ifdef MASONRY_CUTAWAY.
+		var in_cutaway := false
+		var discards := 0
+		for line in include_source.split("\n"):
+			var t := line.strip_edges()
+			if t.begins_with("#ifdef MASONRY_CUTAWAY"):
+				in_cutaway = true
+			elif t.begins_with("#endif"):
+				in_cutaway = false
+			elif t.begins_with("discard;"):
+				discards += 1
+				if not in_cutaway:
+					failures.append("masonry include discards outside #ifdef MASONRY_CUTAWAY (breaks early-Z).")
+		if discards == 0:
+			failures.append("masonry include never clips the cutaway plane.")
+		for token in ["cutaway_mode", "cutaway_pos", "build_front", "snow_cover"]:
+			if include_source.find(token) == -1:
+				failures.append("masonry include is missing \"%s\"." % token)
+	var masonry_shader: Variant = load("res://shaders/masonry_simple.gdshader")
+	var cutaway_shader: Variant = load("res://shaders/masonry_cutaway.gdshader")
+	if masonry_shader is Shader and cutaway_shader is Shader:
+		var hot_names := (masonry_shader as Shader).get_shader_uniform_list().map(func(u): return u["name"])
+		var cut_names := (cutaway_shader as Shader).get_shader_uniform_list().map(func(u): return u["name"])
+		if hot_names.is_empty() or cut_names.is_empty():
+			failures.append("masonry_simple/masonry_cutaway failed to compile (no uniforms).")
+		for uniform_name in hot_names:
+			if not cut_names.has(uniform_name):
+				failures.append("masonry_cutaway lacks hot-path uniform %s." % uniform_name)
+		if not cut_names.has("cutaway_mode") or hot_names.has("cutaway_mode"):
+			failures.append("cutaway_mode must exist only in the cutaway pass.")
+		# The dollhouse material starts as a copy of the live masonry material.
+		var hot_mat := ShaderMaterial.new()
+		hot_mat.shader = masonry_shader
+		hot_mat.set_shader_parameter("tile_scale", 0.31)
+		var cut_mat := hot_mat.duplicate() as ShaderMaterial
+		cut_mat.shader = cutaway_shader
+		if not is_equal_approx(float(cut_mat.get_shader_parameter("tile_scale")), 0.31):
+			failures.append("Swapping the duplicated masonry material to the cutaway shader drops its parameters.")
 
 	var hud_script: Variant = load("res://scripts/debug_hud.gd")
 	if hud_script is GDScript:
@@ -1420,6 +1520,15 @@ func _check_m4(failures: Array[String]) -> void:
 			panel.call("set_muted", true)
 			if not bool(panel.call("is_muted")):
 				failures.append("SettingsPanel.set_muted(true) did not stick.")
+			# Godot 4.8 upgrade: graphics quality preset row.
+			if str(panel.call("get_graphics_quality")) != "ultra":
+				failures.append("SettingsPanel default graphics quality is not ultra.")
+			panel.call("set_graphics_quality", "medium")
+			if str(panel.call("get_graphics_quality")) != "medium":
+				failures.append("SettingsPanel.set_graphics_quality(medium) did not stick.")
+			panel.call("set_graphics_quality", "bogus")
+			if str(panel.call("get_graphics_quality")) != "medium":
+				failures.append("SettingsPanel accepted an unknown graphics preset.")
 
 			var credits := str(panel.call("get_credits_text"))
 			for token in ["AI", "CC0", "PROCEDURAL", "shader"]:
@@ -1436,6 +1545,7 @@ func _check_m4(failures: Array[String]) -> void:
 			panel.call("set_high_contrast", false)
 			panel.call("set_reduced_motion", false)
 			panel.call("set_muted", false)
+			panel.call("set_graphics_quality", "ultra")
 			if not bool(panel.call("load_settings", test_settings_path)):
 				failures.append("SettingsPanel.load_settings() failed.")
 			DirAccess.remove_absolute(ProjectSettings.globalize_path(test_settings_path))
@@ -1447,6 +1557,8 @@ func _check_m4(failures: Array[String]) -> void:
 				failures.append("SettingsPanel did not restore reduced_motion from disk.")
 			if not bool(panel.call("is_muted")):
 				failures.append("SettingsPanel did not restore mute state from disk.")
+			if str(panel.call("get_graphics_quality")) != "medium":
+				failures.append("SettingsPanel did not restore graphics quality from disk.")
 
 			panel.call("open")
 			if not bool(panel.call("is_open")):
@@ -1471,13 +1583,60 @@ func _check_m4(failures: Array[String]) -> void:
 				"_apply_ghost_palette",
 				"_apply_reduced_motion",
 				"_active_masonry_material",
+				"_apply_graphics_quality",
 			]:
 				if not host.has_method(method):
 					failures.append("main.gd has no %s()." % method)
 			(host as Node).free()
 
+	# --- Graphics quality presets (Godot 4.8 upgrade) -----------------
+	var gq: Variant = load("res://scripts/graphics_quality.gd")
+	if not (gq is GDScript):
+		failures.append("graphics_quality.gd did not load as a GDScript.")
+	else:
+		var env := Environment.new()
+		for preset_id in ["low", "medium", "high", "ultra"]:
+			if not bool(gq.call("is_valid", preset_id)):
+				failures.append("graphics_quality has no %s preset." % preset_id)
+		gq.call("apply_environment", "ultra", env, 0.2)
+		if not env.sdfgi_enabled or not env.ssil_enabled or not env.volumetric_fog_enabled:
+			failures.append("Ultra preset did not enable SDFGI/SSIL/volumetric fog.")
+		if not is_equal_approx(env.ambient_light_energy, 0.2):
+			failures.append("Ultra preset scaled the reference ambient energy.")
+		gq.call("apply_environment", "low", env, 0.2)
+		if env.sdfgi_enabled or env.ssil_enabled or env.volumetric_fog_enabled:
+			failures.append("Low preset left SDFGI/SSIL/volumetric fog on.")
+		if env.ambient_light_energy <= 0.2:
+			failures.append("Low preset did not lift ambient to compensate for missing SDFGI.")
+		gq.call("apply_environment", "ultra", env, 0.2)
+		if not is_equal_approx(env.volumetric_fog_ambient_inject, 0.14):
+			failures.append("Ultra preset did not restore the reference fog ambient inject.")
+
+	# --- Shared noise lattice (C4 shader performance) ------------------
+	var nl: Variant = load("res://scripts/noise_lattice.gd")
+	if not (nl is GDScript):
+		failures.append("noise_lattice.gd did not load as a GDScript.")
+	else:
+		var lattice: ImageTexture = nl.call("texture")
+		var lattice_img := lattice.get_image() if lattice != null else null
+		if lattice_img == null or lattice_img.get_width() != 256 or lattice_img.get_height() != 256 \
+				or lattice_img.get_format() != Image.FORMAT_R8 or lattice_img.has_mipmaps():
+			failures.append("Noise lattice must be a 256x256 R8 texture without mipmaps.")
+		elif not is_equal_approx(nl.call("texture").get_image().get_pixel(17, 93).r, lattice_img.get_pixel(17, 93).r):
+			failures.append("Noise lattice is not cached/deterministic.")
+		if not ProjectSettings.has_setting("shader_globals/cb_noise_lattice"):
+			failures.append("project.godot does not declare the cb_noise_lattice shader global.")
+		# Every shader that samples the lattice must declare it as a global
+		# uniform, and none may keep the old per-pixel hash value noise.
+		for shader_file in DirAccess.get_files_at("res://shaders"):
+			if not shader_file.ends_with(".gdshader"):
+				continue
+			var code := FileAccess.get_file_as_string("res://shaders/" + shader_file)
+			if code.contains("float value_noise") and not code.contains("global uniform sampler2D cb_noise_lattice"):
+				failures.append("%s still uses hash value noise instead of the noise lattice." % shader_file)
+
 	if failures.is_empty():
-		print("M4b accessibility OK: early-Z cutaway split, settings modal, persistence")
+		print("M4b accessibility OK: early-Z cutaway split, settings modal, persistence, quality presets")
 
 
 ## M5 Release 2: two independent bridges prove snapshot totality and hash
@@ -1900,23 +2059,17 @@ func _check_visual_polish(failures: Array[String]) -> void:
 			"anisotropic_filtering_level is %d, expected 4 (16x AF)." % af
 		)
 
-	# LOD0 must band-limit its procedural detail with screen-space derivatives
-	# and carry the weathering terms.
-	var shader_file := FileAccess.open("res://shaders/masonry.gdshader", FileAccess.READ)
+	# The castle masonry body must band-limit its texture detail with distance
+	# and screen-space derivatives and carry the weathering terms.
+	var shader_file := FileAccess.open("res://shaders/masonry_simple.gdshaderinc", FileAccess.READ)
 	if shader_file == null:
-		failures.append("masonry.gdshader could not be opened for inspection.")
+		failures.append("masonry_simple.gdshaderinc could not be opened for inspection.")
 	else:
 		var source := shader_file.get_as_text()
 		shader_file.close()
-		for token in [
-			"dFdx(uv.x)",
-			"grain_visible",
-			"weathered_stone(",
-			"fresh_lift",
-			"wet_base_y",
-		]:
+		for token in ["dFdx(", "detail_fade", "parallax_depth", "snow_cover", "macro_variation"]:
 			if source.find(token) == -1:
-				failures.append("masonry.gdshader is missing \"%s\"." % token)
+				failures.append("masonry_simple.gdshaderinc is missing \"%s\"." % token)
 
 	# HUD speed / time-lapse / mute contract.
 	var hud_script: Variant = load("res://scripts/debug_hud.gd")
@@ -2277,6 +2430,210 @@ func _check_codex_panel_script(entries: Variant, failures: Array[String]) -> voi
 	if bool(panel.call("is_open")):
 		failures.append("CodexPanel.close() did not close the panel.")
 	(panel as Node).free()
+
+
+## E1: every Poly Haven rock scan loads through the imported scene, is
+## decimated to the triangle budget, carries its graded scan material, and has
+## an albedo factor; the boulder layers draw from all of them.
+func _check_rock_scans(failures: Array[String]) -> void:
+	var script: Variant = load("res://scripts/environment_props.gd")
+	var props: Node = (script as GDScript).new()
+	props.call("_ensure_meshes")
+	var paths: Array = props.get("ROCK_SCAN_PATHS")
+	var factors: Array = props.get("ROCK_SCAN_ALBEDO_FACTORS")
+	var budget: int = props.get("ROCK_SCAN_MAX_TRIS")
+	var meshes: Array = props.get("_rock_scan_meshes")
+	var materials: Array = props.get("_rock_scan_materials")
+	if factors.size() != paths.size():
+		failures.append("ROCK_SCAN_ALBEDO_FACTORS has %d entries for %d scans." % [factors.size(), paths.size()])
+	if meshes.size() != paths.size():
+		failures.append("Only %d of %d rock scans loaded." % [meshes.size(), paths.size()])
+	for i in range(meshes.size()):
+		var mesh: ArrayMesh = meshes[i]
+		var tris := mesh.get_faces().size() / 3
+		if tris > budget:
+			failures.append("Rock scan %d has %d triangles, over the %d budget." % [i, tris, budget])
+		if not (materials[i] is StandardMaterial3D) or (materials[i] as StandardMaterial3D).albedo_texture == null:
+			failures.append("Rock scan %d lost its photogrammetry material." % i)
+		elif (materials[i] as StandardMaterial3D).roughness_texture != null \
+				or not (materials[i] as StandardMaterial3D).ao_enabled \
+				or (materials[i] as StandardMaterial3D).ao_texture == null:
+			# The scans' ARM roughness reads as wet foil (rock_07 averages
+			# 0.30); they take ROCK_SCAN_ROUGHNESS and use ARM only for AO.
+			failures.append("Rock scan %d must use constant roughness and ARM-red AO." % i)
+		var bounds := mesh.get_aabb()
+		if bounds.size.length() < 1.0 or bounds.size.length() > 3.5:
+			failures.append("Rock scan %d is not normalised to ~1 m radius (%s)." % [i, bounds.size])
+	# Exports ship only the baked twins; they must exist, reference the
+	# imported scan textures (not embed them) and match a fresh source build.
+	for i in range(paths.size()):
+		var baked: String = props.call("rock_baked_path", paths[i])
+		if not ResourceLoader.exists(baked):
+			failures.append("Rock scan %s has no baked mesh; run tools/bake_rock_scans.gd." % paths[i])
+			continue
+		var deps := ResourceLoader.get_dependencies(baked)
+		var tex_deps := 0
+		for dep in deps:
+			if str(dep).contains("/textures/"):
+				tex_deps += 1
+		if tex_deps < 3:
+			failures.append("Baked rock %s references %d scan textures, expected >= 3." % [baked, tex_deps])
+		var fresh: ArrayMesh = props.call("build_cc0_rock_mesh", paths[i])
+		var stored := load(baked) as ArrayMesh
+		if fresh == null or stored == null or fresh.get_faces().size() != stored.get_faces().size() \
+				or not fresh.get_aabb().is_equal_approx(stored.get_aabb()):
+			failures.append("Baked rock %s is stale; rerun tools/bake_rock_scans.gd." % baked)
+	props.free()
+	print("E1 rock scans OK: %d scans, <= %d tris each, baked twins in sync" % [meshes.size(), budget])
+
+
+## E2: tree age classes span saplings to veterans with independent crown
+## widths, the on-tile scatter uses every variant layer, and the Bohus
+## woodland belts are grove clusters rather than a single line.
+func _check_tree_variety(failures: Array[String]) -> void:
+	var script: Variant = load("res://scripts/environment_props.gd")
+	var props: Node = (script as GDScript).new()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4242
+	var lo_h := INF
+	var hi_h := -INF
+	var lo_w := INF
+	var hi_w := -INF
+	for _i in range(2000):
+		var age: Vector2 = props.call("_tree_age_scale", rng, 1.0, 1.3)
+		lo_h = minf(lo_h, age.x)
+		hi_h = maxf(hi_h, age.x)
+		lo_w = minf(lo_w, age.y)
+		hi_w = maxf(hi_w, age.y)
+	if lo_h > 0.65 or hi_h < 1.4:
+		failures.append("Tree age classes span only %.2f..%.2f of the mature band." % [lo_h, hi_h])
+	if hi_w - lo_w < 0.3:
+		failures.append("Tree crown width factors span only %.2f..%.2f." % [lo_w, hi_w])
+	var xf: Transform3D = props.call("_tree_transform", Vector3.ZERO, Vector2(2.0, 1.2), rng, 0.0)
+	if absf(xf.basis.get_scale().y - 2.0) > 1e-3 or absf(xf.basis.get_scale().x - 2.4) > 1e-3:
+		failures.append("_tree_transform does not apply height %s / crown width scale." % xf.basis.get_scale())
+	var groves: Array = props.call(
+		"_bohus_belt_groves", Vector4(135.0, 295.0, 15.0, 125.0), 7, false, true
+	)
+	if groves.size() < 3:
+		failures.append("Bohus woodland belt seeds only %d groves." % groves.size())
+	props.free()
+	print("E2 tree variety OK: heights %.2f..%.2f, widths %.2f..%.2f, %d groves" % [lo_h, hi_h, lo_w, hi_w, groves.size()])
+
+
+## E3: wall ivy ships several patch silhouettes that share one seasonal
+## material, and its summer tint keeps the saturated leaf card a muted green.
+func _check_wall_ivy(failures: Array[String]) -> void:
+	var script: Variant = load("res://scripts/environment_props.gd")
+	var props: Node = (script as GDScript).new()
+	props.call("_ensure_meshes")
+	var meshes: Array = props.get("_ivy_patch_meshes")
+	var shared: Material = props.get("_ivy_season_material")
+	var sizes := {}
+	for mesh in meshes:
+		sizes[(mesh as ArrayMesh).surface_get_array_len(0)] = true
+		if (mesh as ArrayMesh).surface_get_material(0) != shared:
+			failures.append("An ivy variant does not share the seasonal ivy material.")
+	if meshes.size() < 3 or sizes.size() < meshes.size():
+		failures.append("Expected >= 3 distinct ivy patch meshes, got %d (%d distinct)." % [meshes.size(), sizes.size()])
+	# Leaf card mean linear colour (0.141, 0.213, 0.055) times the summer tint.
+	var tint: Vector3 = props.get("IVY_SUMMER_TINT")
+	var leaf := Vector3(0.141, 0.213, 0.055) * tint
+	if leaf.y / maxf(leaf.z, 1e-4) > 4.0 or leaf.y / maxf(leaf.x, 1e-4) > 2.2:
+		failures.append("Summer ivy tint is oversaturated: %s linear." % leaf)
+	props.free()
+	print("E3 wall ivy OK: %d patch variants, summer leaf %s" % [meshes.size(), leaf])
+
+
+## Foliage cost: a GLB tree layer stops casting itself and gets a shadows-only
+## card twin (near) and an opaque low-poly crown proxy (far), switched by
+## camera distance at the same range.
+func _check_tree_shadow_split(failures: Array[String]) -> void:
+	var script: Variant = load("res://scripts/environment_props.gd")
+	var props: Node = (script as GDScript).new()
+	props.call("_ensure_meshes")
+	var pines: Array = props.get("_pine_meshes")
+	if pines.is_empty():
+		failures.append("No pine GLB variants loaded for the shadow split check.")
+		props.free()
+		return
+	var tree: Mesh = pines[0]
+	var layer: MultiMeshInstance3D = props.call("_create_layer", "Pines_0", tree, null, 4, true, false)
+	layer.multimesh.visible_instance_count = 4
+	props.call("_split_tree_shadows")
+	var near := props.get_node_or_null("Pines_0_shadow_cards") as MultiMeshInstance3D
+	var far := props.get_node_or_null("Pines_0_shadow_proxy") as MultiMeshInstance3D
+	var range_m: float = props.get("TREE_CARD_SHADOW_RANGE")
+	if layer.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+		failures.append("Visible tree layer still casts shadows after the split.")
+	if near == null or far == null:
+		failures.append("Tree shadow split did not create card and proxy casters.")
+	else:
+		if near.multimesh != layer.multimesh or near.visibility_range_end != range_m \
+				or near.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY:
+			failures.append("Near tree shadow caster is not a shadows-only card twin ending at %.0f m." % range_m)
+		if far.visibility_range_begin != range_m \
+				or far.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY:
+			failures.append("Far tree shadow proxy is not shadows-only from %.0f m." % range_m)
+		var proxy := far.multimesh.mesh
+		var tris := proxy.get_faces().size() / 3
+		if tris > 200 or not tree.get_aabb().grow(0.01).encloses(proxy.get_aabb()):
+			failures.append("Tree shadow proxy has %d tris or leaves the tree bounds." % tris)
+		if not (proxy.surface_get_material(0) is StandardMaterial3D):
+			failures.append("Tree shadow proxy must be opaque StandardMaterial3D (depth-only fast path).")
+	props.free()
+	print("Tree shadow split OK: cards to %.0f m, opaque crown proxy beyond" % range_m)
+
+
+## D1: every curated site has a look profile under res://sites/looks/, its
+## season overrides only name real SiteLook properties, resolving a season never
+## mutates the shared base profile, and main.gd's look code reads the profiles
+## instead of branching on site ids.
+func _check_site_looks(sites: Array, failures: Array[String]) -> void:
+	var site_look_script: Variant = load("res://scripts/site_look.gd")
+	var site_ids: Array[String] = []
+	for site in sites:
+		if site is Dictionary:
+			site_ids.append(str((site as Dictionary).get("id", "")))
+	for site_id in site_ids:
+		var path := "res://sites/looks/%s.tres" % site_id
+		if not ResourceLoader.exists(path):
+			failures.append("Site %s has no look profile at %s." % [site_id, path])
+			continue
+		var look: Resource = load(path)
+		if look == null or look.get_script() != site_look_script:
+			failures.append("%s did not load as a SiteLook." % path)
+			continue
+		if str(look.get("description")).is_empty():
+			failures.append("%s has no description." % path)
+		var overrides: Dictionary = look.get("season_overrides")
+		for season in overrides:
+			if not season in ["summer", "autumn", "winter", "spring"]:
+				failures.append("%s overrides unknown season %s." % [path, season])
+				continue
+			for key in overrides[season]:
+				if not (key in look):
+					failures.append("%s %s override names unknown property %s." % [path, season, key])
+		var before := var_to_str(look.get("sun_elevation"))
+		var base_fog := var_to_str(look.get("fog_tint_weight"))
+		for season in ["summer", "autumn", "winter", "spring"]:
+			look.call("resolved", season)
+		if var_to_str(look.get("sun_elevation")) != before or var_to_str(look.get("fog_tint_weight")) != base_fog:
+			failures.append("%s: resolved() mutated the base profile." % path)
+	var bohus: Resource = load("res://sites/looks/bohus_bagaholmen.tres")
+	if bohus != null and not is_equal_approx(float(bohus.call("resolved", "winter").get("sun_elevation")), 12.0):
+		failures.append("bohus_bagaholmen winter look did not resolve its 12 degree sun.")
+	var source := _read_text("res://scripts/main.gd", failures)
+	for function_name in ["_apply_site_look", "_configure_water", "_apply_sun_time", "_ensure_valley_mist"]:
+		var start := source.find("\nfunc %s(" % function_name)
+		if start < 0:
+			failures.append("main.gd has no %s()." % function_name)
+			continue
+		var end := source.find("\nfunc ", start + 1)
+		var body := source.substr(start, end - start if end > 0 else -1)
+		for site_id in site_ids:
+			if body.contains("\"%s\"" % site_id):
+				failures.append("main.gd %s() branches on site id %s; use its look profile." % [function_name, site_id])
 
 
 func _check_m3_1_main_methods(failures: Array[String]) -> void:

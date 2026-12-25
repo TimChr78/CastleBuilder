@@ -37,6 +37,8 @@ uniform float snow_cover : hint_range(0.0, 1.0) = 0.0;
 uniform float autumn_warmth : hint_range(0.0, 1.0) = 0.0;
 // Gentle organic flutter. Set to 0.0 for reduced-motion captures.
 uniform float wind_strength : hint_range(0.0, 1.0) = 0.08;
+// Per-card value spread (wall ivy uses a wider one than tree crowns).
+uniform float card_value_spread : hint_range(0.0, 1.0) = 0.22;
 
 varying vec3 v_world_pos;
 varying vec3 v_world_normal;
@@ -51,15 +53,16 @@ float hash12(vec2 p) {
 	return fract((p3.x + p3.y) * p3.z);
 }
 
+// Shared 256x256 white-noise lattice (scripts/noise_lattice.gd).
+global uniform sampler2D cb_noise_lattice : filter_nearest, repeat_enable;
+
 float value_noise2(vec2 p) {
 	vec2 i = floor(p);
-	vec2 f = fract(p);
+	vec2 f = p - i;
 	vec2 u = f * f * (3.0 - 2.0 * f);
-	float a = hash12(i);
-	float b = hash12(i + vec2(1.0, 0.0));
-	float c = hash12(i + vec2(0.0, 1.0));
-	float d = hash12(i + vec2(1.0, 1.0));
-	return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+	// One gather fetches the four lattice corners (w=00, z=10, x=01, y=11).
+	vec4 g = textureGather(cb_noise_lattice, (i + 1.0) * (1.0 / 256.0));
+	return mix(mix(g.w, g.z, u.x), mix(g.x, g.y, u.x), u.y);
 }
 
 // Two-octave fine snow noise: settles frost organically into crown crevices.
@@ -131,7 +134,7 @@ void fragment() {
 	vec3 cool_crown = vec3(0.74, 0.86, 0.72);
 	vec3 warm_crown = vec3(1.18, 1.08, 0.70);
 	vec3 species_tint = mix(cool_crown, warm_crown, smoothstep(0.15, 0.85, tree_hash));
-	float value = 0.84 + tree_hash2 * 0.34 + (card_hash - 0.5) * 0.22;
+	float value = 0.84 + tree_hash2 * 0.34 + (card_hash - 0.5) * card_value_spread;
 	albedo *= mix(species_tint, vec3(1.0), autumn_warmth * 0.65) * value;
 
 	// Phase 44B: species-true Autumn. A per-tree hash picks one of three muted

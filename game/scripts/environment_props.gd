@@ -146,6 +146,8 @@ const GRANITE_MOSS := Color(0.24, 0.30, 0.21)
 # Wall ivy sways more gently than tree crowns. Wall shrubs use a separate
 # palette for their baked leaf tones.
 const IVY_CARD_WIND := 0.03
+# E3: summer ivy tint on a white base_tint (see _apply_season_tints).
+const IVY_SUMMER_TINT := Vector3(0.15, 0.175, 0.21)
 const SHRUB_LEAF_BOTTOM := Color(0.28, 0.40, 0.20)
 const SHRUB_LEAF_TOP := Color(0.46, 0.62, 0.30)
 
@@ -165,6 +167,34 @@ const CLIFF_MODEL_PATHS: Array[String] = [
 	"res://assets/models/cliffs/cliff_3.glb",
 	"res://assets/models/cliffs/cliff_4.glb",
 ]
+
+# Poly Haven CC0 photogrammetry rock scans (E1). Index 0 (rock_09) also feeds
+# the wall-base cobbles. Each scan is normalised to a ~1 m radius and decimated
+# to ROCK_SCAN_MAX_TRIS before LODs are generated.
+const ROCK_SCAN_PATHS: Array[String] = [
+	"res://assets/models/rocks_cc0/rock_09/rock_09_1k.gltf",
+	"res://assets/models/rocks_cc0/namaqualand_boulder_05/namaqualand_boulder_05_1k.gltf",
+	"res://assets/models/rocks_cc0/namaqualand_boulder_04/namaqualand_boulder_04_1k.gltf",
+	"res://assets/models/rocks_cc0/boulder_01/boulder_01_1k.gltf",
+	"res://assets/models/rocks_cc0/rock_07/rock_07_1k.gltf",
+]
+# Per-scan linear albedo multiplier that maps each diffuse map's mean colour
+# onto rock_09's, so all scans grade to the same charcoal granite. Measured
+# from the 1k diffuse maps (mean linear RGB, rock_09 / scan).
+const ROCK_SCAN_ALBEDO_FACTORS: Array[Vector3] = [
+	Vector3(1.0, 1.0, 1.0),
+	Vector3(0.224, 0.190, 0.157),
+	Vector3(0.458, 0.508, 0.492),
+	Vector3(0.493, 0.443, 0.332),
+	Vector3(0.456, 0.418, 0.332),
+]
+const ROCK_SCAN_MAX_TRIS := 2000
+# Dry, lichened granite. The scans' ARM roughness channels are not usable as
+# shipped: rock_07 averages 0.30 and rock_09 0.51 (wet/polished captures), so
+# under a low sun they read as crumpled foil. The scans take this constant
+# instead, and the ARM map is used only for its red (ambient occlusion)
+# channel, imported at 512 px (tools/apply_texture_import_presets.py).
+const ROCK_SCAN_ROUGHNESS := 0.85
 
 # Imported Blender branching tree variants (real-world authored height). Each
 # species ships three deterministic silhouettes that are scattered evenly.
@@ -237,16 +267,23 @@ var _birch_bark_mat: StandardMaterial3D
 var _broadleaf_bark_mat: StandardMaterial3D
 var _boulder_mesh: ArrayMesh
 var _cc0_rock_material: StandardMaterial3D
+## All loaded rock scans (E1) and their graded scan materials, same order as
+## ROCK_SCAN_PATHS minus any that failed to load. _boulder_mesh is entry 0.
+var _rock_scan_meshes: Array[ArrayMesh] = []
+var _rock_scan_materials: Array[StandardMaterial3D] = []
+var _rock_scan_factors: Array[Vector3] = []
 var _tuft_mesh: ArrayMesh
 var _grass_clump_mesh: ArrayMesh
 var _grass_blade_mesh: ArrayMesh
 var _flower_clump_mesh: ArrayMesh
 var _ivy_patch_mesh: ArrayMesh
+var _ivy_patch_meshes: Array[ArrayMesh] = []
 var _shrub_mesh: ArrayMesh
 var _cliff_slab_meshes: Array[ArrayMesh] = []
 var _grass_material: Material
 var _grass_carpet_material: Material
 const GRASS_TUFT_TEX_PATH := "res://assets/textures/grass_tuft_card.png"
+const TEXTURE_LOADER := preload("res://scripts/texture_loader.gd")
 var _reduced_motion := false
 ## Live visual season shared with `main.gd` ("summer" default). Every scatter
 ## layer keeps its material reference so a season switch re-tints the whole
@@ -290,6 +327,8 @@ func set_textures(textures: Dictionary) -> void:
 	_birch_mesh = null
 	_broadleaf_mesh = null
 	_ivy_patch_mesh = null
+	_ivy_patch_meshes.clear()
+	_tree_shadow_proxies.clear()
 	_shrub_mesh = null
 
 
@@ -485,6 +524,11 @@ func rebuild(
 		_build_coastal_distant_isles(water_level)
 		# Staggered coastal ridges frame the sea behind the castle.
 		_build_coastal_peninsulas(water_level)
+
+	# Split map-wide MultiMeshes into spatial cells so frustum culling and
+	# mesh LOD selection work per cell instead of per whole island.
+	_cellify_layers()
+	_split_tree_shadows()
 
 	# Adopt the current live season on every freshly built layer, so a rebuild
 	# (site switch, edit) never snaps back to plain summer.
@@ -776,20 +820,13 @@ func _scatter_pines(
 		_tree_ground.append(spot)
 		# Calibrated against the old procedural pines so the real branching
 		# silhouettes tower over the meadow without dwarfing the castle.
-		var scale := PINE_MODEL_SCALE * rng.randf_range(0.94, 1.32)
+		var age := _tree_age_scale(rng, 0.94, 1.32)
 		# Phase 44B: coastal woodland groves mix saplings and tall sentinels.
 		if site_id == "coastal_headland":
-			scale = PINE_MODEL_SCALE * rng.randf_range(0.86, 1.16)
-		var variant := placed % layers.size()
-		var variant_mm := layers[variant].multimesh
-		var slot := counters[variant]
-		if slot >= variant_mm.instance_count:
+			age = _tree_age_scale(rng, 0.86, 1.16)
+		age.x *= PINE_MODEL_SCALE
+		if not _put_tree(layers, counters, spot, age, rng, 0.045):
 			continue
-		_record_canopy(spot, scale)
-		variant_mm.set_instance_transform(
-			slot, _transform_at(spot, scale, rng, 0.045)
-		)
-		counters[variant] = slot + 1
 		placed += 1
 	_finish_tree_layers(layers, counters)
 	_counts["pines"] = placed
@@ -850,19 +887,12 @@ func _scatter_birches(
 			continue
 		_tree_spots.append(Vector2(spot.x, spot.z))
 		_tree_ground.append(spot)
-		var scale := BIRCH_MODEL_SCALE * rng.randf_range(0.86, 1.32)
+		var age := _tree_age_scale(rng, 0.86, 1.32)
 		if site_id == "coastal_headland":
-			scale = BIRCH_MODEL_SCALE * rng.randf_range(0.80, 1.15)
-		var variant := placed % layers.size()
-		var variant_mm := layers[variant].multimesh
-		var slot := counters[variant]
-		if slot >= variant_mm.instance_count:
+			age = _tree_age_scale(rng, 0.80, 1.15)
+		age.x *= BIRCH_MODEL_SCALE
+		if not _put_tree(layers, counters, spot, age, rng, 0.06):
 			continue
-		_record_canopy(spot, scale)
-		variant_mm.set_instance_transform(
-			slot, _transform_at(spot, scale, rng, 0.06)
-		)
-		counters[variant] = slot + 1
 		placed += 1
 	_finish_tree_layers(layers, counters)
 	_counts["birches"] = placed
@@ -928,24 +958,14 @@ func _scatter_broadleaf(
 			continue
 		_tree_spots.append(Vector2(spot.x, spot.z))
 		_tree_ground.append(spot)
-		var scale := BROADLEAF_MODEL_SCALE * rng.randf_range(0.86, 1.45)
+		var age := _tree_age_scale(rng, 0.86, 1.45)
 		# Coastal shrubs and windswept broadleaf stay low and gnarled.
 		if site_id == "coastal_headland":
-			scale = (
-				BROADLEAF_MODEL_SCALE
-				* rng.randf_range(0.80, 1.15)
-				* rng.randf_range(0.62, 0.92)
-			)
-		var variant := placed % layers.size()
-		var variant_mm := layers[variant].multimesh
-		var slot := counters[variant]
-		if slot >= variant_mm.instance_count:
+			age = _tree_age_scale(rng, 0.80, 1.15)
+			age.x *= rng.randf_range(0.62, 0.92)
+		age.x *= BROADLEAF_MODEL_SCALE
+		if not _put_tree(layers, counters, spot, age, rng, 0.07):
 			continue
-		_record_canopy(spot, scale)
-		variant_mm.set_instance_transform(
-			slot, _transform_at(spot, scale, rng, 0.07)
-		)
-		counters[variant] = slot + 1
 		placed += 1
 	_finish_tree_layers(layers, counters)
 	_counts["broadleaf"] = placed
@@ -962,9 +982,8 @@ func _scatter_boulders(
 	var target := _boulder_target(site_id)
 	var bohus := site_id == "bohus_bagaholmen"
 	var coastal := site_id == "coastal_headland"
-	var boulder_mat: Material = _cc0_rock_material if _cc0_rock_material != null else _make_material()
-	var mmi := _create_layer("Boulders", _boulder_mesh, boulder_mat, target, true)
-	var mm := mmi.multimesh
+	# E1: every CC0 scan, each with its own graded photogrammetry material.
+	var rocks := _create_rock_set("Boulders", null, target, true)
 	var placed := 0
 	for _i in range(target * 40):
 		if placed >= target:
@@ -1018,43 +1037,22 @@ func _scatter_boulders(
 		# than dusting every slope evenly.
 		if rocky_shore and rng.randf() > _clump_density(spot, site_id, 3.1):
 			continue
-		var scale := rng.randf_range(0.55, 1.45)
+		# Power-law sizes: mostly modest rocks with the odd big erratic.
+		var scale := _rock_size(rng, 0.65, 2.6, 1.6)
 		if rocky_shore:
 			# Keep shoreline rocks bedded: oversized chips read as a pasted
-			# boulder stack on the Bohus shore. The Bohus branch below restores
-			# real mass deliberately, on far fewer rocks.
+			# boulder stack on the shore.
 			scale *= rng.randf_range(0.78, 1.00)
-		# Non-uniform scale gives each faceted rock its own granite silhouette.
-		var x_scale := scale * rng.randf_range(0.78, 1.30)
-		var y_scale := scale * rng.randf_range(0.60, 1.05)
-		var z_scale := scale * rng.randf_range(0.78, 1.30)
+		var bed := Vector2(0.26, 0.40)
 		if bohus:
-			# Phase 32B: the surviving Bagaholmen outcrops are 1.45-1.95x larger
-			# in XZ and 1.55x+ taller in Y, so they read as massive craggy
-			# Nordic granite bedrock shoulders with genuine vertical relief —
-			# never flat lily-pad plates on the foreshore.
-			x_scale *= rng.randf_range(1.45, 1.95)
-			z_scale *= rng.randf_range(1.45, 1.95)
-			y_scale *= rng.randf_range(1.55, 1.85)
-		var sink := y_scale * rng.randf_range(0.58, 0.80)
-		if bohus:
-			# Bed each outcrop 42% of its own height into the crag slope plus a
-			# touch of jitter: it grows out of the island bedrock instead of
-			# resting on the turf.
-			sink = y_scale * rng.randf_range(0.40, 0.46) + 0.12
+			# Phase 32B: the surviving Bagaholmen outcrops are massive craggy
+			# granite shoulders that grow out of the bedrock, never flat plates.
+			scale *= rng.randf_range(1.45, 1.85)
+			bed = Vector2(0.22, 0.30)
 		elif coastal:
-			# Coastal rocks vary 0.7-1.8x in mass and sit deeper, so the
-			# sea-washed edge breaks into boulders of genuinely different size.
-			var coast_vary := rng.randf_range(0.70, 1.80)
-			x_scale *= coast_vary
-			z_scale *= coast_vary
-			y_scale *= coast_vary * rng.randf_range(0.85, 1.12)
-			sink = y_scale * rng.randf_range(0.52, 0.70) + 0.10
-		var basis := Basis(Vector3.UP, rng.randf_range(0.0, TAU))
-		basis = basis * Basis(Vector3.RIGHT, rng.randf_range(-0.35, 0.35))
-		basis = basis * Basis(Vector3.FORWARD, rng.randf_range(-0.35, 0.35))
-		basis = basis.scaled(Vector3(x_scale, y_scale, z_scale))
-		mm.set_instance_transform(placed, Transform3D(basis, spot - Vector3(0.0, sink, 0.0)))
+			# Sea-washed rocks vary in mass and sit deeper.
+			scale *= rng.randf_range(0.70, 1.80)
+			bed = Vector2(0.30, 0.42)
 		var tint := Color(
 			rng.randf_range(0.82, 1.08),
 			rng.randf_range(0.82, 1.08),
@@ -1080,9 +1078,14 @@ func _scatter_boulders(
 		# pale pink-white granite tint that read as beach pebbles on turf.
 		if coastal:
 			tint = Color(tint.r * 0.70, tint.g * 0.73, tint.b * 0.76)
-		mm.set_instance_color(placed, tint)
-		placed += 1
-	mm.visible_instance_count = placed
+		# Shore rocks gather a couple of smaller satellites; inland rocks
+		# occasionally get one, so they read as small groups, not a grid.
+		var satellites := rng.randi_range(0, 2) if rocky_shore else (1 if rng.randf() < 0.3 else 0)
+		placed += _place_rock_cluster(
+			rocks, spot, normal, scale, mini(satellites, target - placed - 1), bed, tint, rng,
+			zones, water_level + 0.1
+		)
+	rocks.finish()
 	_counts["boulders"] = placed
 
 
@@ -2321,8 +2324,16 @@ func _apply_season_tints() -> void:
 	_apply_tree_season(
 		_pine_mesh, _pine_card_mat, pine, crown_snow, minf(warmth, 0.08)
 	)
-	var ivy_tint := Vector3(1.24, 0.97, 0.81) if _season == "autumn" else (
-		Vector3(0.18, 0.30, 0.14) if _season == "summer" else shrub
+	# E3: ivy is evergreen, so every season scales one dark, muted ivy green
+	# (~0.021, 0.037, 0.012 linear on the leaf card) instead of reusing the
+	# shrub tints, which made spring and winter ivy ~3x brighter than summer.
+	# The old summer tint multiplied the saturated leaf card to green ~13x blue.
+	var ivy_tint := IVY_SUMMER_TINT * (
+		Vector3(1.12, 1.0, 0.80) if _season == "autumn" else (
+			Vector3(0.92, 0.95, 1.0) if _season == "winter" else (
+				Vector3(1.04, 1.10, 0.96) if _season == "spring" else Vector3.ONE
+			)
+		)
 	)
 	_apply_material_season(_ivy_season_material, ivy_tint, shrub_snow, warmth * 0.20)
 	_apply_material_season(_shrub_season_material, shrub, shrub_snow, warmth)
@@ -2346,6 +2357,19 @@ func _apply_season_tints() -> void:
 		# seasons (without letting summer's white season tint reset it to brown).
 		cobble_tint = Vector3(cliff.x * 0.24, cliff.y * 0.28, cliff.z * 0.33)
 	_apply_material_season(_base_cobble_material, cobble_tint, cliff_snow * 0.85, warmth)
+	# E1: every rock scan takes the same grade, then its own albedo factor so
+	# the brighter Namaqualand and boulder_01 maps land on rock_09's granite.
+	var scan_tint := Vector3(cliff.x * 0.24, cliff.y * 0.28, cliff.z * 0.33)
+	for i in range(_rock_scan_materials.size()):
+		var scan_material := _rock_scan_materials[i]
+		if scan_material == null or (scan_material == _base_cobble_material and i == 0):
+			continue
+		_apply_material_season(scan_material, scan_tint, cliff_snow * 0.85, warmth)
+		var linear := scan_material.albedo_color.srgb_to_linear()
+		var factor := _rock_scan_factors[i]
+		scan_material.albedo_color = Color(
+			linear.r * factor.x, linear.g * factor.y, linear.b * factor.z
+		).linear_to_srgb()
 
 
 func _apply_tree_season(
@@ -2415,6 +2439,104 @@ func _create_layer(
 	return mmi
 
 
+## Return `mesh` with automatic LODs (meshoptimizer via ImporterMesh). Meshes
+## built at runtime from GLTFDocument or surface arrays carry no LODs, so the
+## renderer would draw full-detail rocks and trees at any distance.
+func _with_lods(mesh: Mesh) -> Mesh:
+	if mesh == null or not (mesh is ArrayMesh) or mesh.get_surface_count() == 0:
+		return mesh
+	var source := mesh as ArrayMesh
+	if source.surface_get_primitive_type(0) != Mesh.PRIMITIVE_TRIANGLES:
+		return mesh
+	var importer := ImporterMesh.new()
+	for surface in range(source.get_surface_count()):
+		importer.add_surface(
+			source.surface_get_primitive_type(surface),
+			source.surface_get_arrays(surface),
+			[],
+			{},
+			source.surface_get_material(surface),
+			source.surface_get_name(surface)
+		)
+	importer.generate_lods(25.0, 60.0, [])
+	var out := importer.get_mesh()
+	return out if out != null else mesh
+
+
+const LAYER_CELL_SIZE := 64.0
+const LAYER_CELL_MIN_INSTANCES := 24
+
+
+## Split every large, spatially spread MultiMeshInstance3D layer into
+## LAYER_CELL_SIZE square cells. One MultiMesh spanning the whole site is
+## culled and LOD-selected as a single object, so a rock 400 m away was
+## drawn at full detail because another sat at the camera's feet. Cells keep
+## the shared mesh/material resources, so season tints still apply in one go.
+func _cellify_layers() -> void:
+	var originals := _layer_nodes.duplicate()
+	for node in originals:
+		if not (node is MultiMeshInstance3D) or node == _bohus_ice:
+			continue
+		var mmi := node as MultiMeshInstance3D
+		if String(mmi.name).begins_with("GrassChunk"):
+			continue
+		var mm := mmi.multimesh
+		if mm == null or mm.mesh == null or mm.transform_format != MultiMesh.TRANSFORM_3D:
+			continue
+		var count := mm.visible_instance_count if mm.visible_instance_count >= 0 else mm.instance_count
+		if count < LAYER_CELL_MIN_INSTANCES:
+			continue
+		var buckets := {}
+		for i in range(count):
+			var xf := mm.get_instance_transform(i)
+			var key := Vector2i(
+				floori(xf.origin.x / LAYER_CELL_SIZE), floori(xf.origin.z / LAYER_CELL_SIZE)
+			)
+			if not buckets.has(key):
+				buckets[key] = []
+			# Plain Array: a PackedInt32Array stored in a Dictionary is a
+			# copy-on-write value, so appending to it would be lost.
+			(buckets[key] as Array).append(i)
+		if buckets.size() < 2:
+			continue
+		var keys := buckets.keys()
+		keys.sort()
+		for key in keys:
+			var ids: Array = buckets[key]
+			var cell_mm := MultiMesh.new()
+			cell_mm.transform_format = MultiMesh.TRANSFORM_3D
+			cell_mm.use_colors = mm.use_colors
+			cell_mm.use_custom_data = mm.use_custom_data
+			cell_mm.mesh = mm.mesh
+			cell_mm.instance_count = ids.size()
+			for j in range(ids.size()):
+				var src: int = ids[j]
+				cell_mm.set_instance_transform(j, mm.get_instance_transform(src))
+				if mm.use_colors:
+					cell_mm.set_instance_color(j, mm.get_instance_color(src))
+				if mm.use_custom_data:
+					cell_mm.set_instance_custom_data(j, mm.get_instance_custom_data(src))
+			var cell := MultiMeshInstance3D.new()
+			cell.name = "%s_cell_%d_%d" % [mmi.name, key.x, key.y]
+			cell.multimesh = cell_mm
+			cell.material_override = mmi.material_override
+			cell.cast_shadow = mmi.cast_shadow
+			cell.gi_mode = mmi.gi_mode
+			cell.layers = mmi.layers
+			cell.lod_bias = mmi.lod_bias
+			cell.visibility_range_begin = mmi.visibility_range_begin
+			cell.visibility_range_end = mmi.visibility_range_end
+			cell.visibility_range_begin_margin = mmi.visibility_range_begin_margin
+			cell.visibility_range_end_margin = mmi.visibility_range_end_margin
+			cell.visibility_range_fade_mode = mmi.visibility_range_fade_mode
+			cell.transform = mmi.transform
+			mmi.get_parent().add_child(cell)
+			_layer_nodes.append(cell)
+		_layer_nodes.erase(mmi)
+		mmi.get_parent().remove_child(mmi)
+		mmi.free()
+
+
 ## Build one MultiMesh layer per imported GLB variant so each species scatters
 ## three distinct branching silhouettes. Imported material colours and vertex
 ## colours carry the crown palette, so the layers must not use per-instance
@@ -2440,7 +2562,274 @@ func _create_tree_layers(
 	return layers
 
 
+## E1: one MultiMesh layer per rock scan, so every silhouette appears and
+## each keeps its own LOD chain. `put()` picks a random scan and falls through
+## to the next one when that layer is full.
+class RockSet:
+	var layers: Array[MultiMeshInstance3D] = []
+	var counters := PackedInt32Array()
+	## Per-variant mesh bottom (AABB min y) and height, in mesh units. The
+	## scans are normalised by their longest axis, so a flat slab is far
+	## shallower than a round boulder and needs its own bedding depth.
+	var bottoms := PackedFloat32Array()
+	var heights := PackedFloat32Array()
+
+	## Place one rock standing on `ground` with `bed` (0..1) of its height buried.
+	func put(
+		basis: Basis, y_scale: float, ground: Vector3, bed: float, color: Color,
+		rng: RandomNumberGenerator
+	) -> bool:
+		if layers.is_empty():
+			return false
+		var start := rng.randi_range(0, layers.size() - 1)
+		for step in range(layers.size()):
+			var i := (start + step) % layers.size()
+			var mm := layers[i].multimesh
+			if counters[i] < mm.instance_count:
+				var lift := (-bottoms[i] - bed * heights[i]) * y_scale
+				mm.set_instance_transform(counters[i], Transform3D(basis, ground + Vector3(0.0, lift, 0.0)))
+				if mm.use_colors:
+					mm.set_instance_color(counters[i], color)
+				counters[i] += 1
+				return true
+		return false
+
+	func count() -> int:
+		var total := 0
+		for c in counters:
+			total += c
+		return total
+
+	func finish() -> void:
+		for i in range(layers.size()):
+			layers[i].multimesh.visible_instance_count = counters[i]
+
+
+## Build a RockSet named `<base_name>_<variant>`. A null `material` keeps each
+## scan's graded photogrammetry material; otherwise it overrides all of them
+## (the triplanar cliff material on Bohus). Falls back to `_boulder_mesh`.
+func _create_rock_set(
+	base_name: String, material: Material, capacity: int, cast_shadow: bool
+) -> RockSet:
+	var rocks := RockSet.new()
+	var meshes: Array[ArrayMesh] = _rock_scan_meshes
+	if meshes.is_empty():
+		meshes = [_boulder_mesh]
+	var per_variant := int(ceil(float(capacity) / float(meshes.size())))
+	for i in range(meshes.size()):
+		var layer_material: Material = material
+		if layer_material == null:
+			layer_material = (
+				_rock_scan_materials[i] if i < _rock_scan_materials.size() else _make_material()
+			)
+		rocks.layers.append(
+			_create_layer("%s_%d" % [base_name, i], meshes[i], layer_material, per_variant, cast_shadow)
+		)
+		rocks.counters.append(0)
+		var bounds := meshes[i].get_aabb()
+		rocks.bottoms.append(bounds.position.y)
+		rocks.heights.append(bounds.size.y)
+	return rocks
+
+
+## Truncated power-law (Pareto) size between `lo` and `hi`: many small rocks,
+## a few big ones. `alpha` ~1.5 matches natural boulder fields.
+func _rock_size(rng: RandomNumberGenerator, lo: float, hi: float, alpha: float = 1.5) -> float:
+	var ratio := pow(lo / hi, alpha)
+	var u := rng.randf()
+	return lo / pow(1.0 - u * (1.0 - ratio), 1.0 / alpha)
+
+
+## One natural rock cluster: an anchor rock plus `satellites` smaller ones
+## bedded around it, following the local slope. `sink` is the range of the
+## fraction of each rock's height buried. Returns how many rocks were placed.
+func _place_rock_cluster(
+	rocks: RockSet,
+	centre: Vector3,
+	normal: Vector3,
+	anchor: float,
+	satellites: int,
+	sink: Vector2,
+	tint: Color,
+	rng: RandomNumberGenerator,
+	zones: Array = [],
+	min_y: float = -INF,
+	small_rocks: RockSet = null,
+	small_below: float = 0.0
+) -> int:
+	var placed := 0
+	for k in range(satellites + 1):
+		var size := anchor
+		var pos := centre
+		if k > 0:
+			size = anchor * rng.randf_range(0.28, 0.62)
+			var off := Vector2.from_angle(rng.randf_range(0.0, TAU)) * anchor * rng.randf_range(0.85, 1.9)
+			var rise := -(normal.x * off.x + normal.z * off.y) / maxf(normal.y, 0.25)
+			pos = centre + Vector3(off.x, clampf(rise, -1.8, 1.8), off.y)
+			if pos.y < min_y:
+				continue
+			if not zones.is_empty() and _is_excluded(Vector2(pos.x, pos.z), zones):
+				continue
+		var y_scale := size * rng.randf_range(0.62, 1.0)
+		var basis := Basis(Vector3.UP, rng.randf_range(0.0, TAU))
+		basis = basis * Basis(Vector3.RIGHT, rng.randf_range(-0.30, 0.30))
+		basis = basis * Basis(Vector3.FORWARD, rng.randf_range(-0.30, 0.30))
+		basis = basis.scaled(Vector3(
+			size * rng.randf_range(0.82, 1.22), y_scale, size * rng.randf_range(0.82, 1.22)
+		))
+		var jitter := rng.randf_range(0.90, 1.10)
+		var color := Color(tint.r * jitter, tint.g * jitter, tint.b * jitter)
+		# Rocks under `small_below` go to the non-shadow-casting set: contact
+		# shadows and SSAO ground them, and the 4-cascade shadow map is the
+		# expensive part of a big rock field.
+		var target_set := small_rocks if small_rocks != null and size < small_below else rocks
+		if target_set.put(basis, y_scale, pos, rng.randf_range(sink.x, sink.y), color, rng):
+			placed += 1
+	return placed
+
+
 ## Commit the per-layer visible counts after an even variant scatter.
+## Trees within this camera distance cast their real alpha-tested leaf-card
+## shadows; beyond it an opaque crown proxy casts instead.
+const TREE_CARD_SHADOW_RANGE := 70.0
+const TREE_SHADOW_PROXY_SHRINK := 0.95
+var _tree_shadow_proxies := {}
+
+
+## Foliage overdraw follow-up: tree shadow casting cost 0.82 ms of the close
+## shot and 0.44 ms of the overview at 1440p High (most of the trees' cost),
+## because every alpha-scissored leaf card ran its fragment shader in all four
+## cascades. Past ~50 m the trees land in cascades 3-4, whose 0.1-0.2 m texels
+## blur the card gaps anyway. Each GLB tree cell now draws without casting,
+## plus two shadows-only twins switched by camera distance: the same cards up
+## to TREE_CARD_SHADOW_RANGE, and an opaque low-poly crown beyond it (Godot's
+## depth-only fast path, no fragment shader).
+func _split_tree_shadows() -> void:
+	for node in _layer_nodes.duplicate():
+		if not (node is MultiMeshInstance3D):
+			continue
+		var mmi := node as MultiMeshInstance3D
+		var layer_name := String(mmi.name)
+		if not (layer_name.begins_with("Pines_") or layer_name.begins_with("Broadleaf_") \
+				or layer_name.begins_with("Birches_")):
+			continue
+		if mmi.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+			continue
+		var mm := mmi.multimesh
+		if mm == null or mm.mesh == null or mm.mesh.get_surface_count() < 2:
+			continue
+		var count := mm.visible_instance_count if mm.visible_instance_count >= 0 else mm.instance_count
+		if count <= 0:
+			continue
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+		var near := MultiMeshInstance3D.new()
+		near.name = layer_name + "_shadow_cards"
+		near.multimesh = mm
+		near.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+		near.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+		near.visibility_range_end = TREE_CARD_SHADOW_RANGE
+		near.visibility_range_end_margin = 6.0
+		near.transform = mmi.transform
+
+		var proxy_mm := MultiMesh.new()
+		proxy_mm.transform_format = MultiMesh.TRANSFORM_3D
+		proxy_mm.use_colors = mm.use_colors
+		proxy_mm.use_custom_data = mm.use_custom_data
+		proxy_mm.mesh = _tree_shadow_proxy(mm.mesh)
+		proxy_mm.instance_count = mm.instance_count
+		var data := mm.buffer
+		if not data.is_empty() and data.size() == proxy_mm.buffer.size():
+			proxy_mm.buffer = data
+		else:
+			for i in range(count):
+				proxy_mm.set_instance_transform(i, mm.get_instance_transform(i))
+		proxy_mm.visible_instance_count = count
+		var far := MultiMeshInstance3D.new()
+		far.name = layer_name + "_shadow_proxy"
+		far.multimesh = proxy_mm
+		far.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+		far.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+		far.visibility_range_begin = TREE_CARD_SHADOW_RANGE
+		far.visibility_range_begin_margin = 6.0
+		far.transform = mmi.transform
+
+		var parent := mmi.get_parent()
+		parent.add_child(near)
+		parent.add_child(far)
+		_layer_nodes.append(near)
+		_layer_nodes.append(far)
+
+
+## Opaque shadow caster for one tree variant: an ellipsoid inside the canopy
+## card bounds (shrunk so its solid shadow covers about as much ground as the
+## gappy card cloud) plus a trunk prism.
+func _tree_shadow_proxy(tree: Mesh) -> ArrayMesh:
+	if _tree_shadow_proxies.has(tree):
+		return _tree_shadow_proxies[tree]
+	var crown := _surface_aabb(tree, 1)
+	var bark := _surface_aabb(tree, 0)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var centre := crown.get_center()
+	var radii := crown.size * 0.5 * TREE_SHADOW_PROXY_SHRINK
+	var rings := 6
+	var segments := 10
+	for r in range(rings):
+		var t0 := PI * float(r) / float(rings)
+		var t1 := PI * float(r + 1) / float(rings)
+		for g in range(segments):
+			var p0 := TAU * float(g) / float(segments)
+			var p1 := TAU * float(g + 1) / float(segments)
+			var a := _ellipsoid_point(centre, radii, t0, p0)
+			var b := _ellipsoid_point(centre, radii, t1, p0)
+			var c := _ellipsoid_point(centre, radii, t1, p1)
+			var d := _ellipsoid_point(centre, radii, t0, p1)
+			for v in [a, b, c, a, c, d]:
+				st.add_vertex(v)
+	# Trunk from the ground to the crown's lower third.
+	var half := maxf(minf(bark.size.x, bark.size.z) * 0.08, 0.06)
+	var bottom := bark.position.y
+	var top := centre.y - radii.y * 0.4
+	var bx := bark.get_center().x
+	var bz := bark.get_center().z
+	var corners := [
+		Vector2(-half, -half), Vector2(half, -half), Vector2(half, half), Vector2(-half, half)
+	]
+	for i in range(4):
+		var p: Vector2 = corners[i]
+		var q: Vector2 = corners[(i + 1) % 4]
+		var v0 := Vector3(bx + p.x, bottom, bz + p.y)
+		var v1 := Vector3(bx + q.x, bottom, bz + q.y)
+		var v2 := Vector3(bx + q.x, top, bz + q.y)
+		var v3 := Vector3(bx + p.x, top, bz + p.y)
+		for v in [v0, v2, v1, v0, v3, v2]:
+			st.add_vertex(v)
+	st.generate_normals()
+	var proxy := st.commit()
+	var material := StandardMaterial3D.new()
+	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	proxy.surface_set_material(0, material)
+	_tree_shadow_proxies[tree] = proxy
+	return proxy
+
+
+func _ellipsoid_point(centre: Vector3, radii: Vector3, theta: float, phi: float) -> Vector3:
+	return centre + Vector3(
+		sin(theta) * cos(phi) * radii.x, cos(theta) * radii.y, sin(theta) * sin(phi) * radii.z
+	)
+
+
+func _surface_aabb(mesh: Mesh, surface: int) -> AABB:
+	var verts: PackedVector3Array = mesh.surface_get_arrays(surface)[Mesh.ARRAY_VERTEX]
+	if verts.is_empty():
+		return mesh.get_aabb()
+	var box := AABB(verts[0], Vector3.ZERO)
+	for v in verts:
+		box = box.expand(v)
+	return box
+
+
 func _finish_tree_layers(
 	layers: Array[MultiMeshInstance3D], counters: PackedInt32Array
 ) -> void:
@@ -2553,16 +2942,7 @@ func _make_grass_carpet_material() -> Material:
 	var mat := _make_grass_material()
 	if mat is ShaderMaterial:
 		var dup := (mat as ShaderMaterial).duplicate() as ShaderMaterial
-		var tex: Texture2D = null
-		if ResourceLoader.exists(GRASS_TUFT_TEX_PATH):
-			tex = load(GRASS_TUFT_TEX_PATH) as Texture2D
-		if tex == null:
-			var abs_path := ProjectSettings.globalize_path(GRASS_TUFT_TEX_PATH)
-			if FileAccess.file_exists(abs_path):
-				var img := Image.load_from_file(abs_path)
-				if img != null and not img.is_empty():
-					img.generate_mipmaps()
-					tex = ImageTexture.create_from_image(img)
+		var tex: Texture2D = TEXTURE_LOADER.texture(GRASS_TUFT_TEX_PATH)
 		if tex != null:
 			dup.set_shader_parameter("use_tuft_card", true)
 			dup.set_shader_parameter("tuft_tex", tex)
@@ -2735,6 +3115,55 @@ func _edge_feather_accept(spot: Vector3, rng: RandomNumberGenerator) -> bool:
 	var noise := coarse * 0.68 + fine * 0.32
 	var accept := lerpf(0.06, 1.0, smoothstep(0.0, 1.0, edge_t))
 	return rng.randf() < accept * (0.35 + 1.05 * noise)
+
+
+## E2: tree age classes. Uniform scale draws in a narrow band made every
+## stand one even height of identical crowns. Returns Vector2(height scale,
+## crown width factor) relative to the species' mature band [lo, hi]:
+## 14% saplings, 26% young trees, 46% mature, 14% broad veterans. The width
+## factor stretches the crown sideways independently of the height, so one
+## authored silhouette reads as several trees.
+func _tree_age_scale(rng: RandomNumberGenerator, lo: float, hi: float) -> Vector2:
+	var roll := rng.randf()
+	if roll < 0.14:
+		return Vector2(lo * rng.randf_range(0.56, 0.76), rng.randf_range(0.80, 0.98))
+	if roll < 0.40:
+		return Vector2(lo * rng.randf_range(0.78, 1.0), rng.randf_range(0.86, 1.06))
+	if roll < 0.86:
+		return Vector2(rng.randf_range(lo, hi), rng.randf_range(0.90, 1.12))
+	return Vector2(hi * rng.randf_range(1.0, 1.16), rng.randf_range(1.04, 1.22))
+
+
+## Yaw, small lean, then a crown-widening scale in the tree's own frame.
+func _tree_transform(
+	position: Vector3, age: Vector2, rng: RandomNumberGenerator, tilt: float
+) -> Transform3D:
+	var basis := Basis(Vector3.UP, rng.randf_range(0.0, TAU))
+	if tilt > 0.0:
+		var axis := Vector3(rng.randf_range(-1.0, 1.0), 0.0, rng.randf_range(-1.0, 1.0))
+		if axis.length_squared() > 1e-4:
+			basis = basis * Basis(axis.normalized(), rng.randf_range(-tilt, tilt))
+	var width := age.x * age.y
+	return Transform3D(basis * Basis.from_scale(Vector3(width, age.x, width)), position)
+
+
+## Place one on-tile tree in a random variant layer (falling through to the
+## next when full) and record its canopy for the grounding mask. A modulo
+## pick cycled the variants in placement order, so neighbours repeated.
+func _put_tree(
+	layers: Array[MultiMeshInstance3D], counters: PackedInt32Array, spot: Vector3,
+	age: Vector2, rng: RandomNumberGenerator, tilt: float
+) -> bool:
+	var start := rng.randi_range(0, layers.size() - 1)
+	for step in range(layers.size()):
+		var i := (start + step) % layers.size()
+		var mm := layers[i].multimesh
+		if counters[i] < mm.instance_count:
+			_record_canopy(spot, age.x * sqrt(age.y))
+			mm.set_instance_transform(counters[i], _tree_transform(spot, age, rng, tilt))
+			counters[i] += 1
+			return true
+	return false
 
 
 func _transform_at(
@@ -3351,15 +3780,20 @@ func _scatter_wall_ivy_and_shrubs(
 	var front_angle := PI * 0.5 - 0.65
 	# Spare slots guarantee clustered climbing growth on every round tower.
 	# Preserve the leaf shader’s packed per-vertex AO, sway and jitter channels.
-	var ivy_layer := _create_layer(
-		"WallIvy",
-		_ivy_patch_mesh,
-		null,
-		ivy_target * 3 + towers.size() * 9 + 10,
-		true, false
-	)
-	var ivy_mm := ivy_layer.multimesh
-	var ivy_capacity := ivy_mm.instance_count
+	var ivy_capacity := ivy_target * 3 + towers.size() * 9 + 10
+	var ivy_layers: Array[MultiMeshInstance3D] = []
+	for variant in range(_ivy_patch_meshes.size()):
+		ivy_layers.append(_create_layer(
+			"WallIvy_%d" % variant,
+			_ivy_patch_meshes[variant],
+			null,
+			ivy_capacity,
+			# Godot 4.8 directional contact shadows ground the ivy on the wall
+			# face; casting into the 4-split shadow map only added speckled acne.
+			false, false
+		))
+	var ivy_counters := PackedInt32Array()
+	ivy_counters.resize(ivy_layers.size())
 	var coastal := site_id == "coastal_headland"
 	var shrub_target := 465 if coastal else 75
 	var shrub_layer := _create_layer("WallShrubs", _shrub_mesh, null, shrub_target, false)
@@ -3469,7 +3903,7 @@ func _scatter_wall_ivy_and_shrubs(
 					height_offset + rng.randf_range(-0.06, 0.10),
 					tangent.y * lateral
 				)
-				ivy_mm.set_instance_transform(ivy_placed, Transform3D(basis, piece))
+				_put_ivy(ivy_layers, ivy_counters, Transform3D(basis, piece))
 				ivy_placed += 1
 
 	# Dedicated round-tower pass: 2-3 clustered growths per drum, spread across
@@ -3539,9 +3973,10 @@ func _scatter_wall_ivy_and_shrubs(
 					base_y + height_offset + rng.randf_range(-0.06, 0.10),
 					tower_centre.y + shot_outward.y * (radius - 0.05)
 				)
-				ivy_mm.set_instance_transform(ivy_placed, Transform3D(basis, piece))
+				_put_ivy(ivy_layers, ivy_counters, Transform3D(basis, piece))
 				ivy_placed += 1
-	ivy_mm.visible_instance_count = ivy_placed
+	for variant in range(ivy_layers.size()):
+		ivy_layers[variant].multimesh.visible_instance_count = ivy_counters[variant]
 	_counts["ivy"] = ivy_placed
 
 	# Wider coastal belts tuck bronze bracken and heather around the wall feet
@@ -3730,23 +4165,25 @@ func _scatter_bohus_heath(
 ) -> void:
 	if verts.is_empty() or normals.size() != verts.size():
 		return
-	var shrub_target := 2500
+	# E1: 2500 -> 1700 heath cushions. The evenly sprinkled bright sprigs
+	# read as confetti between the shore rocks.
+	var shrub_target := 1700
 	var tuft_target := 5800
-	var shore_boulder_target := 980
+	# E1: ~600 scanned rocks in noise-masked clusters (anchor + satellites)
+	# replace the 980 faceted spheres that carpeted the shore evenly.
+	var shore_boulder_target := 760
 	var shrub_mm := _create_layer(
 		"BohusHeath", _shrub_mesh, null, shrub_target, false
 	).multimesh
 	var tuft_mm := _create_layer(
 		"BohusHeathTufts", _tuft_mesh, _make_tuft_material(), tuft_target, false
 	).multimesh
+	# The scans take the triplanar cliff material so they share the slabs'
+	# moss caps, wet waterline and winter snow.
 	var rock_mat: Material = _cliff_season_material if _cliff_season_material != null else _make_material()
-	var rock_mesh := _build_boulder_mesh()
-	var cobble_mm := _create_layer(
-		"BohusCreviceRubble", rock_mesh, rock_mat, 640, false
-	).multimesh
-	var shore_mm := _create_layer(
-		"BohusShorelineBoulders", rock_mesh, rock_mat, shore_boulder_target, true
-	).multimesh
+	var rubble := _create_rock_set("BohusCreviceRubble", rock_mat, 640, false)
+	var shore := _create_rock_set("BohusShorelineBoulders", rock_mat, 300, true)
+	var shore_small := _create_rock_set("BohusShorelineStones", rock_mat, shore_boulder_target, false)
 	var cobble_placed := 0
 	var shrub_placed := 0
 	var tuft_placed := 0
@@ -3770,8 +4207,12 @@ func _scatter_bohus_heath(
 			continue
 		candidates.append(i)
 
-	# Continuous ring of dark mossy shoreline & lower cliff-skirt boulders
-	# anchoring the island crag (including steep western overhangs) into the river.
+	# Shoreline and lower cliff-skirt boulders anchoring the crag into the
+	# river. A low-frequency mask gathers them into rock fields with bare
+	# wet shore between; each field is an anchor boulder with smaller
+	# satellites, sizes drawn from a power law (many small, few massive).
+	var shore_seed := _site_seed("bohus_bagaholmen") + 311
+	var granite := Color(GRANITE_MID.r, GRANITE_MID.g, GRANITE_MID.b)
 	while not shore_candidates.is_empty() and shore_placed < shore_boulder_target:
 		var spick := rng.randi_range(0, shore_candidates.size() - 1)
 		var sidx := shore_candidates[spick]
@@ -3784,28 +4225,17 @@ func _scatter_bohus_heath(
 			continue
 		if _is_excluded_margin(splanar, zones, 0.8):
 			continue
-		var cluster := rng.randi_range(2, 3)
-		for _ci in range(cluster):
-			if shore_placed >= shore_boulder_target:
-				break
-			var off := Vector2.from_angle(rng.randf_range(0.0, TAU)) * rng.randf_range(0.0, 2.25)
-			var rise := -(sn.x * off.x + sn.z * off.y) / maxf(sn.y, 0.25)
-			var bpos := sv + Vector3(off.x, clampf(rise, -1.6, 1.6), off.y)
-			if bpos.y < water_level - 0.35 or bpos.y > water_level + 9.0:
-				continue
-			var bx := rng.randf_range(1.20, 3.05)
-			var by := rng.randf_range(0.85, 2.05)
-			var bz := rng.randf_range(1.20, 3.05)
-			var bbasis := Basis(Vector3.UP, rng.randf_range(0.0, TAU))
-			bbasis = bbasis * Basis(Vector3.RIGHT, rng.randf_range(-0.28, 0.28))
-			bbasis = bbasis * Basis(Vector3.FORWARD, rng.randf_range(-0.28, 0.28))
-			bbasis = bbasis.scaled(Vector3(bx, by, bz))
-			var bsink := by * rng.randf_range(0.40, 0.56)
-			shore_mm.set_instance_transform(
-				shore_placed, Transform3D(bbasis, bpos - Vector3(0.0, bsink, 0.0))
-			)
-			shore_mm.set_instance_color(shore_placed, Color(1.0, 1.0, 1.0))
-			shore_placed += 1
+		var field := _value_noise(splanar.x * 0.055, splanar.y * 0.055, shore_seed)
+		var in_field := field > 0.36
+		# Outside the fields only an occasional lone rock survives.
+		if not in_field and rng.randf() > 0.16:
+			continue
+		var anchor := _rock_size(rng, 2.0, 6.0, 1.3) if in_field else _rock_size(rng, 1.3, 2.8, 1.8)
+		var satellites := rng.randi_range(2, 4) if in_field else rng.randi_range(0, 1)
+		shore_placed += _place_rock_cluster(
+			shore, sv, sn, anchor, satellites, Vector2(0.18, 0.32), granite, rng,
+			zones, water_level - 0.35, shore_small, 2.2
+		)
 
 	# Dense sunlit mossy heather & wild-grass carpet across the crag slopes,
 	# jittered off the terrain vertex grid so lower slopes read as lush living
@@ -3822,7 +4252,7 @@ func _scatter_bohus_heath(
 		var drift := _value_noise(planar.x * 0.20, planar.y * 0.20, seed_value)
 		var crag := normal.y < 0.74
 		var low_shore := ground.y < water_level + 14.0
-		var threshold := rng.randf_range(0.24, 0.54) - (0.28 if crag else 0.0) - (0.26 if low_shore else 0.0)
+		var threshold := rng.randf_range(0.30, 0.60) - (0.24 if crag else 0.0) - (0.22 if low_shore else 0.0)
 		if drift < threshold:
 			continue
 		if _distance_squared_to_segment(planar, path_a, path_b) < 1.6 * 1.6:
@@ -3851,24 +4281,29 @@ func _scatter_bohus_heath(
 			shrub_mm.set_instance_transform(
 				shrub_placed, Transform3D(basis, cpos - up_dir * 0.14)
 			)
-			# _shrub_mesh already bakes deep green SHRUB_LEAF vertex colors, so
-			# keep instance tints bright (0.78..1.15) for sunlit coastal olive,
-			# golden moss and warm heather-rose blooms instead of crushing black.
+			# _shrub_mesh already bakes deep green SHRUB_LEAF vertex colors.
+			# E1: muted olive, dry moss and heather-rose instead of the bright
+			# saturated green that read as sprigs sprinkled over the crag.
 			var tint: Color
-			if rng.randf() < 0.18 and low_shore:
-				tint = Color(1.16, 0.72, 0.80)
+			if rng.randf() < 0.22 and low_shore:
+				tint = Color(0.98, 0.66, 0.72)
 			elif crag or low_shore:
-				tint = Color(0.76, 0.90, 0.56).lerp(Color(1.06, 1.02, 0.62), rng.randf())
+				tint = Color(0.70, 0.76, 0.52).lerp(Color(0.94, 0.86, 0.58), rng.randf())
 			else:
-				tint = Color(0.80, 0.92, 0.60)
+				tint = Color(0.72, 0.80, 0.56)
 			shrub_mm.set_instance_color(shrub_placed, tint * rng.randf_range(0.84, 1.08))
 			shrub_placed += 1
 
-		if crag and cobble_placed < cobble_mm.instance_count:
+		if crag:
 			var downhill := Vector2(normal.x, normal.z).normalized() * rng.randf_range(0.38, 0.95)
 			var drop := -Vector2(normal.x, normal.z).dot(downhill) / maxf(normal.y, 0.26)
 			var rubble_spot := ground + Vector3(downhill.x, drop, downhill.y)
-			cobble_placed = _place_base_cobble(cobble_mm, cobble_placed, rubble_spot, rng)
+			if cobble_placed < 640:
+				var chip := rng.randf_range(0.24, 0.46)
+				cobble_placed += _place_rock_cluster(
+					rubble, rubble_spot, normal, chip, 0, Vector2(0.12, 0.22),
+					Color(0.276, 0.347, 0.254), rng
+				)
 		var tuft_reps := 6 if (crag and low_shore) else 2
 		for _companion in range(tuft_reps):
 			if tuft_placed >= tuft_target:
@@ -3888,8 +4323,10 @@ func _scatter_bohus_heath(
 				tuft_col = tuft_col.lerp(Color(0.42, 0.44, 0.16), rng.randf_range(0.18, 0.46))
 			tuft_mm.set_instance_color(tuft_placed, tuft_col)
 			tuft_placed += 1
-	shore_mm.visible_instance_count = shore_placed
-	cobble_mm.visible_instance_count = cobble_placed
+	shore.finish()
+	shore_small.finish()
+	rubble.finish()
+	_counts["bohus_shore_rocks"] = shore_placed
 	shrub_mm.visible_instance_count = shrub_placed
 	tuft_mm.visible_instance_count = tuft_placed
 	_counts["bohus_heath_shrubs"] = shrub_placed
@@ -4128,6 +4565,17 @@ func _build_ice_floe(rng: RandomNumberGenerator) -> ArrayMesh:
 ## Weighted wall selection: long curtain walls receive proportionally more
 ## ivy and shrubs than the short interior partitions, so the dressing follows
 ## the real perimeter instead of clustering on the keep's inner faces.
+## E3: one ivy shoot into a variant layer picked from its position, so the
+## shared scatter rng (and every shrub placed after the ivy) is unchanged.
+func _put_ivy(
+	layers: Array[MultiMeshInstance3D], counters: PackedInt32Array, xf: Transform3D
+) -> void:
+	var key := absi(int(xf.origin.x * 7.31) * 73856093 ^ int(xf.origin.z * 7.31) * 19349663)
+	var variant := key % layers.size()
+	layers[variant].multimesh.set_instance_transform(counters[variant], xf)
+	counters[variant] += 1
+
+
 func _pick_wall_by_length(walls: Array, rng: RandomNumberGenerator) -> Dictionary:
 	var total := 0.0
 	for wall in walls:
@@ -4289,7 +4737,7 @@ func _scatter_wall_base_grounding(
 	)
 	flower_layer.visibility_range_end = 105.0
 	var cobble_layer := _create_layer(
-		"WallBaseCobbles", _boulder_mesh, cobble_material, 420, true
+		"WallBaseCobbles", _boulder_mesh, cobble_material, 420, false
 	)
 	cobble_layer.visibility_range_end = 60.0
 	var grass_mm := grass_layer.multimesh
@@ -5411,27 +5859,46 @@ func _place_bohus_woodland(
 		var west := index == 4 or index == 5
 		var east := index >= 6
 		var target_per_belt := east_target if east else (west_target if west else bank_target)
+		# E2: groves instead of one wavy line. Sampling a single lerp line with a
+		# sine wave and a narrow lateral spread drew the far banks as ruler rows
+		# of crowns. Each belt now seeds its own grove centres (shared by both
+		# species via a belt-only seed, so pines and broadleaf mix in the same
+		# stands) and trees gather around them; a few stragglers keep the
+		# glades between groves from reading as empty holes.
+		var groves := _bohus_belt_groves(belt, index, west, east)
+		var weight_total := 0.0
+		for g in groves:
+			weight_total += g.z * g.z
 		var belt_count := 0
 		for _attempt in range(target_per_belt * 12):
 			if belt_count >= target_per_belt:
 				break
-			var t := rng.randf()
-			var x := lerpf(belt.x, belt.y, t)
-			var wave := sin(x * 0.037 + float(index) * 1.7) * 14.0 + cos(x * 0.091) * 6.0
-			var z := lerpf(belt.z, belt.w, t) + wave
-			var half_width := lerpf(14.0, 34.0, sin(t * PI)) + sin(x * 0.08 + float(index)) * 9.0
-			if west:
-				half_width = lerpf(28.0, 52.0, sin(t * PI))
-			elif east:
-				half_width = lerpf(10.0, 24.0, sin(t * PI))
-			# Gaussian-like radial spread breaks up hard rectangular belt edges
-			# into organic wooded groves from overhead.
-			var spread := (rng.randf_range(-1.0, 1.0) + rng.randf_range(-1.0, 1.0)) * 0.65
-			var point := Vector2(x + rng.randf_range(-6.0, 6.0), z + spread * half_width)
+			var point: Vector2
+			if rng.randf() < 0.16:
+				var t := rng.randf()
+				var half := lerpf(16.0, 40.0, sin(t * PI))
+				var axis := Vector2(belt.y - belt.x, belt.w - belt.z).normalized()
+				point = (
+					Vector2(lerpf(belt.x, belt.y, t), lerpf(belt.z, belt.w, t))
+					+ Vector2(-axis.y, axis.x) * rng.randf_range(-half, half)
+				)
+			else:
+				var pick := rng.randf() * weight_total
+				var grove: Vector3 = groves[groves.size() - 1]
+				for g in groves:
+					pick -= g.z * g.z
+					if pick <= 0.0:
+						grove = g
+						break
+				# Sum of two uniforms: dense heart, feathered edge.
+				var r := (rng.randf() + rng.randf()) * 0.5 * grove.z * 1.25
+				var a := rng.randf_range(0.0, TAU)
+				point = Vector2(grove.x + cos(a) * r, grove.y + sin(a) * r * 0.8)
 			var height := _sample_horizon_surface(point, centre, rows)
 			if height < water_level + 4.0:
 				continue
-			var tree_scale := rng.randf_range(1.05, 1.85) if east else rng.randf_range(0.85, 1.60)
+			var age := _tree_age_scale(rng, 1.05, 1.70) if east else _tree_age_scale(rng, 0.90, 1.50)
+			var tree_scale := age.x
 			# Seat distant horizon canopies low into the hillside undergrowth so
 			# tall bare lower trunks never form an orange picket-fence row along
 			# the riverbanks (especially the right bank of 04_river).
@@ -5440,7 +5907,7 @@ func _place_bohus_woodland(
 			var spot := Vector3(point.x, height - sink, point.y)
 			if Rect2(GROUNDING_MASK_ORIGIN, Vector2.ONE * GROUNDING_MASK_SPAN).has_point(point):
 				_record_canopy(spot, tree_scale)
-			mm.set_instance_transform(placed, _transform_at(spot, tree_scale, rng, 0.045))
+			mm.set_instance_transform(placed, _tree_transform(spot, age, rng, 0.045))
 			var tint := rng.randf_range(0.80, 1.06)
 			if is_pine:
 				# Deep Nordic spruce-conifer greens with subtle cool-shadow variety.
@@ -5454,6 +5921,29 @@ func _place_bohus_woodland(
 			belt_count += 1
 	mm.visible_instance_count = placed
 	_counts[String(layer.name)] = placed
+
+
+## E2: grove centres (x, z, radius) along one Bohus woodland belt. Seeded by
+## the belt alone so the pine and broadleaf passes share the same stands.
+func _bohus_belt_groves(belt: Vector4, index: int, west: bool, east: bool) -> Array[Vector3]:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _site_seed("bohus_bagaholmen") + 977 + index * 131
+	var start := Vector2(belt.x, belt.z)
+	var stop := Vector2(belt.y, belt.w)
+	var axis := (stop - start).normalized()
+	var side := Vector2(-axis.y, axis.x)
+	var length := start.distance_to(stop)
+	var count := maxi(3, int(length / (34.0 if east else 28.0)))
+	var reach := 26.0 if west else (12.0 if east else 20.0)
+	var groves: Array[Vector3] = []
+	for g in range(count):
+		var t := (float(g) + rng.randf_range(0.1, 0.9)) / float(count)
+		var along := start.lerp(stop, t)
+		var offset := rng.randf_range(-1.0, 1.0) * reach
+		var radius := rng.randf_range(10.0, 22.0) if east else rng.randf_range(12.0, 30.0)
+		var heart := along + side * offset
+		groves.append(Vector3(heart.x, heart.y, radius))
+	return groves
 
 
 func _horizon_inner_radius(site_id: String) -> float:
@@ -5787,27 +6277,36 @@ func _load_tree_variants(
 		target.append(mesh)
 
 
-## Runtime GLB loader that works headlessly and on a fresh checkout before the
-## editor has populated `.godot/imported/`. Parses the file through
-## GLTFDocument, extracts the first tree MeshInstance3D's mesh, frees the
-## temporary scene, and returns the mesh resource (which outlives the scene).
-func _load_glb_mesh(res_path: String) -> Mesh:
-	if not FileAccess.file_exists(res_path):
+## Instantiate a glTF/GLB model as a temporary scene (caller frees it).
+## Prefers the imported PackedScene: exported builds pack only the imported
+## scene, never the source .glb, so parsing the raw file there finds nothing
+## and the trees, cliffs and rocks vanish. Falls back to parsing the source
+## with GLTFDocument on a fresh checkout that has not been imported yet.
+func _instantiate_model(res_path: String) -> Node:
+	if ResourceLoader.exists(res_path):
+		var packed := load(res_path) as PackedScene
+		if packed != null:
+			return packed.instantiate()
+	var abs_path := ProjectSettings.globalize_path(res_path)
+	if not FileAccess.file_exists(abs_path):
 		return null
 	var document := GLTFDocument.new()
 	var state := GLTFState.new()
-	var error := document.append_from_file(
-		ProjectSettings.globalize_path(res_path), state
-	)
-	if error != OK:
+	if document.append_from_file(abs_path, state) != OK:
 		return null
-	var scene := document.generate_scene(state)
+	return document.generate_scene(state)
+
+
+## Load a model and return its tree MeshInstance3D's mesh (with LODs); the
+## mesh resource outlives the temporary scene, which is freed.
+func _load_glb_mesh(res_path: String) -> Mesh:
+	var scene := _instantiate_model(res_path)
 	if scene == null:
 		return null
 	var mesh_instance := _find_tree_mesh_instance(scene)
 	var mesh: Mesh = null
 	if mesh_instance != null:
-		mesh = mesh_instance.mesh
+		mesh = _with_lods(mesh_instance.mesh)
 	scene.free()
 	return mesh
 
@@ -5894,19 +6393,9 @@ func _make_card_material(
 	return _make_leaf_card_material(false)
 
 
-## Load a PNG straight from disk so it works before the editor import cache
-## exists, with a ResourceLoader fallback once the texture is imported.
+## Load an authored card/surface texture through the shared loader.
 func _load_surface_texture(res_path: String) -> Texture2D:
-	if not FileAccess.file_exists(res_path):
-		if ResourceLoader.exists(res_path):
-			return ResourceLoader.load(res_path) as Texture2D
-		return null
-	var image := Image.load_from_file(ProjectSettings.globalize_path(res_path))
-	if image != null and not image.is_empty():
-		return ImageTexture.create_from_image(image)
-	if ResourceLoader.exists(res_path):
-		return ResourceLoader.load(res_path) as Texture2D
-	return null
+	return TEXTURE_LOADER.texture(res_path)
 
 
 func _ensure_meshes() -> void:
@@ -5918,9 +6407,16 @@ func _ensure_meshes() -> void:
 	if _broadleaf_mesh == null:
 		_broadleaf_mesh = _build_broadleaf_mesh()
 	if _boulder_mesh == null:
-		var loaded := _load_cc0_rock_mesh("res://assets/models/rocks_cc0/rock_09/rock_09_1k.gltf")
-		if loaded != null:
-			_boulder_mesh = loaded
+		for i in range(ROCK_SCAN_PATHS.size()):
+			var loaded := _load_cc0_rock_mesh(ROCK_SCAN_PATHS[i])
+			if loaded == null:
+				continue
+			_rock_scan_meshes.append(loaded)
+			_rock_scan_materials.append(loaded.surface_get_material(0) as StandardMaterial3D)
+			_rock_scan_factors.append(ROCK_SCAN_ALBEDO_FACTORS[i])
+		if not _rock_scan_meshes.is_empty():
+			_boulder_mesh = _rock_scan_meshes[0]
+			_cc0_rock_material = _rock_scan_materials[0]
 		else:
 			_boulder_mesh = _build_boulder_mesh()
 	if _tuft_mesh == null:
@@ -5933,6 +6429,9 @@ func _ensure_meshes() -> void:
 		_flower_clump_mesh = _build_flower_clump_mesh()
 	if _ivy_patch_mesh == null:
 		_ivy_patch_mesh = _build_ivy_patch_mesh()
+		_ivy_patch_meshes = [_ivy_patch_mesh]
+		for variant in range(1, IVY_VARIANTS.size()):
+			_ivy_patch_meshes.append(_build_ivy_patch_mesh(variant))
 	if _shrub_mesh == null:
 		_shrub_mesh = _build_wall_shrub_mesh()
 	if _cliff_slab_meshes.is_empty():
@@ -6163,15 +6662,28 @@ func _finalize_tree_mesh(mesh: ArrayMesh, is_pine: bool) -> ArrayMesh:
 ## Load a Poly Haven CC0 photogrammetry rock GLTF at runtime, normalising it to
 ## a ~1 m unit radius so it drops into all boulder, rubble and wall-base cobble
 ## scatter layers with its baked 1K PBR diffuse/normal/ORM material intact.
+## Baked twin of a rock scan source: `<dir>/<scan>_baked.res`.
+func rock_baked_path(gltf_res_path: String) -> String:
+	return "%s/%s_baked.res" % [gltf_res_path.get_base_dir(), gltf_res_path.get_file().get_basename()]
+
+
+## Load a rock scan. Exports ship only the baked mesh (normalised, decimated
+## to ROCK_SCAN_MAX_TRIS, LOD chain, graded material referencing the imported
+## textures) written by `tools/bake_rock_scans.gd`; the full-resolution glTF
+## sources are excluded from export presets. Without a bake (fresh checkout,
+## source changed) the scan is rebuilt from the glTF at load.
 func _load_cc0_rock_mesh(gltf_res_path: String) -> ArrayMesh:
-	var abs_path := ProjectSettings.globalize_path(gltf_res_path)
-	if not FileAccess.file_exists(abs_path):
-		return null
-	var doc := GLTFDocument.new()
-	var state := GLTFState.new()
-	if doc.append_from_file(abs_path, state) != OK:
-		return null
-	var scene := doc.generate_scene(state)
+	var baked := rock_baked_path(gltf_res_path)
+	if ResourceLoader.exists(baked):
+		var mesh := load(baked) as ArrayMesh
+		if mesh != null:
+			return mesh
+	return build_cc0_rock_mesh(gltf_res_path)
+
+
+## Normalise, decimate and LOD one rock scan from its glTF source.
+func build_cc0_rock_mesh(gltf_res_path: String) -> ArrayMesh:
+	var scene := _instantiate_model(gltf_res_path)
 	if scene == null:
 		return null
 
@@ -6208,8 +6720,14 @@ func _load_cc0_rock_mesh(gltf_res_path: String) -> ArrayMesh:
 				v.y += 0.15
 				norm_verts[i] = v
 			arrays[Mesh.ARRAY_VERTEX] = norm_verts
+			# The scans are 12k-90k triangles and instanced hundreds of times;
+			# their baked normal maps carry the surface detail, so LOD0 is
+			# decimated to a budget and then gets its own LOD chain. Without
+			# LODs rock_09 alone cost 9 M triangles per frame.
+			arrays = _decimate_arrays(arrays, ROCK_SCAN_MAX_TRIS)
 			out_mesh = ArrayMesh.new()
 			out_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+			out_mesh = _with_lods(out_mesh)
 
 			if found_mat is StandardMaterial3D:
 				var mat := (found_mat as StandardMaterial3D).duplicate() as StandardMaterial3D
@@ -6217,14 +6735,68 @@ func _load_cc0_rock_mesh(gltf_res_path: String) -> ArrayMesh:
 				# match the dark crag bedrock instead of reading as warm brown.
 				mat.albedo_color = Color(0.24, 0.28, 0.33, 1.0)
 				mat.vertex_color_use_as_albedo = false
-				mat.roughness = 1.0
+				var arm: Texture2D = mat.roughness_texture
+				mat.roughness_texture = null
+				mat.roughness = ROCK_SCAN_ROUGHNESS
+				mat.metallic_texture = null
 				mat.metallic = 0.0
+				if arm != null:
+					mat.ao_enabled = true
+					mat.ao_texture = arm
+					mat.ao_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
 				mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
-				_cc0_rock_material = mat
 				out_mesh.surface_set_material(0, mat)
 
 	scene.free()
 	return out_mesh
+
+
+## Replace a triangle surface's index buffer with the first meshoptimizer LOD
+## at or under `max_tris`. Unreferenced vertices stay (memory only).
+func _decimate_arrays(arrays: Array, max_tris: int) -> Array:
+	var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+	if indices.is_empty() or indices.size() / 3 <= max_tris:
+		return arrays
+	var importer := ImporterMesh.new()
+	importer.add_surface(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	importer.generate_lods(25.0, 60.0, [])
+	for lod in range(importer.get_surface_lod_count(0)):
+		var lod_indices := importer.get_surface_lod_indices(0, lod)
+		if lod_indices.size() / 3 <= max_tris:
+			return _compact_arrays(arrays, lod_indices)
+	return arrays
+
+
+## Keep only the vertices `indices` references, in first-use order, so the
+## decimated scan doesn't drag its full-resolution vertex buffer along.
+func _compact_arrays(arrays: Array, indices: PackedInt32Array) -> Array:
+	var remap := {}
+	var order := PackedInt32Array()
+	var new_indices := PackedInt32Array()
+	new_indices.resize(indices.size())
+	for i in range(indices.size()):
+		var old := indices[i]
+		if not remap.has(old):
+			remap[old] = order.size()
+			order.append(old)
+		new_indices[i] = remap[old]
+	var out := []
+	out.resize(Mesh.ARRAY_MAX)
+	for slot in range(Mesh.ARRAY_MAX):
+		var source: Variant = arrays[slot]
+		if source == null or slot == Mesh.ARRAY_INDEX:
+			continue
+		var per_vertex := 1
+		if slot == Mesh.ARRAY_TANGENT or slot == Mesh.ARRAY_WEIGHTS or slot == Mesh.ARRAY_BONES:
+			per_vertex = 4
+		var packed: Variant = source.duplicate()
+		packed.resize(order.size() * per_vertex)
+		for v in range(order.size()):
+			for k in range(per_vertex):
+				packed[v * per_vertex + k] = source[order[v] * per_vertex + k]
+		out[slot] = packed
+	out[Mesh.ARRAY_INDEX] = new_indices
+	return out
 
 
 func _build_boulder_mesh() -> ArrayMesh:
@@ -6713,17 +7285,29 @@ func _build_flower_clump_mesh() -> ArrayMesh:
 
 ## Three branching shoots carry 32 folded leaf cards, with an opaque woody
 ## framework tucked against the wall (local +Z points away from the masonry).
-func _build_ivy_patch_mesh() -> ArrayMesh:
+## E3: ivy patch silhouettes (seed, shoots, shoot spacing, min/max top).
+## One shared mesh made every patch on a wall the same cut-out; variant 0 is
+## the original three-shoot patch.
+const IVY_VARIANTS := [
+	[0x1A1B, 3, 0.62, 4.4, 6.0],
+	[0x2C3D, 2, 0.80, 2.8, 4.4],
+	[0x4E5F, 4, 0.44, 4.8, 6.8],
+]
+
+
+func _build_ivy_patch_mesh(variant: int = 0) -> ArrayMesh:
+	var spec: Array = IVY_VARIANTS[variant]
 	var leaves := SurfaceTool.new()
 	leaves.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var stems := SurfaceTool.new()
 	stems.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var rng := RandomNumberGenerator.new()
-	rng.seed = 0x1A1B
+	rng.seed = int(spec[0])
 	var bark := Color(0.18, 0.13, 0.09)
-	for shoot in range(3):
-		var root_x := float(shoot - 1) * 0.62
-		var top := rng.randf_range(4.4, 6.0)
+	var shoots: int = spec[1]
+	for shoot in range(shoots):
+		var root_x := (float(shoot) - float(shoots - 1) * 0.5) * float(spec[2])
+		var top := rng.randf_range(float(spec[3]), float(spec[4]))
 		# Root the woody vine flush against the stepped plinth, then lean
 		# slightly inward (-y * 0.030) to hug battered walls and curved drums.
 		var previous := Vector3(root_x, -0.08, 0.24)
@@ -6751,11 +7335,20 @@ func _build_ivy_patch_mesh() -> ArrayMesh:
 				_add_ivy_stem(stems, node, inner, 0.012, bark)
 				_add_ivy_card(leaves, inner, rng.randf_range(0.56, 0.82) * spread, -side, rng, z_hug)
 	var mesh := leaves.commit()
+	if _ivy_season_material != null and variant > 0:
+		mesh.surface_set_material(0, _ivy_season_material)
+		stems.commit(mesh)
+		mesh.surface_set_material(1, _ivy_patch_mesh.surface_get_material(1))
+		return mesh
 	var material := _make_card_material(
 		BROADLEAF_CARD_TEXTURE, 0.38, 0.0 if _reduced_motion else IVY_CARD_WIND
 	)
 	if material is ShaderMaterial:
-		material.set_shader_parameter("base_tint", Vector3(0.54, 0.66, 0.42))
+		material.set_shader_parameter("base_tint", Vector3.ONE)
+		material.set_shader_parameter("season_tint", IVY_SUMMER_TINT)
+		# Old and young leaves differ a lot in value; a wide per-card spread
+		# breaks the flat cut-out read.
+		material.set_shader_parameter("card_value_spread", 0.55)
 	mesh.surface_set_material(0, material)
 	_ivy_season_material = material
 	stems.commit(mesh)

@@ -108,21 +108,15 @@ varying vec3 v_world_pos;
 varying vec3 v_world_normal;
 varying vec4 v_color;
 
-float hash12(vec2 p) {
-	vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-	p3 += dot(p3, p3.yzx + 33.33);
-	return fract((p3.x + p3.y) * p3.z);
-}
+global uniform sampler2D cb_noise_lattice : filter_nearest, repeat_enable;
 
 float value_noise2(vec2 p) {
 	vec2 i = floor(p);
-	vec2 f = fract(p);
+	vec2 f = p - i;
 	vec2 u = f * f * (3.0 - 2.0 * f);
-	float a = hash12(i);
-	float b = hash12(i + vec2(1.0, 0.0));
-	float c = hash12(i + vec2(0.0, 1.0));
-	float d = hash12(i + vec2(1.0, 1.0));
-	return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+	// One gather fetches the four lattice corners (w=00, z=10, x=01, y=11).
+	vec4 g = textureGather(cb_noise_lattice, (i + 1.0) * (1.0 / 256.0));
+	return mix(mix(g.w, g.z, u.x), mix(g.x, g.y, u.x), u.y);
 }
 
 float fbm2(vec2 p) {
@@ -142,10 +136,15 @@ float fbm2(vec2 p) {
 float tri_noise(vec3 wp, vec3 n, float scale, float sharp) {
 	vec3 w = pow(abs(n), vec3(sharp));
 	w /= max(w.x + w.y + w.z, 1e-5);
-	float px = fbm2(wp.zy * scale + vec2(17.3, 41.7));
-	float py = fbm2(wp.xz * scale + vec2(3.1, 9.4));
-	float pz = fbm2(wp.xy * scale + vec2(73.9, 23.6));
-	return w.x * px + w.y * py + w.z * pz;
+	// Drop near-zero projections (most pixels face mostly one axis). Subtracting
+	// the threshold before renormalising keeps the blend continuous.
+	w = max(w - 0.03, vec3(0.0));
+	w /= max(w.x + w.y + w.z, 1e-5);
+	float sum = 0.0;
+	if (w.x > 0.0) sum += w.x * fbm2(wp.zy * scale + vec2(17.3, 41.7));
+	if (w.y > 0.0) sum += w.y * fbm2(wp.xz * scale + vec2(3.1, 9.4));
+	if (w.z > 0.0) sum += w.z * fbm2(wp.xy * scale + vec2(73.9, 23.6));
+	return sum;
 }
 
 // --- Loop 16B: hardware-mipmapped cliff rock detail -------------------

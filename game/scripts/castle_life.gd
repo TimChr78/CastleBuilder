@@ -70,6 +70,7 @@ const CLOTH_ROWS := 3
 ## The same procedural water shader the river uses, so the *Konsten* basin is a
 ## real rippling reservoir surface rather than a flat blue tarp.
 const WATER_SHADER := preload("res://shaders/water.gdshader")
+const TEXTURE_LOADER := preload("res://scripts/texture_loader.gd")
 ## Ribbed architectural metal roof shader (copper dome / slate cones). Loaded
 ## defensively so the castle still builds if the shader is absent.
 const COPPER_ROOF_SHADER_PATH := "res://shaders/copper_roof.gdshader"
@@ -257,7 +258,38 @@ func _apply_ashlar_textures() -> void:
 ## overrides that pass's normal/AO/scale on the materials it owns: a real
 ## chiselled albedo + normal + roughness triple reads far better than the old
 ## single grey relief map on merlons, coping, plinths and chimneys.
+## E4: the shared stone material (tower wall-walks, well kerb, window
+## surrounds, sills) and the plinth on styles without their own plinth stone
+## carried only the 256 px procedural ashlar normal at 0.20-0.28 tiles/m
+## (51-72 texels/m) beside masonry walls at ~490. They now use the same CC0
+## castle-wall set at the masonry wall scale and grade.
+const WALL_STONE_SCALE := 0.24
+const WALL_STONE_TINT := Color(0.64, 0.70, 0.78)
+
+
+func _bind_wall_stone(material: StandardMaterial3D) -> void:
+	var albedo: Variant = _textures.get("pbr_granite_albedo", null)
+	if material == null or not (albedo is Texture2D):
+		return
+	material.albedo_texture = albedo
+	material.albedo_color = WALL_STONE_TINT
+	material.normal_texture = _textures.get("pbr_granite_normal", null)
+	material.normal_enabled = material.normal_texture != null
+	material.normal_scale = 1.0
+	material.roughness_texture = _textures.get("pbr_granite_roughness", null)
+	material.roughness = 1.0
+	# The ashlar pass fed its own mortar-joint map through AO; it no longer
+	# lines up with the scanned stone.
+	material.ao_enabled = false
+	material.uv1_triplanar = true
+	material.uv1_world_triplanar = true
+	material.uv1_triplanar_sharpness = 12.0
+	material.uv1_scale = Vector3.ONE * WALL_STONE_SCALE
+	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+
+
 func _apply_pbr_textures() -> void:
+	_bind_wall_stone(_stone_material)
 	if _style_id == "edwardian_welsh":
 		# Phase 43D: Headland crenellation caps, coping trims and merlon bodies
 		# are cut from the same weathered Welsh sandstone as the towers, not
@@ -384,6 +416,8 @@ func _apply_pbr_textures() -> void:
 			else:
 				_plinth_material.uv1_scale = Vector3(0.30, 0.30, 0.30)
 				_plinth_material.albedo_color = Color(0.86, 0.86, 0.86)
+		elif plinth_prefix == "":
+			_bind_wall_stone(_plinth_material)
 	if _chimney_material != null and _style_id == "baltic_brick":
 		# Baltic red-brick flues: real brick bond instead of a flat rust tint.
 		var brick_albedo: Variant = _textures.get("pbr_brick_albedo", null)
@@ -5623,15 +5657,7 @@ var _decal_textures: Dictionary = {}
 func _get_decal_texture(res_path: String) -> Texture2D:
 	if _decal_textures.has(res_path):
 		return _decal_textures[res_path]
-	var tex: Texture2D = null
-	var abs_path := ProjectSettings.globalize_path(res_path)
-	if FileAccess.file_exists(abs_path):
-		var img := Image.load_from_file(abs_path)
-		if img != null and not img.is_empty():
-			img.generate_mipmaps()
-			tex = ImageTexture.create_from_image(img)
-	elif ResourceLoader.exists(res_path):
-		tex = load(res_path) as Texture2D
+	var tex: Texture2D = TEXTURE_LOADER.texture(res_path)
 	_decal_textures[res_path] = tex
 	return tex
 

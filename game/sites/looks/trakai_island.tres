@@ -1,0 +1,59 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://scripts/site_look.gd" id="1_look"]
+
+[resource]
+script = ExtResource("1_look")
+resource_name = "trakai_island"
+description = "Lake Galvė (Trakai, Lithuania): lush green glacial moraine lawn rising gently out of deep blue-teal lake water, red brick over fieldstone, clear lake air in every season and a west-southwest afternoon cross-light."
+rock_tint = Color(0.92, 0.9, 0.86, 1)
+grass_lush = Color(0.19, 0.35, 0.14, 1)
+grass_dry = Color(0.31, 0.4, 0.17, 1)
+bedrock_color = Color(0.38, 0.37, 0.35, 1)
+scree_color = Color(0.28, 0.27, 0.23, 1)
+grass_slope_limit = 0.68
+scree_slope = 0.78
+bedrock_slope = 0.86
+shore_height = 0.0
+wet_shore_band = 0.35
+trakai_courtyard = true
+water_level = 0.0
+water_shallow = Color(0.04, 0.15, 0.2, 1)
+water_deep = Color(0.012, 0.058, 0.115, 1)
+water_foam = Color(0.72, 0.78, 0.8, 1)
+sheltered_lake = true
+trakai_lake = true
+wet_base_y = 1.8
+dual_brick_mode = true
+sun_elevation = 22.0
+sun_azimuth_fixed = true
+sun_azimuth = -64.0
+sun_energy_low = 3.95
+sun_energy_high = 3.95
+fog_tint = Color(0.56, 0.68, 0.78, 1)
+fog_tint_weight = 0.42
+fog_depth_begin = 380.0
+fog_depth_end = 1750.0
+fog_density = 0.0014
+volumetric_fog_density = 0.00018
+ambient_energy_low = 0.15
+ambient_energy_high = 0.15
+sdfgi_energy = 0.95
+season_overrides = {
+"summer": {
+"ambient_sky_contribution": 0.42,
+"ambient_color": Color(0.46, 0.65, 0.96, 1)
+},
+"autumn": {
+"sun_elevation": 16.5,
+"ambient_sky_contribution": 0.52
+},
+"winter": {
+"sun_elevation": 13.0,
+"fog_tint": Color(0.76, 0.84, 0.94, 1),
+"fog_tint_weight": 0.55
+},
+"spring": {
+"sun_elevation": 20.5
+}
+}

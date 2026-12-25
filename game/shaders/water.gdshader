@@ -75,22 +75,16 @@ uniform sampler2D screen_tex : hint_screen_texture, filter_linear_mipmap, repeat
 varying vec3 v_world_pos;
 varying vec3 v_world_normal;
 
-// Cheap crossing wave field. Values are in [-1, 1].
-float hash12(vec2 p) {
-	vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-	p3 += dot(p3, p3.yzx + 33.33);
-	return fract((p3.x + p3.y) * p3.z);
-}
+// Shared 256x256 white-noise lattice (scripts/noise_lattice.gd).
+global uniform sampler2D cb_noise_lattice : filter_nearest, repeat_enable;
 
 float value_noise2(vec2 p) {
 	vec2 i = floor(p);
-	vec2 f = fract(p);
+	vec2 f = p - i;
 	vec2 u = f * f * (3.0 - 2.0 * f);
-	float a = hash12(i);
-	float b = hash12(i + vec2(1.0, 0.0));
-	float c = hash12(i + vec2(0.0, 1.0));
-	float d = hash12(i + vec2(1.0, 1.0));
-	return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+	// One gather fetches the four lattice corners (w=00, z=10, x=01, y=11).
+	vec4 g = textureGather(cb_noise_lattice, (i + 1.0) * (1.0 / 256.0));
+	return mix(mix(g.w, g.z, u.x), mix(g.x, g.y, u.x), u.y);
 }
 
 float fbm2(vec2 p) {
@@ -104,24 +98,73 @@ float fbm2(vec2 p) {
 	return sum;
 }
 
-// Domain-warped FBM swell. There is no fixed wavelength or direction in the
-// field, so the surface never resolves into repeating stripe bands.
-float water_swell(vec2 p, float t) {
-	vec2 warp = vec2(
-		fbm2(p * 1.7 + vec2(t * 0.31, 4.1)),
-		fbm2(p * 1.7 + vec2(9.3, -t * 0.27))
-	);
-	return fbm2(p + (warp - 0.5) * 1.8 + vec2(0.0, t * 0.12)) - 0.5;
+// --- Analytic wave slopes ---------------------------------------------------
+// The surface normal used to come from forward differences, h(p) - h(p + d),
+// which cost three full domain-warped fields (nine fbm2) per wave layer. These
+// return value and gradient from one evaluation per field (chain rule through
+// the warp). A forward difference over a step of s lattice cells attenuates an
+// octave's slope by 1/(1 + 0.4 s^2) (fitted on the value noise, within 1% up
+// to s = 1.6), so each octave is weighted by that factor and the result keeps
+// the old normals' strength and band limit. `step_p` is the old difference
+// step in the field's own units.
+vec3 value_noise2_grad(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = p - i;
+	vec2 u = f * f * (3.0 - 2.0 * f);
+	vec2 du = 6.0 * f * (1.0 - f);
+	vec4 g = textureGather(cb_noise_lattice, (i + 1.0) * (1.0 / 256.0));
+	float k1 = g.z - g.w;
+	float k2 = g.x - g.w;
+	float k3 = g.w - g.z - g.x + g.y;
+	return vec3(g.w + k1 * u.x + k2 * u.y + k3 * u.x * u.y,
+		du * vec2(k1 + k3 * u.y, k2 + k3 * u.x));
 }
 
-// Finer, faster wind chop, also domain-warped so it reads as scattered
-// texture rather than a regular lattice.
-float ripple_field(vec2 p, float t) {
-	vec2 warp = vec2(
-		fbm2(p * 3.1 + vec2(-t * 0.45, 5.7)),
-		fbm2(p * 3.1 + vec2(2.4, t * 0.38))
-	);
-	return fbm2(p + (warp - 0.5) * 2.1 + vec2(t * 0.20, -t * 0.16)) - 0.5;
+vec3 fbm2_grad(vec2 p, float step_p) {
+	vec3 sum = vec3(0.0);
+	float amp = 0.5;
+	float freq = 1.0;
+	for (int i = 0; i < 4; i++) {
+		vec3 n = value_noise2_grad(p);
+		float s = step_p * freq;
+		sum += amp * vec3(n.x, n.yz * freq / (1.0 + 0.4 * s * s));
+		p = p * 2.03 + vec2(17.3, 9.1);
+		amp *= 0.5;
+		freq *= 2.03;
+	}
+	return sum;
+}
+
+// Domain-warped FBM value (x, centred on 0) and gradient (yz): the warp has
+// no fixed wavelength or direction, so the surface never resolves into
+// repeating stripe bands. `wf` is the warp frequency, `wa` its amplitude.
+vec3 warped_field_grad(vec2 p, float step_p, float wf, float wa, vec2 oa, vec2 ob, vec2 oc) {
+	vec3 a = fbm2_grad(p * wf + oa, step_p * wf);
+	vec3 b = fbm2_grad(p * wf + ob, step_p * wf);
+	vec2 q = p + (vec2(a.x, b.x) - 0.5) * wa + oc;
+	// dq/dp = I + wa * wf * [grad a; grad b]. The warp stretches the old
+	// difference step by |dq/dp| in the base field, so band-limit it with the
+	// stretched step (RMS of both columns).
+	vec2 ga = a.yz * (wa * wf);
+	vec2 gb = b.yz * (wa * wf);
+	vec2 col_x = vec2(1.0 + ga.x, gb.x);
+	vec2 col_z = vec2(ga.y, 1.0 + gb.y);
+	float stretch = sqrt(0.5 * (dot(col_x, col_x) + dot(col_z, col_z)));
+	vec3 c = fbm2_grad(q, step_p * stretch);
+	vec2 grad = vec2(c.y * (1.0 + ga.x) + c.z * gb.x, c.y * ga.y + c.z * (1.0 + gb.y));
+	return vec3(c.x - 0.5, grad);
+}
+
+// Broad swell.
+vec3 water_swell_grad(vec2 p, float t, float step_p) {
+	return warped_field_grad(p, step_p, 1.7, 1.8,
+		vec2(t * 0.31, 4.1), vec2(9.3, -t * 0.27), vec2(0.0, t * 0.12));
+}
+
+// Finer, faster wind chop.
+vec3 ripple_field_grad(vec2 p, float t, float step_p) {
+	return warped_field_grad(p, step_p, 3.1, 2.1,
+		vec2(-t * 0.45, 5.7), vec2(2.4, t * 0.38), vec2(t * 0.20, -t * 0.16));
 }
 
 // Reversed-Z view-space linear depth at a screen UV. This is the exact same
@@ -167,8 +210,8 @@ void fragment() {
 	float t = TIME * ripple_speed;
 
 	// Two domain-warped FBM octaves: broad swell at 0.22 m^-1 and fine chop at
-	// 0.65 m^-1, sampled with small finite steps so they combine into crisp
-	// non-repeating chop.
+	// 0.65 m^-1. Slopes are analytic but band-limited as if sampled with the
+	// small finite steps below, so they combine into crisp non-repeating chop.
 	float step_m = 0.35;
 	vec2 swell_p = p_flow * 0.22 + flow * 0.35;
 	vec2 chop_p = wave_axes * p_flow * 0.65 - flow * 0.60;
@@ -178,20 +221,19 @@ void fragment() {
 	// repeating pattern.
 	mat2 swell_rot = mat2(vec2(0.80, -0.60), vec2(0.60, 0.80));
 	vec2 swell_p2 = swell_rot * p_flow * 0.145 + flow * 0.12;
-	float h0a = water_swell(swell_p, t);
-	float hxa = water_swell(swell_p + vec2(step_m * 0.22, 0.0), t);
-	float hza = water_swell(swell_p + vec2(0.0, step_m * 0.22), t);
-	float h0b = water_swell(swell_p2, t);
-	float hxb = water_swell(swell_p2 + vec2(step_m * 0.145, 0.0), t);
-	float hzb = water_swell(swell_p2 + vec2(0.0, step_m * 0.145), t);
-	float h0 = mix(h0a, h0b, 0.5);
-	float hx = mix(hxa, hxb, 0.5);
-	float hz = mix(hza, hzb, 0.5);
-	float s0 = ripple_field(chop_p, t * 1.7);
-	float sx = ripple_field(chop_p + wave_axes[0] * (0.09 * 0.65), t * 1.7);
-	float sz = ripple_field(chop_p + wave_axes[1] * (0.09 * 0.65), t * 1.7);
-	vec3 swell = vec3(h0 - hx, 0.0, h0 - hz) * ripple_strength;
-	vec3 chop = vec3(s0 - sx, 0.0, s0 - sz) * secondary_ripple_strength;
+	// Each slope term below equals the former forward difference
+	// h(p) - h(p + d) = -dot(grad h, d), from one analytic evaluation.
+	vec3 swell_a = water_swell_grad(swell_p, t, step_m * 0.22);
+	vec3 swell_b = water_swell_grad(swell_p2, t, step_m * 0.145);
+	float h0 = mix(swell_a.x, swell_b.x, 0.5);
+	vec2 swell_slope = -mix(swell_a.yz * (step_m * 0.22), swell_b.yz * (step_m * 0.145), 0.5);
+	vec2 chop_d0 = wave_axes[0] * (0.09 * 0.65);
+	vec2 chop_d1 = wave_axes[1] * (0.09 * 0.65);
+	vec3 chop_f = ripple_field_grad(chop_p, t * 1.7, length(chop_d0));
+	float s0 = chop_f.x;
+	vec2 gs = chop_f.yz;
+	vec3 swell = vec3(swell_slope.x, 0.0, swell_slope.y) * ripple_strength;
+	vec3 chop = vec3(-dot(gs, chop_d0), 0.0, -dot(gs, chop_d1)) * secondary_ripple_strength;
 
 	// Distance-band-limit the wave field. Fine chop is invisible (and pure
 	// moiré) far out, while the primary swell and the broad ocean octave carry
@@ -212,10 +254,8 @@ void fragment() {
 	// Headland sea rolling swells, dark blue troughs and sunlit glints far into
 	// the distance. Fades smoothly out over 450..900 m.
 	vec2 ocean_p = p_flow * 0.075;
-	float o0 = water_swell(ocean_p, t * 0.30);
-	float ox = water_swell(ocean_p + vec2(0.045, 0.0), t * 0.30);
-	float oz = water_swell(ocean_p + vec2(0.0, 0.045), t * 0.30);
-	vec3 ocean = vec3(o0 - ox, 0.0, o0 - oz) * 0.22;
+	vec2 go = water_swell_grad(ocean_p, t * 0.30, 0.045).yz * -0.045;
+	vec3 ocean = vec3(go.x, 0.0, go.y) * 0.22;
 	float ocean_fade = 1.0 - smoothstep(450.0, 900.0, cam_dist);
 
 	// --- Phase 43B: distance-resilient medium-wavelength swell ---------------
@@ -233,21 +273,21 @@ void fragment() {
 	vec2 med_swell_p = p_flow * 0.085 + flow * 0.20;
 	mat2 med_rot = mat2(vec2(0.94, 0.34), vec2(-0.34, 0.94)) * wave_axes;
 	vec2 wind_swell_p = med_rot * p_flow * 0.22 + flow * 0.55;
-	float m0 = water_swell(med_swell_p, t * 0.62);
-	float mx = water_swell(med_swell_p + vec2(step_m * 0.085, 0.0), t * 0.62);
-	float mz = water_swell(med_swell_p + vec2(0.0, step_m * 0.085), t * 0.62);
-	float w0 = ripple_field(wind_swell_p, t * 1.05);
-	float wx = ripple_field(wind_swell_p + med_rot[0] * (step_m * 0.22), t * 1.05);
-	float wz = ripple_field(wind_swell_p + med_rot[1] * (step_m * 0.22), t * 1.05);
+	vec3 med_f = water_swell_grad(med_swell_p, t * 0.62, step_m * 0.085);
+	float m0 = med_f.x;
+	vec2 gm = med_f.yz * (step_m * 0.085);
+	vec2 wind_d0 = med_rot[0] * (step_m * 0.22);
+	vec2 wind_d1 = med_rot[1] * (step_m * 0.22);
+	vec2 gw = ripple_field_grad(wind_swell_p, t * 1.05, length(wind_d0)).yz;
 	// Combined facet field, normalised so neither octave can dominate as the
 	// camera pulls back and the sampling footprint grows.
 	// Phase 46B: the medium-swell slope is raised 35% so sun-glint specular
 	// catches swell crests across Plan Summer's channel and Headland's open
 	// sea, and the surface reads as actively moving at every camera distance.
 	vec3 med_swell = vec3(
-		(m0 - mx) * 0.70 + (w0 - wx) * 0.30,
+		-gm.x * 0.70 - dot(gw, wind_d0) * 0.30,
 		0.0,
-		(m0 - mz) * 0.70 + (w0 - wz) * 0.30
+		-gm.y * 0.70 - dot(gw, wind_d1) * 0.30
 	) * ripple_strength * 1.35;
 	// Full strength to 240 m, then a slow falloff so the extreme horizon keeps
 	// its calm mirror instead of shimmering into aliased noise.

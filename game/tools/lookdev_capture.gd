@@ -8,6 +8,8 @@ extends SceneTree
 ##
 ## Usage:
 ##   godot --path game --resolution 1280x720 --script res://tools/lookdev_capture.gd -- --out /abs/path
+##   [--shots 04_river,03_overview_summer] [--hide Boulders,BohusHeath] (hide layers by name prefix)
+##   [--eye x,y,z --target x,y,z [--fov 40] [--season summer]] (one ad-hoc shot, id 99_custom)
 
 const SHOTS := [
 	{
@@ -138,6 +140,10 @@ func _parse_args() -> Dictionary:
 	var label := ""
 	var preset := "bohus"
 	var gray_clay := false
+	var quality := "ultra"
+	var hide := PackedStringArray()
+	var only_shots := PackedStringArray()
+	var custom := {}
 	var user_args := OS.get_cmdline_user_args()
 	var i := 0
 	while i < user_args.size():
@@ -151,12 +157,34 @@ func _parse_args() -> Dictionary:
 		elif arg == "--preset" and i + 1 < user_args.size():
 			preset = user_args[i + 1]
 			i += 2
+		elif arg == "--quality" and i + 1 < user_args.size():
+			quality = user_args[i + 1]
+			i += 2
+		elif arg == "--hide" and i + 1 < user_args.size():
+			hide = user_args[i + 1].split(",", false)
+			i += 2
+		elif arg == "--shots" and i + 1 < user_args.size():
+			only_shots = user_args[i + 1].split(",", false)
+			i += 2
+		elif arg in ["--eye", "--target", "--fov", "--season"] and i + 1 < user_args.size():
+			custom[arg.substr(2)] = user_args[i + 1]
+			i += 2
 		elif arg == "--gray-clay":
 			gray_clay = true
 			i += 1
 		else:
 			i += 1
-	return {"out_dir": out_dir, "label": label, "preset": preset, "gray_clay": gray_clay}
+	return {
+		"out_dir": out_dir, "label": label, "preset": preset, "gray_clay": gray_clay, "quality": quality,
+		"hide": hide, "only_shots": only_shots, "custom": custom,
+	}
+
+
+func _parse_vec3(text: String) -> Vector3:
+	var parts := text.split(",", false)
+	if parts.size() != 3:
+		return Vector3.ZERO
+	return Vector3(float(parts[0]), float(parts[1]), float(parts[2]))
 
 
 func _is_foliage_card_node(node: Node) -> bool:
@@ -214,6 +242,41 @@ func _apply_gray_clay_override(main: Node) -> void:
 		env.adjustment_color_correction = null
 
 
+## Sites without authored shots: three summer views around the orbit camera's
+## framed focus (front, a low shoreline view and a high three-quarter view).
+func _orbit_shots(camera: Camera3D) -> Array:
+	var focus: Vector3 = camera.get("_target_focus")
+	var distance: float = camera.get("_target_distance")
+	var shots: Array = []
+	var views := [
+		["01_orbit_front", 35.0, 24.0, 1.0],
+		["02_orbit_low", 150.0, 9.0, 0.85],
+		["03_orbit_high", 260.0, 38.0, 1.15],
+	]
+	for view in views:
+		var yaw := deg_to_rad(float(view[1]))
+		var pitch := deg_to_rad(float(view[2]))
+		var d := distance * float(view[3])
+		var eye := focus + Vector3(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch)) * d
+		shots.append({
+			"id": view[0], "label": view[0], "season": "summer",
+			"eye": eye, "target": focus, "fov": 46.0,
+		})
+	return shots
+
+
+## Hide every GeometryInstance3D whose name starts with one of `prefixes`
+## (layer attribution: `--hide Boulders,BohusHeath`).
+func _hide_by_prefix(node: Node, prefixes: PackedStringArray) -> void:
+	if node is GeometryInstance3D:
+		for prefix in prefixes:
+			if String(node.name).begins_with(prefix):
+				(node as GeometryInstance3D).visible = false
+				break
+	for child in node.get_children():
+		_hide_by_prefix(child, prefixes)
+
+
 func _hide_ui(main: Node) -> void:
 	for prop in [
 		"_hud",
@@ -235,6 +298,7 @@ func _run() -> void:
 	var run_label: String = opts["label"]
 	var preset: String = opts["preset"]
 	var gray_clay: bool = opts["gray_clay"]
+	var quality: String = opts["quality"]
 
 	var err := DirAccess.make_dir_recursive_absolute(out_dir)
 	if err != OK:
@@ -242,6 +306,8 @@ func _run() -> void:
 		quit(1)
 		return
 
+	# Frame times are meaningless under vsync (they quantise to the refresh).
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	var packed: PackedScene = load("res://scenes/main.tscn")
 	if packed == null:
 		push_error("lookdev_capture: could not load res://scenes/main.tscn")
@@ -254,17 +320,24 @@ func _run() -> void:
 	# Let the default showcase build, then switch preset if requested.
 	for _i in range(12):
 		await RenderingServer.frame_post_draw
-	if preset == "trakai" and main.has_method("_rebuild"):
-		main.call("_rebuild", "trakai")
+	if preset != "bohus" and main.has_method("_rebuild"):
+		# Any main._rebuild() key: trakai, showcase (promontory), edwardian
+		# (coastal headland), m2 (lake island), m0b.
+		main.call("_rebuild", preset)
 		for _i in range(12):
 			await RenderingServer.frame_post_draw
 
 	_hide_ui(main)
+	# Pin the graphics preset so captures never depend on user://settings.json.
+	if main.has_method("_apply_graphics_quality"):
+		main.call("_apply_graphics_quality", quality)
 	if gray_clay:
 		_apply_gray_clay_override(main)
+	var hide: PackedStringArray = opts["hide"]
+	if not hide.is_empty():
+		_hide_by_prefix(main, hide)
 
 	var camera: Camera3D = main.get("_camera")
-	var sun: DirectionalLight3D = main.get("_sun")
 	var bridge = main.get("_bridge")
 	if camera == null:
 		push_error("lookdev_capture: main._camera is null")
@@ -280,9 +353,23 @@ func _run() -> void:
 	var vp_size := vp.get_visible_rect().size if vp != null else Vector2(1280, 720)
 	var shot_records: Array = []
 
-	var active_shots: Array = TRAKAI_SHOTS if preset == "trakai" else SHOTS
+	var active_shots: Array = SHOTS
+	if preset == "trakai":
+		active_shots = TRAKAI_SHOTS
+	elif preset != "bohus":
+		active_shots = _orbit_shots(camera)
+	var custom: Dictionary = opts["custom"]
+	if custom.has("eye") and custom.has("target"):
+		active_shots = [{
+			"id": "99_custom", "label": "Custom", "season": custom.get("season", "summer"),
+			"eye": _parse_vec3(custom["eye"]), "target": _parse_vec3(custom["target"]),
+			"fov": float(custom.get("fov", "40")),
+		}]
+	var only_shots: PackedStringArray = opts["only_shots"]
 	for shot in active_shots:
 		var shot_id: String = shot["id"]
+		if not only_shots.is_empty() and not shot_id in only_shots:
+			continue
 		var shot_label: String = shot["label"]
 		var season: String = shot["season"]
 		var eye: Vector3 = shot["eye"]
@@ -310,8 +397,6 @@ func _run() -> void:
 		var dist := eye.distance_to(target)
 		camera.set("_distance", dist)
 		camera.set("_target_distance", dist)
-		if sun != null and camera.has_method("update_shadow_splits"):
-			camera.call("update_shadow_splits", sun)
 		if main.has_method("_update_dof_distances"):
 			main.call("_update_dof_distances", dist)
 
@@ -321,7 +406,7 @@ func _run() -> void:
 
 		# Measure average frame time across 6 settled frames.
 		var t0 := Time.get_ticks_usec()
-		const SAMPLE_FRAMES := 6
+		const SAMPLE_FRAMES := 30
 		for _s in range(SAMPLE_FRAMES):
 			await RenderingServer.frame_post_draw
 		var elapsed_us := Time.get_ticks_usec() - t0
@@ -360,6 +445,7 @@ func _run() -> void:
 		"timestamp": Time.get_datetime_string_from_system(true, true),
 		"gpu": RenderingServer.get_video_adapter_name(),
 		"resolution": [int(vp_size.x), int(vp_size.y)],
+		"quality": quality,
 		"shots": shot_records,
 	}
 	var meta_path := out_dir.path_join("meta.json")

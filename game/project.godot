@@ -2,7 +2,7 @@
 ; Keepwright — M0a look and performance spike.
 ; Edited by hand (no editor-generated uid churn) so agent diffs stay clean.
 ;
-; Toolchain is pinned in tools/versions.toml: Godot 4.7.2, gdext 0.5.6.
+; Toolchain is pinned in tools/versions.toml: Godot 4.8, gdext 0.5.6 (api-4-7).
 
 config_version=5
 
@@ -11,7 +11,7 @@ config_version=5
 config/name="Keepwright"
 config/description="Procedural medieval castle builder — M0a look and performance spike."
 run/main_scene="res://scenes/main.tscn"
-config/features=PackedStringArray("4.7", "Forward Plus")
+config/features=PackedStringArray("4.8", "Forward Plus")
 
 [display]
 
@@ -33,6 +33,19 @@ lights_and_shadows/directional_shadow/size=4096
 lights_and_shadows/directional_shadow/soft_shadow_filter_quality=2
 lights_and_shadows/directional_shadow/16_bits=false
 lights_and_shadows/positional_shadow/atlas_size=2048
+; Godot 4.8: multi-bounce AO keeps pale limestone/granite bright in SSAO creases.
+lights_and_shadows/multi_bounce_occlusion/enabled=true
+; Godot 4.8: screen-space contact shadows for the sun. Grounds grass, heath,
+; ivy and rubble that no longer cast into the cascaded shadow map.
+lights_and_shadows/contact_shadow/enabled=true
+lights_and_shadows/contact_shadow/shadow_length=2
 environment/ssao/quality=0
 environment/ssao/half_size=true
 environment/screen_space_reflection/roughness_quality=1
+
+[shader_globals]
+
+cb_noise_lattice={
+"type": "sampler2D",
+"value": ""
+}

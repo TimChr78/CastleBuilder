@@ -2,9 +2,9 @@
   "schema_version": 1,
   "entries": [
     {
-      "path": "game/shaders/masonry.gdshader",
+      "path": "game/shaders/masonry_simple.gdshaderinc",
       "kind": "procedural_shader",
-      "source": "Self-made procedural coursed-ashlar shader with GPU build-front animation, weathering and LOD transitions.",
+      "source": "Self-made shared masonry shading body (PBR wall sets, detail fade, parallax, snow and weathering) included by the hot-path and dollhouse cutaway shaders.",
       "author": "TimChr78",
       "licence": "self-made",
       "url": "https://github.com/TimChr78/CastleBuilder",
@@ -518,13 +518,23 @@
       "author": "Poly Haven (Dimitrios Savva / Rico Cilliers)",
       "licence": "CC0-1.0",
       "url": "https://polyhaven.com/a/rock_09",
-      "shipped": true,
+      "shipped": false,
       "ai_generated": false
     },
     {
       "path": "game/assets/models/rocks_cc0/rock_09/rock_09_1k.gltf",
       "kind": "model",
-      "source": "Poly Haven rock_09 1K photogrammetry CC0 rock asset.",
+      "source": "Poly Haven rock_09 1K photogrammetry CC0 rock asset. Source for tools/bake_rock_scans.gd; excluded from exports.",
+      "author": "Poly Haven (Dimitrios Savva / Rico Cilliers)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/rock_09",
+      "shipped": false,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/models/rocks_cc0/rock_09/rock_09_1k_baked.res",
+      "kind": "model",
+      "source": "Poly Haven rock_09 1K photogrammetry CC0 rock asset, normalised and decimated to <= 2000 triangles by tools/bake_rock_scans.gd.",
       "author": "Poly Haven (Dimitrios Savva / Rico Cilliers)",
       "licence": "CC0-1.0",
       "url": "https://polyhaven.com/a/rock_09",
@@ -558,6 +568,246 @@
       "author": "Poly Haven (Dimitrios Savva / Rico Cilliers)",
       "licence": "CC0-1.0",
       "url": "https://polyhaven.com/a/rock_09",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/models/rocks_cc0/namaqualand_boulder_05/namaqualand_boulder_05.bin",
+      "kind": "model",
+      "source": "Poly Haven namaqualand_boulder_05 1K photogrammetry CC0 rock asset.",
+      "author": "Poly Haven (Dario Barresi / Jenelle van Heerden)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/namaqualand_boulder_05",
+      "shipped": false,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/models/rocks_cc0/namaqualand_boulder_05/namaqualand_boulder_05_1k.gltf",
+      "kind": "model",
+      "source": "Poly Haven namaqualand_boulder_05 1K photogrammetry CC0 rock asset. Source for tools/bake_rock_scans.gd; excluded from exports.",
+      "author": "Poly Haven (Dario Barresi / Jenelle van Heerden)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/namaqualand_boulder_05",
+      "shipped": false,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/models/rocks_cc0/namaqualand_boulder_05/namaqualand_boulder_05_1k_baked.res",
+      "kind": "model",
+      "source": "Poly Haven namaqualand_boulder_05 1K photogrammetry CC0 rock asset, normalised and decimated to <= 2000 triangles by tools/bake_rock_scans.gd.",
+      "author": "Poly Haven (Dario Barresi / Jenelle van Heerden)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/namaqualand_boulder_05",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/models/rocks_cc0/namaqualand_boulder_05/textures/namaqualand_boulder_05_arm_1k.jpg",
+      "kind": "texture",
+      "source": "Poly Haven namaqualand_boulder_05 1K photogrammetry CC0 rock asset.",
+      "author": "Poly Haven (Dario Barresi / Jenelle van Heerden)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/namaqualand_boulder_05",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/models/rocks_cc0/namaqualand_boulder_05/textures/namaqualand_boulder_05_diff_1k.jpg",
+      "kind": "texture",
+      "source": "Poly Haven namaqualand_boulder_05 1K photogrammetry CC0 rock asset.",
+      "author": "Poly Haven (Dario Barresi / Jenelle van Heerden)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/namaqualand_boulder_05",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/models/rocks_cc0/namaqualand_boulder_05/textures/namaqualand_boulder_05_nor_gl_1k.jpg",
+      "kind": "texture",
+      "source": "Poly Haven namaqualand_boulder_05 1K photogrammetry CC0 rock asset.",
+      "author": "Poly Haven (Dario Barresi / Jenelle van Heerden)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/namaqualand_boulder_05",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/models/rocks_cc0/namaqualand_boulder_04/namaqualand_boulder_04.bin",
+      "kind": "model",
+      "source": "Poly Haven namaqualand_boulder_04 1K photogrammetry CC0 rock asset.",
+      "author": "Poly Haven (Jenelle van Heerden)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/namaqualand_boulder_04",
+      "shipped": false,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/models/rocks_cc0/namaqualand_boulder_04/namaqualand_boulder_04_1k.gltf",
+      "kind": "model",
+      "source": "Poly Haven namaqualand_boulder_04 1K photogrammetry CC0 rock asset. Source for tools/bake_rock_scans.gd; excluded from exports.",
+      "author": "Poly Haven (Jenelle van Heerden)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/namaqualand_boulder_04",
+      "shipped": false,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/models/rocks_cc0/namaqualand_boulder_04/namaqualand_boulder_04_1k_baked.res",
+      "kind": "model",
+      "source": "Poly Haven namaqualand_boulder_04 1K photogrammetry CC0 rock asset, normalised and decimated to <= 2000 triangles by tools/bake_rock_scans.gd.",
+      "author": "Poly Haven (Jenelle van Heerden)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/namaqualand_boulder_04",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/models/rocks_cc0/namaqualand_boulder_04/textures/namaqualand_boulder_04_arm_1k.jpg",
+      "kind": "texture",
+      "source": "Poly Haven namaqualand_boulder_04 1K photogrammetry CC0 rock asset.",
+      "author": "Poly Haven (Jenelle van Heerden)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/namaqualand_boulder_04",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/models/rocks_cc0/namaqualand_boulder_04/textures/namaqualand_boulder_04_diff_1k.jpg",
+      "kind": "texture",
+      "source": "Poly Haven namaqualand_boulder_04 1K photogrammetry CC0 rock asset.",
+      "author": "Poly Haven (Jenelle van Heerden)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/namaqualand_boulder_04",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/models/rocks_cc0/namaqualand_boulder_04/textures/namaqualand_boulder_04_nor_gl_1k.jpg",
+      "kind": "texture",
+      "source": "Poly Haven namaqualand_boulder_04 1K photogrammetry CC0 rock asset.",
+      "author": "Poly Haven (Jenelle van Heerden)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/namaqualand_boulder_04",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/models/rocks_cc0/boulder_01/boulder_01.bin",
+      "kind": "model",
+      "source": "Poly Haven boulder_01 1K photogrammetry CC0 rock asset.",
+      "author": "Poly Haven (Rico Cilliers)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/boulder_01",
+      "shipped": false,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/models/rocks_cc0/boulder_01/boulder_01_1k.gltf",
+      "kind": "model",
+      "source": "Poly Haven boulder_01 1K photogrammetry CC0 rock asset. Source for tools/bake_rock_scans.gd; excluded from exports.",
+      "author": "Poly Haven (Rico Cilliers)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/boulder_01",
+      "shipped": false,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/models/rocks_cc0/boulder_01/boulder_01_1k_baked.res",
+      "kind": "model",
+      "source": "Poly Haven boulder_01 1K photogrammetry CC0 rock asset, normalised and decimated to <= 2000 triangles by tools/bake_rock_scans.gd.",
+      "author": "Poly Haven (Rico Cilliers)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/boulder_01",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/models/rocks_cc0/boulder_01/textures/boulder_01_arm_1k.jpg",
+      "kind": "texture",
+      "source": "Poly Haven boulder_01 1K photogrammetry CC0 rock asset.",
+      "author": "Poly Haven (Rico Cilliers)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/boulder_01",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/models/rocks_cc0/boulder_01/textures/boulder_01_diff_1k.jpg",
+      "kind": "texture",
+      "source": "Poly Haven boulder_01 1K photogrammetry CC0 rock asset.",
+      "author": "Poly Haven (Rico Cilliers)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/boulder_01",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/models/rocks_cc0/boulder_01/textures/boulder_01_nor_gl_1k.jpg",
+      "kind": "texture",
+      "source": "Poly Haven boulder_01 1K photogrammetry CC0 rock asset.",
+      "author": "Poly Haven (Rico Cilliers)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/boulder_01",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/models/rocks_cc0/rock_07/rock_07.bin",
+      "kind": "model",
+      "source": "Poly Haven rock_07 1K photogrammetry CC0 rock asset.",
+      "author": "Poly Haven (Jenelle van Heerden)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/rock_07",
+      "shipped": false,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/models/rocks_cc0/rock_07/rock_07_1k.gltf",
+      "kind": "model",
+      "source": "Poly Haven rock_07 1K photogrammetry CC0 rock asset. Source for tools/bake_rock_scans.gd; excluded from exports.",
+      "author": "Poly Haven (Jenelle van Heerden)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/rock_07",
+      "shipped": false,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/models/rocks_cc0/rock_07/rock_07_1k_baked.res",
+      "kind": "model",
+      "source": "Poly Haven rock_07 1K photogrammetry CC0 rock asset, normalised and decimated to <= 2000 triangles by tools/bake_rock_scans.gd.",
+      "author": "Poly Haven (Jenelle van Heerden)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/rock_07",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/models/rocks_cc0/rock_07/textures/rock_07_arm_1k.jpg",
+      "kind": "texture",
+      "source": "Poly Haven rock_07 1K photogrammetry CC0 rock asset.",
+      "author": "Poly Haven (Jenelle van Heerden)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/rock_07",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/models/rocks_cc0/rock_07/textures/rock_07_diff_1k.jpg",
+      "kind": "texture",
+      "source": "Poly Haven rock_07 1K photogrammetry CC0 rock asset.",
+      "author": "Poly Haven (Jenelle van Heerden)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/rock_07",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/models/rocks_cc0/rock_07/textures/rock_07_nor_gl_1k.jpg",
+      "kind": "texture",
+      "source": "Poly Haven rock_07 1K photogrammetry CC0 rock asset.",
+      "author": "Poly Haven (Jenelle van Heerden)",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/rock_07",
       "shipped": true,
       "ai_generated": false
     },
@@ -604,7 +854,7 @@
     {
       "path": "game/assets/textures/pbr/cc0_rock_face_03/albedo.jpg",
       "kind": "texture",
-      "source": "Poly Haven rock_face_03 1K photogrammetry CC0 PBR map.",
+      "source": "Poly Haven rock_face_03 2K photogrammetry CC0 PBR map.",
       "author": "Poly Haven (Dimitrios Savva / Rico Cilliers)",
       "licence": "CC0-1.0",
       "url": "https://polyhaven.com/a/rock_face_03",
@@ -614,7 +864,7 @@
     {
       "path": "game/assets/textures/pbr/cc0_rock_face_03/ao.png",
       "kind": "texture",
-      "source": "Poly Haven rock_face_03 1K photogrammetry CC0 PBR map.",
+      "source": "Poly Haven rock_face_03 2K photogrammetry CC0 PBR map.",
       "author": "Poly Haven (Dimitrios Savva / Rico Cilliers)",
       "licence": "CC0-1.0",
       "url": "https://polyhaven.com/a/rock_face_03",
@@ -624,7 +874,7 @@
     {
       "path": "game/assets/textures/pbr/cc0_rock_face_03/normal.png",
       "kind": "texture",
-      "source": "Poly Haven rock_face_03 1K photogrammetry CC0 PBR map.",
+      "source": "Poly Haven rock_face_03 2K photogrammetry CC0 PBR map.",
       "author": "Poly Haven (Dimitrios Savva / Rico Cilliers)",
       "licence": "CC0-1.0",
       "url": "https://polyhaven.com/a/rock_face_03",
@@ -634,7 +884,7 @@
     {
       "path": "game/assets/textures/pbr/cc0_rock_face_03/roughness.png",
       "kind": "texture",
-      "source": "Poly Haven rock_face_03 1K photogrammetry CC0 PBR map.",
+      "source": "Poly Haven rock_face_03 2K photogrammetry CC0 PBR map.",
       "author": "Poly Haven (Dimitrios Savva / Rico Cilliers)",
       "licence": "CC0-1.0",
       "url": "https://polyhaven.com/a/rock_face_03",
@@ -642,9 +892,9 @@
       "ai_generated": false
     },
     {
-      "path": "game/assets/textures/pbr/cc0_castle_brick_02_red",
-      "kind": "pbr_texture_set",
-      "source": "Poly Haven CC0 photogrammetry scan: castle_brick_02_red (albedo, normal, roughness, ao, height) for Trakai Island Castle Baltic Gothic brickwork.",
+      "path": "game/assets/textures/pbr/cc0_castle_brick_02_red/albedo.png",
+      "kind": "texture",
+      "source": "Poly Haven CC0 photogrammetry scan: castle_brick_02_red (albedo map) for Trakai Island Castle Baltic Gothic brickwork.",
       "author": "Poly Haven",
       "licence": "CC0-1.0",
       "url": "https://polyhaven.com/a/castle_brick_02_red",
@@ -652,9 +902,49 @@
       "ai_generated": false
     },
     {
-      "path": "game/assets/textures/pbr/cc0_clay_roof_tiles_02",
-      "kind": "pbr_texture_set",
-      "source": "Poly Haven CC0 photogrammetry scan: clay_roof_tiles_02 (albedo, normal, roughness, ao, height) for Trakai Island Castle terracotta clay-tile roofs.",
+      "path": "game/assets/textures/pbr/cc0_castle_brick_02_red/ao.png",
+      "kind": "texture",
+      "source": "Poly Haven CC0 photogrammetry scan: castle_brick_02_red (ao map) for Trakai Island Castle Baltic Gothic brickwork.",
+      "author": "Poly Haven",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/castle_brick_02_red",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/textures/pbr/cc0_castle_brick_02_red/height.png",
+      "kind": "texture",
+      "source": "Poly Haven CC0 photogrammetry scan: castle_brick_02_red (height map) for Trakai Island Castle Baltic Gothic brickwork.",
+      "author": "Poly Haven",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/castle_brick_02_red",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/textures/pbr/cc0_castle_brick_02_red/normal.png",
+      "kind": "texture",
+      "source": "Poly Haven CC0 photogrammetry scan: castle_brick_02_red (normal map) for Trakai Island Castle Baltic Gothic brickwork.",
+      "author": "Poly Haven",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/castle_brick_02_red",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/textures/pbr/cc0_castle_brick_02_red/roughness.png",
+      "kind": "texture",
+      "source": "Poly Haven CC0 photogrammetry scan: castle_brick_02_red (roughness map) for Trakai Island Castle Baltic Gothic brickwork.",
+      "author": "Poly Haven",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/castle_brick_02_red",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/textures/pbr/cc0_clay_roof_tiles_02/albedo.png",
+      "kind": "texture",
+      "source": "Poly Haven CC0 photogrammetry scan: clay_roof_tiles_02 (albedo map) for Trakai Island Castle terracotta clay-tile roofs.",
       "author": "Poly Haven",
       "licence": "CC0-1.0",
       "url": "https://polyhaven.com/a/clay_roof_tiles_02",
@@ -662,14 +952,214 @@
       "ai_generated": false
     },
     {
-      "path": "game/assets/textures/pbr/cc0_weathered_brown_planks",
-      "kind": "pbr_texture_set",
-      "source": "Poly Haven CC0 photogrammetry scan: weathered_brown_planks (albedo, normal, roughness, ao, height) for Trakai Island Castle Lake Galve wooden footbridge and jetties.",
+      "path": "game/assets/textures/pbr/cc0_clay_roof_tiles_02/ao.png",
+      "kind": "texture",
+      "source": "Poly Haven CC0 photogrammetry scan: clay_roof_tiles_02 (ao map) for Trakai Island Castle terracotta clay-tile roofs.",
+      "author": "Poly Haven",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/clay_roof_tiles_02",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/textures/pbr/cc0_clay_roof_tiles_02/height.png",
+      "kind": "texture",
+      "source": "Poly Haven CC0 photogrammetry scan: clay_roof_tiles_02 (height map) for Trakai Island Castle terracotta clay-tile roofs.",
+      "author": "Poly Haven",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/clay_roof_tiles_02",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/textures/pbr/cc0_clay_roof_tiles_02/normal.png",
+      "kind": "texture",
+      "source": "Poly Haven CC0 photogrammetry scan: clay_roof_tiles_02 (normal map) for Trakai Island Castle terracotta clay-tile roofs.",
+      "author": "Poly Haven",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/clay_roof_tiles_02",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/textures/pbr/cc0_clay_roof_tiles_02/roughness.png",
+      "kind": "texture",
+      "source": "Poly Haven CC0 photogrammetry scan: clay_roof_tiles_02 (roughness map) for Trakai Island Castle terracotta clay-tile roofs.",
+      "author": "Poly Haven",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/clay_roof_tiles_02",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/textures/pbr/cc0_weathered_brown_planks/albedo.png",
+      "kind": "texture",
+      "source": "Poly Haven CC0 photogrammetry scan: weathered_brown_planks (albedo map) for Trakai Island Castle Lake Galve wooden footbridge and jetties.",
       "author": "Poly Haven",
       "licence": "CC0-1.0",
       "url": "https://polyhaven.com/a/weathered_brown_planks",
       "shipped": true,
       "ai_generated": false
+    },
+    {
+      "path": "game/assets/textures/pbr/cc0_weathered_brown_planks/ao.png",
+      "kind": "texture",
+      "source": "Poly Haven CC0 photogrammetry scan: weathered_brown_planks (ao map) for Trakai Island Castle Lake Galve wooden footbridge and jetties.",
+      "author": "Poly Haven",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/weathered_brown_planks",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/textures/pbr/cc0_weathered_brown_planks/height.png",
+      "kind": "texture",
+      "source": "Poly Haven CC0 photogrammetry scan: weathered_brown_planks (height map) for Trakai Island Castle Lake Galve wooden footbridge and jetties.",
+      "author": "Poly Haven",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/weathered_brown_planks",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/textures/pbr/cc0_weathered_brown_planks/normal.png",
+      "kind": "texture",
+      "source": "Poly Haven CC0 photogrammetry scan: weathered_brown_planks (normal map) for Trakai Island Castle Lake Galve wooden footbridge and jetties.",
+      "author": "Poly Haven",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/weathered_brown_planks",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/textures/pbr/cc0_weathered_brown_planks/roughness.png",
+      "kind": "texture",
+      "source": "Poly Haven CC0 photogrammetry scan: weathered_brown_planks (roughness map) for Trakai Island Castle Lake Galve wooden footbridge and jetties.",
+      "author": "Poly Haven",
+      "licence": "CC0-1.0",
+      "url": "https://polyhaven.com/a/weathered_brown_planks",
+      "shipped": true,
+      "ai_generated": false
+    },
+    {
+      "path": "game/assets/textures/pbr/brick_baltic_normal.png",
+      "kind": "texture",
+      "source": "AI-generated 1024x1024 seamless PBR weathered Baltic red brick texture set (albedo + derived normal/roughness) — normal map.",
+      "author": "TimChr78",
+      "licence": "self-made",
+      "url": "https://github.com/TimChr78/CastleBuilder",
+      "shipped": true,
+      "ai_generated": true
+    },
+    {
+      "path": "game/assets/textures/pbr/brick_baltic_roughness.png",
+      "kind": "texture",
+      "source": "AI-generated 1024x1024 seamless PBR weathered Baltic red brick texture set (albedo + derived normal/roughness) — roughness map.",
+      "author": "TimChr78",
+      "licence": "self-made",
+      "url": "https://github.com/TimChr78/CastleBuilder",
+      "shipped": true,
+      "ai_generated": true
+    },
+    {
+      "path": "game/assets/textures/pbr/slate_roof_normal.png",
+      "kind": "texture",
+      "source": "AI-generated 1024x1024 seamless PBR weathered hand-split medieval slate roof shingle texture set (albedo + derived normal/roughness) — normal map.",
+      "author": "TimChr78",
+      "licence": "self-made",
+      "url": "https://github.com/TimChr78/CastleBuilder",
+      "shipped": true,
+      "ai_generated": true
+    },
+    {
+      "path": "game/assets/textures/pbr/slate_roof_roughness.png",
+      "kind": "texture",
+      "source": "AI-generated 1024x1024 seamless PBR weathered hand-split medieval slate roof shingle texture set (albedo + derived normal/roughness) — roughness map.",
+      "author": "TimChr78",
+      "licence": "self-made",
+      "url": "https://github.com/TimChr78/CastleBuilder",
+      "shipped": true,
+      "ai_generated": true
+    },
+    {
+      "path": "game/assets/textures/pbr/granite_nordic_normal.png",
+      "kind": "texture",
+      "source": "AI-generated 1024x1024 seamless PBR weathered Nordic Bohus granite masonry texture set (albedo + derived normal/roughness) — normal map.",
+      "author": "TimChr78",
+      "licence": "self-made",
+      "url": "https://github.com/TimChr78/CastleBuilder",
+      "shipped": true,
+      "ai_generated": true
+    },
+    {
+      "path": "game/assets/textures/pbr/granite_nordic_roughness.png",
+      "kind": "texture",
+      "source": "AI-generated 1024x1024 seamless PBR weathered Nordic Bohus granite masonry texture set (albedo + derived normal/roughness) — roughness map.",
+      "author": "TimChr78",
+      "licence": "self-made",
+      "url": "https://github.com/TimChr78/CastleBuilder",
+      "shipped": true,
+      "ai_generated": true
+    },
+    {
+      "path": "game/assets/textures/pbr/sandstone_welsh_normal.png",
+      "kind": "texture",
+      "source": "AI-generated 1024x1024 seamless PBR weathered Edwardian Welsh sandstone ashlar texture set (albedo + derived normal/roughness) — normal map.",
+      "author": "TimChr78",
+      "licence": "self-made",
+      "url": "https://github.com/TimChr78/CastleBuilder",
+      "shipped": true,
+      "ai_generated": true
+    },
+    {
+      "path": "game/assets/textures/pbr/sandstone_welsh_roughness.png",
+      "kind": "texture",
+      "source": "AI-generated 1024x1024 seamless PBR weathered Edwardian Welsh sandstone ashlar texture set (albedo + derived normal/roughness) — roughness map.",
+      "author": "TimChr78",
+      "licence": "self-made",
+      "url": "https://github.com/TimChr78/CastleBuilder",
+      "shipped": true,
+      "ai_generated": true
+    },
+    {
+      "path": "game/assets/textures/pbr/limestone_dressed_normal.png",
+      "kind": "texture",
+      "source": "AI-generated 1024x1024 seamless PBR weathered dressed limestone coping/merlon texture set (albedo + derived normal/roughness) — normal map.",
+      "author": "TimChr78",
+      "licence": "self-made",
+      "url": "https://github.com/TimChr78/CastleBuilder",
+      "shipped": true,
+      "ai_generated": true
+    },
+    {
+      "path": "game/assets/textures/pbr/limestone_dressed_roughness.png",
+      "kind": "texture",
+      "source": "AI-generated 1024x1024 seamless PBR weathered dressed limestone coping/merlon texture set (albedo + derived normal/roughness) — roughness map.",
+      "author": "TimChr78",
+      "licence": "self-made",
+      "url": "https://github.com/TimChr78/CastleBuilder",
+      "shipped": true,
+      "ai_generated": true
+    },
+    {
+      "path": "game/assets/textures/pbr/cliff_granite_normal.png",
+      "kind": "texture",
+      "source": "AI-generated 1024x1024 seamless PBR fractured Nordic coastal granite cliff rock texture set (albedo + derived normal/roughness) — normal map.",
+      "author": "TimChr78",
+      "licence": "self-made",
+      "url": "https://github.com/TimChr78/CastleBuilder",
+      "shipped": true,
+      "ai_generated": true
+    },
+    {
+      "path": "game/assets/textures/pbr/cliff_granite_roughness.png",
+      "kind": "texture",
+      "source": "AI-generated 1024x1024 seamless PBR fractured Nordic coastal granite cliff rock texture set (albedo + derived normal/roughness) — roughness map.",
+      "author": "TimChr78",
+      "licence": "self-made",
+      "url": "https://github.com/TimChr78/CastleBuilder",
+      "shipped": true,
+      "ai_generated": true
     }
   ]
 }

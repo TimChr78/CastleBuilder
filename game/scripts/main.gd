@@ -13,7 +13,6 @@ extends Node3D
 ## M0b adds the construction theater (climbing scaffolding + rising dust), the
 ## procedural generator audio and the interactive design-tool overlay.
 
-const MASONRY_SHADER := preload("res://shaders/masonry.gdshader")
 const MASONRY_CUTAWAY_SHADER := preload("res://shaders/masonry_cutaway.gdshader")
 const TERRAIN_SHADER := preload("res://shaders/terrain.gdshader")
 const WATER_SHADER := preload("res://shaders/water.gdshader")
@@ -43,6 +42,13 @@ const SETTINGS_PANEL_SCRIPT := preload("res://scripts/settings_panel.gd")
 const COPLAY_NET_SCRIPT := preload("res://scripts/coplay_net.gd")
 const COPLAY_PANEL_SCRIPT := preload("res://scripts/coplay_panel.gd")
 const PROCEDURAL_TEXTURES := preload("res://scripts/procedural_textures.gd")
+const TEXTURE_LOADER := preload("res://scripts/texture_loader.gd")
+const GRAPHICS_QUALITY := preload("res://scripts/graphics_quality.gd")
+const NOISE_LATTICE := preload("res://scripts/noise_lattice.gd")
+## Per-site look profiles (D1): res://sites/looks/<site_id>.tres.
+const SiteLook := preload("res://scripts/site_look.gd")
+const SITE_LOOK_DIR := "res://sites/looks/"
+const DEFAULT_SITE_LOOK := "m0a_promontory"
 
 ## Preferred loopback port for the live MCP/JSON-RPC control server.
 const CONTROL_PORT := 17731
@@ -133,6 +139,11 @@ var _visual_season := "summer"
 ## Last hour handed to `_apply_sun_time`; replayed so a season change can regrade
 ## the whole lighting rig without inventing a new sun position.
 var _sun_hour := 16.2
+# Active graphics quality preset (graphics_quality.gd) and the ambient energy
+# the site/season/time-of-day code chose for the SDFGI-lit reference look; the
+# preset scales it up when SDFGI bounce is off.
+var _graphics_quality: String = GRAPHICS_QUALITY.DEFAULT_PRESET
+var _reference_ambient_energy := 0.24
 ## Cached procedural texture set (ashlar, meadow, cliff and the foliage
 ## leaf-cluster / pine-bough atlases) shared by the masonry, terrain and
 ## environment-prop materials.
@@ -173,6 +184,8 @@ var _site_shadow_split_3 := 0.42
 # Phase 18A: the live site id so _apply_sun_time can lift the Headland key
 # without disturbing the other sites' exact sun elevation.
 var _active_site_id := "m0a_promontory"
+## Base SiteLook of the active site (season overrides resolved on demand).
+var _site_look_base: SiteLook = null
 # Phase 35B: two lightweight localized FogVolumes over the upper Bohus river
 # valley bends. They are created once and only made visible on Bagaholmen, so
 # every other site keeps its clean aerial haze untouched.
@@ -186,6 +199,7 @@ var _pending_sculpt_scene: Dictionary = {}
 
 
 func _ready() -> void:
+	NOISE_LATTICE.install()
 	_make_materials()
 	_setup_environment()
 	_setup_sun()
@@ -214,8 +228,10 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
-	if _camera != null and _sun != null:
-		_camera.call("update_shadow_splits", _sun)
+	if _sun != null:
+		# The per-site cascade rig is the single owner of the sun's shadow
+		# parameters (the old camera-reactive retune was overwritten here
+		# every frame anyway).
 		_enforce_shadow_rig()
 
 	if _camera_attributes != null and _camera != null:
@@ -281,15 +297,7 @@ func _process(delta: float) -> void:
 
 
 func _load_pbr_texture(res_path: String) -> Texture2D:
-	var abs_path := ProjectSettings.globalize_path(res_path)
-	if FileAccess.file_exists(abs_path):
-		var img := Image.load_from_file(abs_path)
-		if img != null and not img.is_empty():
-			img.generate_mipmaps()
-			return ImageTexture.create_from_image(img)
-	if ResourceLoader.exists(res_path):
-		return load(res_path) as Texture2D
-	return null
+	return TEXTURE_LOADER.texture(res_path)
 
 
 const MASONRY_SIMPLE_SHADER := preload("res://shaders/masonry_simple.gdshader")
@@ -333,15 +341,15 @@ func _make_standard_masonry_material() -> ShaderMaterial:
 
 
 func _make_materials() -> void:
-	# Step 2 (Remove before you add): replace the 2,225-line masonry.gdshader
-	# with a clean StandardMaterial3D driven by a scanned CC0 PBR stone set.
+	# Castle walls: the lean CC0 PBR masonry_simple shader.
 	_masonry_material = _make_standard_masonry_material()
 
-	# Dollhouse pass: identical shading, but with back-face culling disabled so
-	# sliced walls show their interior. Only assigned while a cut is active.
-	_cutaway_material = ShaderMaterial.new()
+	# Dollhouse pass: the same shader body (masonry_simple.gdshaderinc) with
+	# back-face culling disabled so sliced walls show their interior, and the
+	# same parameters, so slicing never changes the castle's look. Only
+	# assigned while a cut is active; _set_masonry_parameter keeps both in sync.
+	_cutaway_material = (_masonry_material as ShaderMaterial).duplicate() as ShaderMaterial
 	_cutaway_material.shader = MASONRY_CUTAWAY_SHADER
-	_cutaway_material.set_shader_parameter("build_front", 1.0)
 
 	_terrain_material = ShaderMaterial.new()
 	_terrain_material.shader = TERRAIN_SHADER
@@ -379,188 +387,51 @@ func _set_masonry_parameter(parameter: StringName, value: Variant) -> void:
 		_cutaway_material.set_shader_parameter(parameter, value)
 
 
-## Retint the shared terrain material and place the water plane for a site.
-## Heights come from core/keep-core/src/terrain.rs:
-##   promontory  plateau +10.5 m, river shelf bottom -12.7 m  -> river at -6.0 m
-##   headland    upper shelf +17.5 m, sea-cliff foot  -16.0 m -> sea at -0.3 m
-##   lake        island +4.2 m, lake basin -3.44 m            -> lake at -1.6 m
+## Load a site's look profile; unknown ids fall back to the promontory look.
+func _load_site_look(site_id: String) -> SiteLook:
+	var path := SITE_LOOK_DIR + site_id + ".tres"
+	if not ResourceLoader.exists(path):
+		path = SITE_LOOK_DIR + DEFAULT_SITE_LOOK + ".tres"
+	return load(path)
+
+
+## The active site's look with the live season's overrides applied.
+func _site_look() -> SiteLook:
+	if _site_look_base == null:
+		_site_look_base = _load_site_look(_active_site_id)
+	return _site_look_base.resolved(_visual_season) as SiteLook
+
+
+## Retint the shared terrain material, place the water plane and set the
+## shadow rig for a site, from its look profile (res://sites/looks/).
 func _apply_site_look(site_id: String) -> void:
 	var site_changed := site_id != _active_site_id
 	_active_site_id = site_id
-	var grass_tint := Color(1.0, 1.0, 1.0)
-	var rock_tint := Color(1.0, 1.0, 1.0)
-	var grass_lush := Color(0.24, 0.34, 0.16)
-	var grass_dry := Color(0.34, 0.35, 0.19)
-	var bedrock_color := Color(0.46, 0.46, 0.42)
-	var scree_color := Color(0.34, 0.29, 0.21)
-	var shore_height := -1000.0
-	var wet_band := 0.0
-	var water_level := 0.0
-	var water_shallow := Color(0.16, 0.42, 0.40)
-	var water_deep := Color(0.05, 0.18, 0.23)
-	var water_foam := Color(0.84, 0.88, 0.84)
-	# Slope thresholds are per-site so lush turf can hold the flat coastal
-	# shelves while real granite cliffs still expose bare stone.
-	var grass_slope_limit := 0.30
-	var scree_slope := 0.45
-	var bedrock_slope := 0.68
-	# Phase 14A shadow balance for the 4x sharper 8192 shadow map. The old 0.07
-	# depth bias + 2.05 normal offset was tuned for the coarser 4096 map and now
-	# over-compensates: 1.35 clears the wall/merlon acne while staying tight
-	# enough that the Headland's sloped terrain no longer smears tree shadows.
-	var shadow_bias := 0.06
-	# Every site starts on the tight 185 m citadel rig with the steep splits and
-	# a tight 0.28 blur; the wide Headland view overrides the span below.
-	_site_shadow_max_distance = 220.0
-	_site_shadow_blur = 0.24
-	_site_shadow_normal_bias = 2.0
-	_site_shadow_split_1 = 0.08
-	_site_shadow_split_2 = 0.22
-	_site_shadow_split_3 = 0.50
-	# Foot of this site's masonry for the weathered damp/moss course. The old
-	# 0.0 default meant Bohus (y ~ 20 m) and the headland (y ~ 9 m) masonry sat
-	# far above the band, so weathered_stone() never drew base-of-wall AO.
-	var wet_base_y := 6.0
+	_site_look_base = _load_site_look(site_id)
+	var look := _site_look_base
+	_site_shadow_max_distance = look.shadow_max_distance
+	_site_shadow_blur = look.shadow_blur
+	_site_shadow_normal_bias = look.shadow_normal_bias
+	_site_shadow_split_1 = look.shadow_split_1
+	_site_shadow_split_2 = look.shadow_split_2
+	_site_shadow_split_3 = look.shadow_split_3
 
-	match site_id:
-		"bohus_bagaholmen":
-			# Bagaholmen: cool Nordic pine-meadow turf over grey-rose granite
-			# rising straight from the Göta älv / Nordre älv fork.
-			grass_lush = Color(0.18, 0.30, 0.14)
-			grass_dry = Color(0.30, 0.32, 0.19)
-			# Deep weathered granite: cool grey-slate Nordic crag instead of brown soil.
-			bedrock_color = Color(0.34, 0.35, 0.36)
-			scree_color = Color(0.26, 0.28, 0.26)
-			rock_tint = Color(0.95, 0.96, 0.98)
-			grass_slope_limit = 0.30
-			scree_slope = 0.40
-			bedrock_slope = 0.54
-			shore_height = 0.0
-			wet_band = 2.8
-			water_level = 0.0
-			# One cohesive Nordic river: the shallow band sits close in
-			# luminance to the deep channel so the forks and the basin read as
-			# a single emerald-teal water body from the plan view, never a
-			# bright turquoise band edged with white.
-			water_shallow = Color(0.05, 0.11, 0.12)
-			water_deep = Color(0.018, 0.042, 0.055)
-			water_foam = Color(0.68, 0.72, 0.72)
-			wet_base_y = 19.5
-		"trakai_island":
-			# Lake Galvė (Trakai, Lithuania): lush green glacial moraine lawn
-			# rising gently out of deep blue-teal lake water.
-			grass_lush = Color(0.19, 0.35, 0.14)
-			grass_dry = Color(0.31, 0.40, 0.17)
-			bedrock_color = Color(0.38, 0.37, 0.35)
-			scree_color = Color(0.28, 0.27, 0.23)
-			rock_tint = Color(0.92, 0.90, 0.86)
-			grass_slope_limit = 0.68
-			scree_slope = 0.78
-			bedrock_slope = 0.86
-			shore_height = 0.0
-			wet_band = 0.35
-			water_level = 0.0
-			water_shallow = Color(0.04, 0.15, 0.20)
-			water_deep = Color(0.012, 0.058, 0.115)
-			water_foam = Color(0.72, 0.78, 0.80)
-			wet_base_y = 1.8
-		"coastal_headland":
-			# Lush windswept coastal turf over weathered slate-grey sea cliffs.
-			grass_tint = Color(0.92, 1.04, 0.92)
-			rock_tint = Color(0.90, 0.95, 1.00)
-			grass_lush = Color(0.23, 0.36, 0.15)
-			grass_dry = Color(0.34, 0.37, 0.20)
-			bedrock_color = Color(0.38, 0.41, 0.39)
-			scree_color = Color(0.23, 0.25, 0.19)
-			# Phase 31B: the 0.42 slope limit broke the rolling grassy ditch
-			# mounds around the castle into muddy grey-brown scree blotches.
-			# Raising it keeps that turf lush green, while 0.70 keeps full
-			# grey bedrock on the steep coastal cliffs above it.
-			grass_slope_limit = 0.54
-			scree_slope = 0.70
-			bedrock_slope = 0.80
-			wet_base_y = 8.5
-			shore_height = -0.3
-			wet_band = 2.6
-			water_level = -0.3
-			# Rich Welsh maritime sapphire: deep cold water under a golden
-			# sky, never a pale grey sky-mirror stripe.
-			water_shallow = Color(0.05, 0.17, 0.26)
-			water_deep = Color(0.02, 0.08, 0.16)
-			water_foam = Color(0.78, 0.84, 0.84)
-			# Phase 28B: the Phase 27B 1.65 blur smeared the low-res shadow
-			# texels into brush-stroke streaks across the grass, and the 125 m
-			# cascade spent half its 8192 px budget far out at sea. A 0.65 blur
-			# keeps the shade crisp, and a 95 m cascade concentrates the whole
-			# shadow map on the Headland castle and its foreground meadow.
-			# The 0.85 normal bias and tighter splits keep the shorter cascade
-			# free of self-shadow acne on the battered masonry.
-			_site_shadow_max_distance = 95.0
-			_site_shadow_blur = 0.65
-			_site_shadow_normal_bias = 0.85
-			_site_shadow_split_1 = 0.08
-			_site_shadow_split_2 = 0.22
-			_site_shadow_split_3 = 0.48
-		"lake_island":
-			# Lush damp island grass rising out of a blue-green lake.
-			grass_tint = Color(0.94, 1.12, 0.84)
-			rock_tint = Color(0.95, 0.99, 0.98)
-			grass_lush = Color(0.22, 0.36, 0.16)
-			grass_dry = Color(0.32, 0.38, 0.20)
-			bedrock_color = Color(0.42, 0.45, 0.43)
-			scree_color = Color(0.31, 0.28, 0.21)
-			grass_slope_limit = 0.34
-			scree_slope = 0.48
-			bedrock_slope = 0.70
-			shore_height = -1.6
-			wet_band = 3.0
-			water_level = -1.6
-			water_shallow = Color(0.16, 0.44, 0.40)
-			water_deep = Color(0.05, 0.19, 0.22)
-			water_foam = Color(0.80, 0.84, 0.78)
-			wet_base_y = 2.0
-		_:
-			# m0a_promontory (and any unknown id): green upland meadow, warm pale
-			# limestone cliff and a dark wet river bank in the lower shelf.
-			grass_tint = Color(1.02, 1.06, 0.94)
-			rock_tint = Color(1.20, 1.07, 0.88)
-			grass_lush = Color(0.24, 0.34, 0.16)
-			grass_dry = Color(0.35, 0.34, 0.19)
-			shore_height = -6.0
-			wet_band = 3.5
-			water_level = -6.0
-			water_shallow = Color(0.18, 0.34, 0.30)
-			water_deep = Color(0.06, 0.16, 0.15)
-			water_foam = Color(0.72, 0.76, 0.70)
-
-	_set_masonry_parameter("dual_brick_mode", site_id == "trakai_island")
+	_set_masonry_parameter("dual_brick_mode", look.dual_brick_mode)
 	_set_masonry_parameter("brick_transition_y", 6.2)
 	if _terrain_material != null:
-		_terrain_material.set_shader_parameter("grass_lush", grass_lush)
-		_terrain_material.set_shader_parameter("grass_dry", grass_dry)
-		_terrain_material.set_shader_parameter("grass_tint", grass_tint)
-		_terrain_material.set_shader_parameter("rock_tint", rock_tint)
-		_terrain_material.set_shader_parameter("bedrock_color", bedrock_color)
-		_terrain_material.set_shader_parameter("scree_color", scree_color)
-		_terrain_material.set_shader_parameter("grass_slope_limit", grass_slope_limit)
-		_terrain_material.set_shader_parameter("scree_slope", scree_slope)
-		_terrain_material.set_shader_parameter("bedrock_slope", bedrock_slope)
-		_terrain_material.set_shader_parameter("shore_height", shore_height)
-		_terrain_material.set_shader_parameter("wet_shore_band", wet_band)
-		var lake_island := site_id == "lake_island"
-		_terrain_material.set_shader_parameter("damp_lake_island", lake_island)
-		_terrain_material.set_shader_parameter("trakai_courtyard", site_id == "trakai_island")
-		_terrain_material.set_shader_parameter(
-			"lakebed_color", Color(0.22, 0.20, 0.13) if lake_island else Color(0.29, 0.30, 0.26)
-		)
+		for parameter in [
+			"grass_lush", "grass_dry", "grass_tint", "rock_tint", "bedrock_color", "scree_color",
+			"grass_slope_limit", "scree_slope", "bedrock_slope", "shore_height",
+			"damp_lake_island", "trakai_courtyard", "lakebed_color",
+		]:
+			_terrain_material.set_shader_parameter(parameter, look.get(parameter))
+		_terrain_material.set_shader_parameter("wet_shore_band", look.wet_shore_band)
 
-	_configure_water(water_level, water_shallow, water_deep, water_foam)
-	_water_level = water_level
-	_set_masonry_parameter("wet_base_y", wet_base_y)
+	_configure_water(look)
+	_water_level = look.water_level
+	_set_masonry_parameter("wet_base_y", look.wet_base_y)
 	if _sun != null:
-		# Loop 17B per-site rig: the Headland rides a wider 135 m cascade so
-		# distant tree silhouettes stay crisp, while the citadel sites keep the
-		# tight 185 m rig. Values live on the _site_* members so
+		# The cascade span, blur and normal bias live on the _site_* members so
 		# _enforce_shadow_rig() can restore them every frame.
 		_sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 		_sun.directional_shadow_split_1 = 0.08
@@ -571,16 +442,17 @@ func _apply_site_look(site_id: String) -> void:
 		# Fade only the outermost fifth of the span (80% -> 100%) so the far
 		# cascade edge dissolves before it can smear into a hard shadow ring.
 		_sun.directional_shadow_fade_start = 0.80
-		_sun.shadow_bias = shadow_bias
+		# Phase 14A shadow balance for the 8192 shadow map.
+		_sun.shadow_bias = 0.06
 		_sun.shadow_normal_bias = _site_shadow_normal_bias
 		_sun.shadow_blur = _site_shadow_blur
 		# Phase 13A: a 25 m pancake keeps tall Bohus/Baltic keeps inside the
 		# shadow ortho volume without widening the cascade and losing precision.
 		_sun.directional_shadow_pancake_size = 25.0
-	# Phase 35B: toggle the localized Bohus valley mist to match the new site.
+	# Phase 35B: toggle the localized valley mist to match the new site.
 	_ensure_valley_mist()
 	# Phase 18A: replay the current hour so a site switch re-evaluates the
-	# Headland's lifted sun elevation instead of keeping the previous site's arc.
+	# site's sun arc instead of keeping the previous site's.
 	if site_changed:
 		_apply_sun_time(_sun_hour)
 
@@ -603,32 +475,23 @@ func _ensure_water() -> void:
 	add_child(_water_instance)
 
 
-func _configure_water(
-	level: float, shallow: Color, deep: Color, foam: Color
-) -> void:
+func _configure_water(look: SiteLook) -> void:
 	_ensure_water()
-	_water_instance.position = Vector3(0.0, level, 0.0)
+	_water_instance.position = Vector3(0.0, look.water_level, 0.0)
 	_water_instance.visible = true
 	if _water_material != null:
-		_water_material.set_shader_parameter("shallow_color", shallow)
-		_water_material.set_shader_parameter("deep_color", deep)
-		_water_material.set_shader_parameter("foam_color", foam)
-		_water_material.set_shader_parameter("sheltered_lake", _active_site_id == "lake_island" or _active_site_id == "trakai_island")
-		_water_material.set_shader_parameter("bohus_river", _active_site_id == "bohus_bagaholmen")
-		_water_material.set_shader_parameter("trakai_lake", _active_site_id == "trakai_island")
+		_water_material.set_shader_parameter("shallow_color", look.water_shallow)
+		_water_material.set_shader_parameter("deep_color", look.water_deep)
+		_water_material.set_shader_parameter("foam_color", look.water_foam)
+		_water_material.set_shader_parameter("sheltered_lake", look.sheltered_lake)
+		_water_material.set_shader_parameter("bohus_river", look.bohus_river)
+		_water_material.set_shader_parameter("trakai_lake", look.trakai_lake)
 
 
 func _load_hdr_sky_texture(res_path: String) -> Texture2D:
 	if not _hdr_sky_textures.has(res_path):
-		var texture: Texture2D
-		var path := ProjectSettings.globalize_path(res_path)
-		if FileAccess.file_exists(path):
-			var image := Image.load_from_file(path)
-			if image != null and not image.is_empty():
-				texture = ImageTexture.create_from_image(image)
-		if texture == null and ResourceLoader.exists(res_path, "Texture2D"):
-			texture = ResourceLoader.load(res_path, "Texture2D") as Texture2D
-		_hdr_sky_textures[res_path] = texture
+		# Imported as BC6H (tools/apply_texture_import_presets.py).
+		_hdr_sky_textures[res_path] = TEXTURE_LOADER.texture(res_path)
 	return _hdr_sky_textures[res_path]
 
 
@@ -785,14 +648,9 @@ func _load_color_lut(res_path: String) -> ImageTexture3D:
 		return _color_luts[res_path]
 
 	const LUT_SIZE := 33
-	var strip: Image
-	if FileAccess.file_exists(res_path):
-		strip = Image.load_from_file(res_path)
-	elif ResourceLoader.exists(res_path, "Texture2D"):
-		# Exported projects can package the imported texture instead of the PNG.
-		var texture := load(res_path) as Texture2D
-		if texture != null:
-			strip = texture.get_image()
+	# LUT strips are imported lossless without mipmaps, so the imported
+	# texture's pixels are the exact authored strip (and work on export).
+	var strip := TEXTURE_LOADER.image(res_path)
 	if strip == null or strip.get_size() != Vector2i(LUT_SIZE * LUT_SIZE, LUT_SIZE):
 		push_warning("Missing or invalid color LUT strip: %s" % res_path)
 		return null
@@ -846,6 +704,11 @@ func _setup_sun() -> void:
 	# widening the cascade and losing depth precision.
 	_sun.directional_shadow_pancake_size = 25.0
 	_sun.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_AND_SKY
+	# Godot 4.8 directional contact shadows (project setting
+	# rendering/lights_and_shadows/contact_shadow/enabled). A little blur keeps
+	# grass and heath contact shading soft instead of pixel-hard.
+	_sun.shadow_contact_shadows_allow = true
+	_sun.shadow_contact_shadows_blur = 1.5
 	add_child(_sun)
 
 	# Adopt the photo-mode lighting rig at the default golden-hour time so the
@@ -874,49 +737,20 @@ func _apply_sun_time(hour: float) -> void:
 	# every shadow into a rich golden rake while the key stays above the horizon.
 	if _visual_season == "autumn":
 		elevation = maxf(elevation - 4.0, 12.0)
-	# Phase 46A: the Headland's flat midday lighting washed out the cliff relief,
-	# so the key now rides a genuine low golden-hour rake.
-	# Phase 47: Bohus now rides a true golden-hour low sun per season: Summer
-	# 15..17 deg, Autumn 14..16 deg, Winter 10.5..12 deg. At these angles every
-	# wall, tree and far field throws long raking shadows across the island.
-	if _active_site_id == "coastal_headland":
-		elevation = clampf(elevation * 0.6, 15.0, 18.0)
-	elif _active_site_id == "bohus_bagaholmen":
-		match _visual_season:
-			"autumn":
-				elevation = 16.0
-			"winter":
-				elevation = 12.0
-			"spring":
-				elevation = 19.0
-			_:
-				elevation = 20.0
-	elif _active_site_id == "trakai_island":
-		match _visual_season:
-			"autumn":
-				elevation = 16.5
-			"winter":
-				elevation = 13.0
-			"spring":
-				elevation = 20.5
-			_:
-				elevation = 22.0
+	# Per-site sun (sites/looks/*.tres): Bohus and Trakai pin a true
+	# golden-hour elevation per season, the Headland rides a lowered arc.
+	var look := _site_look()
+	if look.sun_elevation >= 0.0:
+		elevation = look.sun_elevation
+	else:
+		elevation = clampf(
+			elevation * look.sun_elevation_scale, look.sun_elevation_range.x, look.sun_elevation_range.y
+		)
 	if _visual_season == "winter":
-		if _active_site_id == "bohus_bagaholmen":
-			elevation = clampf(elevation, 10.5, 12.0)
-		else:
-			elevation = clampf(elevation, 13.0, 15.0)
-	var azimuth := lerpf(10.0, 120.0, t)
-	if _active_site_id == "bohus_bagaholmen":
-		# West-southwest raking late-afternoon sun: lights the west gatehouse,
-		# round towers, and front-left overview bastion with strong sunlit-vs-
-		# shadow relief across all 4 angles.
-		azimuth = -72.0
-	elif _active_site_id == "trakai_island":
-		# West-southwest afternoon cross-light: brightly lights the South and
-		# West faces (giving crisp sunlit-vs-shadow pop even in the SE aerial
-		# overview) while keeping strong 3D tower modeling on the SW lake views.
-		azimuth = -64.0
+		elevation = clampf(
+			elevation, look.winter_sun_elevation_range.x, look.winter_sun_elevation_range.y
+		)
+	var azimuth := look.sun_azimuth if look.sun_azimuth_fixed else lerpf(10.0, 120.0, t)
 	_sun.rotation_degrees = Vector3(-elevation, azimuth, 0.0)
 
 	# 1.0 at midday, falling to 0.0 at the ends of the day.
@@ -939,15 +773,8 @@ func _apply_sun_time(hour: float) -> void:
 	# below lands at roughly 1.45..1.55.
 	if _visual_season == "winter":
 		_sun.light_energy = lerpf(1.62, 1.72, midday)
-	elif _active_site_id == "trakai_island":
-		_sun.light_energy = 3.95
-	elif (
-		_active_site_id == "bohus_bagaholmen"
-		or _active_site_id == "coastal_headland"
-	):
-		_sun.light_energy = 3.85 if _active_site_id == "bohus_bagaholmen" else lerpf(1.85, 2.05, midday)
 	else:
-		_sun.light_energy = lerpf(2.45, 2.75, midday)
+		_sun.light_energy = lerpf(look.sun_energy_low, look.sun_energy_high, midday)
 
 	# ProceduralSkyMaterial only: PhysicalSkyMaterial's turbidity / rayleigh /
 	# mie fields do not exist here, so the sky is retinted through the colours
@@ -976,15 +803,12 @@ func _apply_sun_time(hour: float) -> void:
 		"winter":
 			sun_color = Color(1.0, 0.78, 0.54)
 		"spring":
-			if _active_site_id in ["bohus_bagaholmen", "coastal_headland"]:
-				sun_color = Color(1.0, 0.80, 0.54)
-	# Phase 21A: on the Headland the 3.6 km sea ends right at the sky, so pull
-	# the sky horizon itself toward the same cool maritime blue the fog uses.
-	# Phase 23B: a crisper, slightly deeper maritime blue-grey (and a stronger
-	# 0.55 blend) gives a clean, natural coastal horizon line where the deep
-	# blue sea meets the sky, with no washed-out white bar.
-	if _active_site_id == "coastal_headland":
-		horizon = horizon.lerp(Color(0.52, 0.64, 0.78), 0.55)
+			if look.spring_sun_color.a > 0.0:
+				sun_color = look.spring_sun_color
+	# Phase 21A: on the Headland the sea ends right at the sky, so the sky
+	# horizon itself is pulled toward the maritime blue the fog uses.
+	if look.horizon_tint_weight > 0.0:
+		horizon = horizon.lerp(look.horizon_tint, look.horizon_tint_weight)
 	_sun.light_color = sun_color
 	_sun.light_energy *= _season_energy_scale()
 	var sky_preset: Array = HDR_SKIES.get(_visual_season, HDR_SKIES["summer"])
@@ -1039,43 +863,11 @@ func _apply_sun_time(hour: float) -> void:
 		# 320..920 m curve pushes the haze back so the far woodland and
 		# layered ridge stay crisp while the citadel is never fogged at all.
 		var fog_color := horizon
-		var fog_density := 0.01
-		var fog_depth_begin := 135.0
-		var fog_depth_end := 760.0
-		if _active_site_id == "bohus_bagaholmen":
-			if _visual_season == "summer":
-				fog_color = horizon.lerp(Color(0.76, 0.84, 0.92), 0.35)
-			fog_depth_begin = 260.0
-			fog_depth_end = 1350.0
-		# Phase 27B: the Headland's 5 km sea sat behind a 320..920 m depth
-		# wall, so everything past 920 m was 100 % opaque fog and the ocean
-		# ended in a flat grey veil. Push the haze out to 950..4800 m and tint
-		# it a muted maritime blue-slate that is slightly darker than the sky
-		# horizon, so the far water darkens naturally instead of bleaching.
-		if _active_site_id == "coastal_headland":
-			if not hdr_sky:
-				fog_color = horizon.lerp(Color(0.28, 0.40, 0.56), 0.62)
-			fog_depth_begin = 950.0
-			fog_depth_end = 4800.0
-			# Ultra-light coastal air: even 0.00055 accumulated into a pale
-			# white bar over the 5 km sea, so 0.00035 keeps the far sapphire
-			# ocean blue all the way to the sky.
-			fog_density = 0.00035
-		if _active_site_id == "lake_island" and _visual_season == "summer":
-			fog_color = horizon.lerp(Color(0.22, 0.34, 0.40), 0.56)
-			fog_depth_begin = 430.0
-			fog_depth_end = 1550.0
-		elif _active_site_id == "trakai_island":
-			# Clear Lithuanian lake air across all seasons so the 115 m aerial
-			# overview stays razor-sharp while distant shores soften gently.
-			fog_color = (
-				horizon.lerp(Color(0.76, 0.84, 0.94), 0.55)
-				if _visual_season == "winter"
-				else horizon.lerp(Color(0.56, 0.68, 0.78), 0.42)
-			)
-			fog_depth_begin = 380.0
-			fog_depth_end = 1750.0
-			fog_density = 0.0014
+		if look.fog_tint_weight > 0.0 and not (look.fog_tint_skip_hdr and hdr_sky):
+			fog_color = horizon.lerp(look.fog_tint, look.fog_tint_weight)
+		var fog_depth_begin := look.fog_depth_begin
+		var fog_depth_end := look.fog_depth_end
+		var fog_density := look.fog_density
 		_environment.fog_light_color = fog_color
 		_environment.fog_light_energy = 1.08 if hdr_sky else 0.98
 		# Phase 35B: a little sun scatter makes the horizon haze glow warmly
@@ -1097,27 +889,10 @@ func _apply_sun_time(hour: float) -> void:
 		_environment.fog_sky_affect = 0.0
 		# Sky-sourced ambient at low energy: SDFGI/SSIL supply the multi-bounce
 		# depth, so the fill only needs to keep shade readable while the raking
-		# golden key owns the sunlit faces. Phase 28B: the Headland's wall
-		# recesses, tower bases and tree shade crushed to near-black, so its
-		# fill is lifted to a cool maritime-blue at higher energy, recovering
-		# crisp masonry and grass detail while the sunlit faces keep their warm
-		# key. Phase 31B lifts the Headland fill to 0.68..0.78; Phase 33B takes
-		# it to 0.76..0.86 so the curtain-wall recess and the foreground tree
-		# shade stay clearly readable without flattening the sunlit towers.
-		# Phase 38C raises the cool sky fill floor again to 0.82..0.90: the
-		# deepest curtain-wall base and courtyard corners still pooled to
-		# crushed black at golden hour, and a slightly higher cool ambient
-		# floor recovers that detail while the raking key keeps its contrast.
-		# Other sites stay on the restrained 0.26..0.34 fill.
-		if _active_site_id == "coastal_headland":
-			_environment.ambient_light_color = Color(0.74, 0.77, 0.80)
-			_environment.ambient_light_energy = lerpf(0.78, 0.88, midday)
-		else:
-			# Phase 46A: enrich the cool sky-fill so shaded walls and snow read
-			# as Nordic blue against the warm key, instead of muddy grey.
-			# Phase 47: Winter drops to a deep cold Nordic blue fill (0.44,
-			# 0.62, 0.94) at 0.24 energy, so the warm pink-gold highlights on
-			# the snow crests and towers read against genuinely cold shadows.
+		# golden key owns the sunlit faces. Seasonal sites take the shared
+		# season fill colour (deep cold Nordic blue in winter) and a fixed
+		# winter energy; the Headland keeps its lifted maritime fill all year.
+		if look.seasonal_ambient:
 			match _visual_season:
 				"winter":
 					_environment.ambient_light_color = Color(0.44, 0.62, 0.94)
@@ -1125,67 +900,22 @@ func _apply_sun_time(hour: float) -> void:
 					_environment.ambient_light_color = Color(0.62, 0.68, 0.80)
 				_:
 					_environment.ambient_light_color = Color(0.56, 0.70, 0.92)
-			_environment.ambient_light_energy = (
-				0.20 if _visual_season == "winter" else (
-					0.15 if _active_site_id == "trakai_island" else (
-						0.17 if _active_site_id == "bohus_bagaholmen" else lerpf(0.24, 0.31, midday)
-					)
-				)
-			)
-			if _active_site_id == "trakai_island" and _visual_season == "summer":
-				_environment.ambient_light_color = Color(0.46, 0.65, 0.96)
-		# Phase 29B: a 3-way Vulkan A/B diagnostic proved the peak 8.63 / 8.38
-		# look's 2.15 SSAO with 0.42 light affect and 1.15 SDFGI energy crushed
-		# the Headland's tight curtain-wall recess and foreground tree shade to
-		# pure black. The Headland alone gets a softer occlusion field and a
-		# stronger GI bounce so the masonry reads inside the deep recesses; the
-		# other sites keep the peak-look values untouched.
-		if _active_site_id == "coastal_headland":
-			# Phase 30B: a further soft-occlusion trim recovers the shaded
-			# curtain-wall base and foreground foliage detail that the 1.10 /
-			# 0.16 / 1.40 field still pooled toward black, while the brighter
-			# GI bounce keeps the deep masonry recesses readable. Phase 31B
-			# softens the field again to 0.65 / 0.08 so the central
-			# curtain-wall recess and shaded tree foliage stay clearly legible.
-			# Phase 33B trims the occlusion to 0.60 / 0.06 and lifts SDFGI to
-			# 1.70 so the recess and tree shade read clearly while the sunlit
-			# towers keep their crisp contrast. Phase 38C trims the occlusion
-			# a further ~15% to 0.51 so the deepest courtyard and curtain-wall
-			# shadow floor is lifted slightly rather than staying crushed.
-			# Other sites are untouched.
-			_environment.ssao_intensity = 1.15
-			_environment.ssao_light_affect = 0.22
-			_environment.sdfgi_energy = 1.70
+		if look.ambient_color.a > 0.0:
+			_environment.ambient_light_color = look.ambient_color
+		if look.seasonal_ambient and _visual_season == "winter":
+			_set_reference_ambient(0.20)
 		else:
-			_environment.ssao_intensity = 2.15
-			_environment.ssao_light_affect = 0.42
-			# Phase 46A: healthy GI bounce (1.15 -> 1.55) so grass and sunlit
-			# stone softly fill the cool shaded faces.
-			_environment.sdfgi_energy = (
-				0.95 if _active_site_id == "trakai_island" else (
-					1.08 if _active_site_id == "bohus_bagaholmen" else 1.55
-				)
-			)
-		# Phase 47: expose for the golden key: 0.98..1.02 on Bohus so sunlit
-		# stone pops warmly against grounded darks; a steady 0.92 on the
-		# Headland keeps its pale Welsh sandstone inside AgX's shoulder.
-		if _active_site_id == "coastal_headland":
-			_environment.tonemap_exposure = 0.92
+			_set_reference_ambient(lerpf(look.ambient_energy_low, look.ambient_energy_high, midday))
+		_environment.ssao_intensity = look.ssao_intensity
+		_environment.ssao_light_affect = look.ssao_light_affect
+		_environment.sdfgi_energy = look.sdfgi_energy
+		_environment.tonemap_exposure = lerpf(
+			look.tonemap_exposure_low, look.tonemap_exposure_high, midday
+		)
+		if look.ambient_sky_contribution >= 0.0:
+			_environment.ambient_light_sky_contribution = look.ambient_sky_contribution
 		else:
-			_environment.tonemap_exposure = lerpf(0.98, 1.02, midday)
-		match _visual_season:
-			"summer":
-				_environment.ambient_light_sky_contribution = (
-					0.42 if _active_site_id == "trakai_island" else (
-						0.48 if _active_site_id == "bohus_bagaholmen" else 0.72
-					)
-				)
-			"autumn":
-				_environment.ambient_light_sky_contribution = (
-					0.52 if _active_site_id in ["trakai_island", "bohus_bagaholmen"] else 0.70
-				)
-			_:
-				_environment.ambient_light_sky_contribution = 0.90 if hdr_sky else 0.85
+			_environment.ambient_light_sky_contribution = 0.90 if hdr_sky else 0.85
 		_environment.glow_hdr_threshold = 1.60 if hdr_sky else 1.15
 		_environment.glow_bloom = 0.04 if hdr_sky else 0.08
 		# Phase 24B: cool crisp Nordic atmospheric mist so Summer and Winter
@@ -1197,13 +927,8 @@ func _apply_sun_time(hour: float) -> void:
 		# castle stays crystal-sharp while the localized river-bend FogVolumes
 		# read as real valley steam. Volumetric fog must be ON for those
 		# FogVolume nodes to render at all.
-		_environment.volumetric_fog_enabled = true
-		if _active_site_id == "coastal_headland" or _active_site_id == "trakai_island":
-			_environment.volumetric_fog_density = 0.00018
-		elif _visual_season == "winter":
-			_environment.volumetric_fog_density = 0.0012
-		else:
-			_environment.volumetric_fog_density = 0.00050
+		_environment.volumetric_fog_enabled = GRAPHICS_QUALITY.allows_volumetric_fog(_graphics_quality)
+		_environment.volumetric_fog_density = look.volumetric_fog_density
 		if _visual_season == "winter":
 			_environment.volumetric_fog_albedo = Color(0.84, 0.90, 0.96)
 		elif _visual_season == "autumn":
@@ -1239,6 +964,33 @@ func _apply_sun_time(hour: float) -> void:
 	# Phase 35B: keep the localized river-valley mist in step with the hour and
 	# season (the sun color and fog above are re-derived every call).
 	_ensure_valley_mist()
+	# The look code above rewrites the Environment; re-assert the quality preset.
+	GRAPHICS_QUALITY.apply_environment(_graphics_quality, _environment, _reference_ambient_energy)
+
+
+## Record the ambient energy the reference (SDFGI-lit) look wants and apply it
+## scaled for the active quality preset.
+func _set_reference_ambient(energy: float) -> void:
+	_reference_ambient_energy = energy
+	if _environment != null:
+		_environment.ambient_light_energy = energy * float(
+			GRAPHICS_QUALITY.get_preset(_graphics_quality)["gi_ambient_scale"]
+		)
+
+
+## Switch graphics quality preset (Settings modal, tests, look-dev captures).
+func _apply_graphics_quality(preset_id: String) -> void:
+	if not GRAPHICS_QUALITY.is_valid(preset_id):
+		push_warning("Keepwright: unknown graphics quality preset '%s'." % preset_id)
+		preset_id = GRAPHICS_QUALITY.DEFAULT_PRESET
+	_graphics_quality = preset_id
+	GRAPHICS_QUALITY.apply_global(preset_id, _sun, get_viewport())
+	if _environment != null and _sun != null:
+		# Re-derive the site/season/hour look so switching back to Ultra
+		# restores the exact per-site values; it ends by applying the preset.
+		_apply_sun_time(_sun_hour)
+	else:
+		GRAPHICS_QUALITY.apply_environment(preset_id, _environment, _reference_ambient_energy)
 
 
 ## Phase 35B: two soft, localized FogVolumes hugging the upper Bohus river
@@ -1266,13 +1018,13 @@ func _ensure_valley_mist() -> void:
 			add_child(volume)
 			_valley_mist_nodes.append(volume)
 			_valley_mist_materials.append(mist)
-	var visible_here := _active_site_id == "bohus_bagaholmen"
+	var visible_here := _site_look().valley_mist
 	var winter := _visual_season == "winter"
 	# FogVolume nodes ONLY render when Environment.volumetric_fog_enabled is
 	# true, so assert it here whenever the Bohus mist is live instead of
 	# trusting the global setup to have left it on.
 	if visible_here and _environment != null:
-		_environment.volumetric_fog_enabled = true
+		_environment.volumetric_fog_enabled = GRAPHICS_QUALITY.allows_volumetric_fog(_graphics_quality)
 	# Winter: thick, dramatic drifting river steam. Summer/autumn: a delicate
 	# low mist that only softens the far bends. Phase 47 lifts the winter
 	# density (0.044 -> 0.075) and tints it pale icy-blue (0.88, 0.93, 0.99)
@@ -1612,8 +1364,12 @@ func _setup_settings_panel() -> void:
 		"reduced_motion_changed", Callable(self, "_apply_reduced_motion")
 	)
 	_settings_panel.connect("mute_changed", Callable(self, "_apply_mute_setting"))
+	_settings_panel.connect(
+		"graphics_quality_changed", Callable(self, "_apply_graphics_quality")
+	)
 	var loaded := bool(_settings_panel.call("load_settings"))
 	if not loaded:
+		_apply_graphics_quality(String(_settings_panel.call("get_graphics_quality")))
 		_apply_ui_scale(float(_settings_panel.call("get_ui_scale")))
 		_apply_ghost_palette(bool(_settings_panel.call("is_high_contrast")))
 		_apply_reduced_motion(bool(_settings_panel.call("is_reduced_motion")))
@@ -2701,47 +2457,10 @@ func _apply_scene(
 	var style_id := str(data.get("style_id", "edwardian_welsh"))
 	_hud.call("set_style_selection", style_id)
 	_hud.call("set_site_selection", site_id)
-	var palette_index := 0
-	var pbr_wall_stem := "pbr_sandstone"
-	# Phase 22B calibrated PBR scales: each stone now reads at its true
-	# medieval course height instead of stretching the authored 1024² maps
-	# across oversized blocks. Baltic brick gets ~1.7x finer courses, the
-	# Edwardian Welsh sandstone blocks come out crisper, and the coursed
-	# Bohus granite reads as tight, crisp Nordic courses.
-	var pbr_wall_scale := 0.38
-	match str(data.get("material_palette", "limestone")):
-		"limestone":
-			# Phase 24B: Headland's Edwardian Welsh sandstone needed finer,
-			# naturally proportioned blocks (0.38 -> 0.52 scale) so the
-			# coursed stone no longer reads as oversized slabs.
-			pbr_wall_scale = 0.52
-		"red_brick":
-			palette_index = 1
-			pbr_wall_stem = "pbr_brick"
-			pbr_wall_scale = 0.62
-		"nordic_granite":
-			palette_index = 2
-			pbr_wall_stem = "pbr_granite"
-			pbr_wall_scale = 0.28
-	_set_masonry_parameter("material_palette", palette_index)
-	var wall_alb: Variant = _procedural_textures.get("%s_albedo" % pbr_wall_stem, null)
-	var wall_nrm: Variant = _procedural_textures.get("%s_normal" % pbr_wall_stem, null)
-	var wall_rgh: Variant = _procedural_textures.get("%s_roughness" % pbr_wall_stem, null)
-	var roof_alb: Variant = _procedural_textures.get("pbr_slate_albedo", null)
-	var roof_nrm: Variant = _procedural_textures.get("pbr_slate_normal", null)
-	var roof_rgh: Variant = _procedural_textures.get("pbr_slate_roughness", null)
-	if wall_alb != null and wall_nrm != null and wall_rgh != null and roof_alb != null and roof_nrm != null and roof_rgh != null:
-		_set_masonry_parameter("pbr_wall_albedo", wall_alb)
-		_set_masonry_parameter("pbr_wall_normal", wall_nrm)
-		_set_masonry_parameter("pbr_wall_roughness", wall_rgh)
-		_set_masonry_parameter("pbr_roof_albedo", roof_alb)
-		_set_masonry_parameter("pbr_roof_normal", roof_nrm)
-		_set_masonry_parameter("pbr_roof_roughness", roof_rgh)
-		_set_masonry_parameter("pbr_wall_scale", pbr_wall_scale)
-		_set_masonry_parameter("pbr_roof_scale", 0.48)
-		_set_masonry_parameter("use_pbr_albedo", true)
-	else:
-		_set_masonry_parameter("use_pbr_albedo", false)
+	# E4: the per-palette `pbr_wall_*` / `pbr_roof_*` / `material_palette`
+	# bindings that used to sit here fed uniforms of the old masonry.gdshader.
+	# masonry_simple declares none of them (it binds its CC0 sets once in
+	# _make_standard_masonry_material), so they were silently ignored.
 
 	if reset_play:
 		_hud.call("clear_error")
