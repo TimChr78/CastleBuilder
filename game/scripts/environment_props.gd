@@ -452,7 +452,11 @@ func rebuild(
 	# Bucket the placed trees so the grass carpet can concentrate lush tufts at
 	# their feet without an O(trees) scan per blade candidate.
 	_build_tree_grid()
-	_scatter_boulders(verts, normals, zones, site_id, water_level, rock_rng)
+	# Trakai's paved yards sit within the rocky-shore band above the lake, so
+	# they are cleared explicitly or boulders land on the cobbles.
+	_scatter_boulders(
+		verts, normals, zones + _paved_yard_zones(site_id), site_id, water_level, rock_rng
+	)
 	# Phase 40B: the chunked full-geometry grass carpet replaces the old sparse
 	# tuft layer across all sites so the meadow reads as one continuous lush
 	# grass cover without leftover bristle clusters.
@@ -3405,34 +3409,22 @@ func _build_grass_exclusion_zones(elements: Array, site_id: String = "") -> Arra
 					"c": centre,
 					"r": _element_radius(element) + GRASS_EXCLUSION_PADDING,
 				})
-	if site_id == "trakai_island":
-		# Keep Trakai's packed-gravel Foreburg courtyard, bridgehead apron, and
-		# inner Ducal Palace yard free of 3D grass blades without spilling
-		# outside the SW curtain wall.
-		zones.append({
-			"type": "segment",
-			"a": Vector2(-10.5, 2.0),
-			"b": Vector2(-8.0, 25.5),
-			"r": 11.8,
-		})
-		zones.append({
-			"type": "segment",
-			"a": Vector2(0.0, 5.0),
-			"b": Vector2(7.5, 25.5),
-			"r": 9.8,
-		})
-		zones.append({
-			"type": "circle",
-			"c": Vector2(-2.0, 34.0),
-			"r": 2.4,
-		})
-		zones.append({
-			"type": "segment",
-			"a": Vector2(-2.0, -37.0),
-			"b": Vector2(-2.0, -18.0),
-			"r": 8.0,
-		})
+	zones.append_array(_paved_yard_zones(site_id))
 	return zones
+
+
+## Trakai's paved Foreburg courtyard, bridgehead apron and inner Ducal Palace
+## yard (the terrain shader's trakai_courtyard mask), kept inside the SW
+## curtain wall. Cleared of grass blades and boulders.
+func _paved_yard_zones(site_id: String) -> Array:
+	if site_id != "trakai_island":
+		return []
+	return [
+		{"type": "segment", "a": Vector2(-10.5, 2.0), "b": Vector2(-8.0, 25.5), "r": 11.8},
+		{"type": "segment", "a": Vector2(0.0, 5.0), "b": Vector2(7.5, 25.5), "r": 9.8},
+		{"type": "circle", "c": Vector2(-2.0, 34.0), "r": 2.4},
+		{"type": "segment", "a": Vector2(-2.0, -37.0), "b": Vector2(-2.0, -18.0), "r": 8.0},
+	]
 
 
 ## Tight cliff-slab exclusions: walls, towers, keeps, gatehouses and ranges

@@ -642,6 +642,7 @@ var _terracotta_roof_material: Material
 var _terracotta_cone_material: Material
 var _trakai_brick_material: StandardMaterial3D
 var _trakai_wood_material: StandardMaterial3D
+var _pointed_arch_cache: Dictionary = {}
 
 
 func rebuild(
@@ -3348,17 +3349,50 @@ func _add_architectural_windows(towers: Array, keeps: Array, elements: Array) ->
 		var centre: Vector2 = wall["centre"]
 		var dir: Vector2 = (wall["end"] - wall["start"]).normalized()
 		var outward := Vector2(-dir.y, dir.x)
-		if anchors > 0 and outward.dot(centre - scene_centre) < 0.0:
+		var owner: Variant = wall.get("range_centre", null)
+		if owner is Vector2:
+			# A range's windows face out of its own building. Facing away from
+			# the castle centre put inner wings' windows against the curtain.
+			if outward.dot(centre - owner) < 0.0:
+				outward = -outward
+		elif anchors > 0 and outward.dot(centre - scene_centre) < 0.0:
 			outward = -outward
-		var window_y := float(wall["base_y"]) + height - 2.2
+		var base_y := float(wall["base_y"])
+		var storeys: Array[float] = [base_y + height - 2.2]
+		if height >= 8.0:
+			storeys.append(base_y + height - 5.4)
 		var count := clampi(int(length / 2.9), 1, 4)
-		for i in range(count):
-			var t := (float(i) + 0.5) / float(count) - 0.5
-			var offset := dir * (t * length * 0.82) + outward * (thickness * 0.5 - 0.03)
-			var position := Vector3(centre.x + offset.x, window_y, centre.y + offset.y)
-			var lit := ((i * 3 + int(absf(centre.x))) % 10) < 6
-			_add_window_assembly(kit, position, atan2(outward.x, outward.y), lit, true, index)
-			index += 1
+		for si in range(storeys.size()):
+			for i in range(count):
+				var t := (float(i) + 0.5) / float(count) - 0.5
+				var along := dir * (t * length * 0.82)
+				var probe := centre + along + outward * (thickness * 0.5 + 0.7)
+				if _window_blocked(probe, wall, walls, towers):
+					continue
+				var offset := along + outward * (thickness * 0.5 - 0.03)
+				var position := Vector3(centre.x + offset.x, storeys[si], centre.y + offset.y)
+				var lit := ((i * 3 + si * 7 + int(absf(centre.x))) % 10) < 6
+				_add_window_assembly(kit, position, atan2(outward.x, outward.y), lit, true, index)
+				index += 1
+
+
+## True when the ground just outside a window is taken by other masonry (a
+## curtain, another range or a tower drum), so the window would be buried.
+func _window_blocked(probe: Vector2, own: Dictionary, walls: Array, towers: Array) -> bool:
+	for other in walls:
+		if other == own:
+			continue
+		var a: Vector2 = other["start"]
+		var b: Vector2 = other["end"]
+		var ab := b - a
+		var t := clampf((probe - a).dot(ab) / maxf(ab.length_squared(), 1e-6), 0.0, 1.0)
+		if probe.distance_to(a + ab * t) < float(other["thickness"]) * 0.5 + 0.35:
+			return true
+	for tower in towers:
+		var c: Vector2 = tower["centre"]
+		if probe.distance_to(c) < float(tower["radius"]) + 0.35:
+			return true
+	return false
 
 
 ## Shared primitive meshes for one arched window assembly. The whole dressed
@@ -5458,6 +5492,7 @@ func _collect_walls(elements: Array) -> Array:
 			"thickness": float(element.get("thickness", 1.0)),
 			"base_y": float(element.get("base_y", 0.0)),
 			"height": float(element.get("height", 6.0)),
+			"range_centre": element.get("range_centre", null),
 		})
 	return walls
 
@@ -5896,10 +5931,11 @@ func _add_trakai_tower_roof(tower: Dictionary, index: int) -> float:
 		var hip := _build_hipped_roof(outer, outer, cap_height)
 		_add_mesh_instance(root, hip, _terracotta_roof_material, Vector3.ZERO, "GatehouseRoof", true)
 		var soffit := _build_roof_soffit(outer, outer)
-		_add_mesh_instance(root, soffit, _timber_dark_material, Vector3(0.0, -0.02, 0.0), "Soffit", false)
+		_add_mesh_instance(root, soffit, _trakai_wood_material, Vector3(0.0, -0.02, 0.0), "Soffit", false)
 	else:
 		# Round corner artillery towers: iconic steep terracotta clay-tile cones
-		# overhanging the brick drum with dark-oak eaves soffit.
+		# overhanging the brick drum. The soffit is weathered oak: the old dark
+		# oak sat in permanent shadow and read as a pitch-black ring.
 		var cap_radius := radius + 0.58
 		cap_height = maxf(radius * 1.52, 5.2)
 		var shell := _build_ribbed_cap(cap_radius, cap_height, 32, false)
@@ -5911,7 +5947,7 @@ func _add_trakai_tower_roof(tower: Dictionary, index: int) -> float:
 		eaves.height = 0.24
 		eaves.radial_segments = 32
 		eaves.rings = 1
-		_add_mesh_instance(root, eaves, _timber_dark_material, Vector3(0.0, -0.10, 0.0), "EavesSoffit", false)
+		_add_mesh_instance(root, eaves, _trakai_wood_material, Vector3(0.0, -0.10, 0.0), "EavesSoffit", false)
 
 	# Slender wrought-iron weathervane finial at apex.
 	var spike := CylinderMesh.new()
@@ -6035,35 +6071,7 @@ func _add_trakai_donjon_roof(keep: Dictionary, index: int, terrain_mesh: ArrayMe
 			gst.set_normal(qn); gst.add_vertex(q3)
 		_add_mesh_instance(root, gst.commit(), brick_mat, Vector3.ZERO, "BrickGable", true)
 
-		# Three small dark ventilation slits + projecting Gothic blind-arcade
-		# brick pilasters framing the 3 lancet niches on the Donjon gable.
-		var slit_mat := StandardMaterial3D.new()
-		slit_mat.albedo_color = Color(0.035, 0.03, 0.028)
-		slit_mat.roughness = 0.95
-		for sx: float in [-1.4, 0.0, 1.4]:
-			var slit := BoxMesh.new()
-			slit.size = Vector3(0.24, 0.78, 0.14)
-			_add_mesh_instance(
-				root, slit, slit_mat,
-				Vector3(sx, 2.35, z_out + side_z * 0.02),
-				"GableSlit", false
-			)
-		var pilaster_specs := [
-			[-2.15, 3.2],
-			[-0.72, 4.9],
-			[0.72, 4.9],
-			[2.15, 3.2],
-		]
-		for pspec in pilaster_specs:
-			var px := float(pspec[0])
-			var ph := float(pspec[1])
-			var pil := BoxMesh.new()
-			pil.size = Vector3(0.26, ph, 0.18)
-			_add_mesh_instance(
-				root, pil, brick_mat,
-				Vector3(px, 1.15 + ph * 0.5, z_out + side_z * 0.06),
-				"GablePilaster", true
-			)
+		_add_donjon_gable_face(root, brick_mat, gw, gable_h, z_out, side_z, gable_thick)
 		# Horizontal brick cornice band at the base of the gable parapet.
 		var cornice := BoxMesh.new()
 		cornice.size = Vector3(width + 0.18, 0.20, 0.22)
@@ -6094,13 +6102,125 @@ func _add_trakai_donjon_roof(keep: Dictionary, index: int, terrain_mesh: ArrayMe
 		rod.height = 1.6
 		rod.radial_segments = 6
 		rod.rings = 1
+		# Rises from the apex pinnacle's pyramid cap (_add_donjon_gable_face).
 		_add_mesh_instance(
 			root, rod, _iron_material,
-			Vector3(0.0, roof_h + 0.72, side_z * (gd - 0.15)),
+			Vector3(0.0, gable_h + DONJON_PINNACLE_TOP + 0.6, side_z * (gd - gable_thick * 0.5)),
 			"GableFinial", false
 		)
 
 	return seat_y + roof_h
+
+
+## Height of the apex pinnacle (shaft + pyramid cap) above the gable apex.
+const DONJON_PINNACLE_TOP := 1.55
+
+
+## The Donjon's brick gable face as at Trakai: seven blind pointed niches
+## climbing toward the apex between projecting pilasters, ventilation slits in
+## the tallest, brick coping on both rakes, and square pinnacles at the apex
+## and both gable feet. Local origin is the gable foot centre; the face is at
+## z_out and side_z points outward.
+func _add_donjon_gable_face(
+	root: Node3D, brick_mat: Material, gw: float, gable_h: float,
+	z_out: float, side_z: float, gable_thick: float
+) -> void:
+	var rake_y := func(x: float) -> float:
+		return gable_h * (1.0 - absf(x) / gw)
+	# Niches read as recessed by shadow: the same brick, darkened.
+	var niche_mat := _trakai_brick_material.duplicate() as StandardMaterial3D
+	niche_mat.albedo_color = Color(0.50, 0.40, 0.36)
+	var slit_mat := StandardMaterial3D.new()
+	slit_mat.albedo_color = Color(0.035, 0.03, 0.028)
+	slit_mat.roughness = 0.95
+	var yaw := 0.0 if side_z > 0.0 else PI
+	var niche_floor := 1.45
+	var pitch := 0.98
+	var niche_w := 0.64
+	for i in range(-3, 4):
+		var x := float(i) * pitch
+		var apex: float = minf(float(rake_y.call(absf(x) + niche_w * 0.5)) - 0.42, gable_h - 1.7)
+		var head_h := niche_w * 0.866
+		var body_h := apex - head_h - niche_floor
+		if body_h < 0.15:
+			continue
+		var body := BoxMesh.new()
+		body.size = Vector3(niche_w, body_h, 0.02)
+		_add_mesh_instance(
+			root, body, niche_mat,
+			Vector3(x, niche_floor + body_h * 0.5, z_out + side_z * 0.012),
+			"GableNiche", false
+		)
+		var head := _add_mesh_instance(
+			root, _pointed_arch_mesh(niche_w, 0.02), niche_mat,
+			Vector3(x, niche_floor + body_h, z_out + side_z * 0.012),
+			"GableNicheHead", false
+		)
+		head.rotation.y = yaw
+		if body_h > 2.0:
+			var slit := BoxMesh.new()
+			slit.size = Vector3(0.13, minf(0.9, body_h * 0.3), 0.03)
+			_add_mesh_instance(
+				root, slit, slit_mat,
+				Vector3(x, niche_floor + body_h * 0.55, z_out + side_z * 0.03),
+				"GableSlit", false
+			)
+	# Pilasters between and outside the niches, each stopped under the rake.
+	var pil_w := pitch - niche_w
+	for i in range(-3, 3):
+		var px := (float(i) + 0.5) * pitch
+		var top: float = float(rake_y.call(absf(px) + pil_w * 0.5)) - 0.12
+		var ph := top - 1.2
+		if ph < 0.3:
+			continue
+		var pil := BoxMesh.new()
+		pil.size = Vector3(pil_w, ph, 0.16)
+		_add_mesh_instance(
+			root, pil, brick_mat,
+			Vector3(px, 1.2 + ph * 0.5, z_out + side_z * 0.08),
+			"GablePilaster", true
+		)
+	# Brick coping riding both rakes, proud of the face and the roof tiles.
+	var rake_len := sqrt(gw * gw + gable_h * gable_h)
+	var rake_ang := atan2(gable_h, gw)
+	var z_mid := z_out - side_z * gable_thick * 0.5
+	for sx: float in [-1.0, 1.0]:
+		var cop := BoxMesh.new()
+		cop.size = Vector3(rake_len, 0.26, gable_thick + 0.2)
+		var cnode := _add_mesh_instance(
+			root, cop, brick_mat,
+			Vector3(sx * gw * 0.5, gable_h * 0.5 + 0.1, z_mid),
+			"GableCoping", true
+		)
+		cnode.rotation.z = -sx * rake_ang
+	# Square brick pinnacles with steep pyramid caps: apex and both feet.
+	var pyramid := CylinderMesh.new()
+	pyramid.top_radius = 0.0
+	pyramid.bottom_radius = 0.52
+	pyramid.height = 0.75
+	pyramid.radial_segments = 4
+	pyramid.rings = 1
+	var specs := [
+		[0.0, gable_h - 0.2, 0.72, DONJON_PINNACLE_TOP - 0.75 + 0.2],
+		[-(gw - 0.32), 1.0, 0.68, 1.55],
+		[gw - 0.32, 1.0, 0.68, 1.55],
+	]
+	for spec in specs:
+		var cx := float(spec[0])
+		var y0 := float(spec[1])
+		var size := float(spec[2])
+		var shaft_h := float(spec[3])
+		var shaft := BoxMesh.new()
+		shaft.size = Vector3(size, shaft_h, size)
+		_add_mesh_instance(
+			root, shaft, brick_mat, Vector3(cx, y0 + shaft_h * 0.5, z_mid), "GablePinnacle", true
+		)
+		var cap := _add_mesh_instance(
+			root, pyramid, _terracotta_roof_material,
+			Vector3(cx, y0 + shaft_h + 0.375, z_mid), "GablePinnacleCap", true
+		)
+		cap.rotation.y = PI * 0.25
+		cap.scale = Vector3(size / 0.72, 1.0, size / 0.72)
 
 
 func _add_trakai_gate_portal(towers: Array) -> void:
@@ -6119,27 +6239,30 @@ func _add_trakai_gate_portal(towers: Array) -> void:
 		var dark_mat := StandardMaterial3D.new()
 		dark_mat.albedo_color = Color(0.04, 0.035, 0.03)
 		dark_mat.roughness = 0.96
-		# Recessed dark arched gateway opening on South (bridge) & North (courtyard) faces.
+		# Recessed dark Gothic pointed gateway on South (bridge) & North
+		# (courtyard) faces, in a projecting brick surround.
 		for side_z: float in [-1.0, 1.0]:
 			var arch := BoxMesh.new()
-			arch.size = Vector3(2.8, 3.8, 0.35)
+			arch.size = Vector3(2.8, 3.1, 0.35)
 			_add_mesh_instance(
 				root, arch, dark_mat,
-				Vector3(0.0, 1.9, side_z * (radius + 0.04)),
+				Vector3(0.0, 1.55, side_z * (radius + 0.04)),
 				"PortalVoid", false
 			)
-			var arch_top := CylinderMesh.new()
-			arch_top.top_radius = 1.4
-			arch_top.bottom_radius = 1.4
-			arch_top.height = 0.35
-			arch_top.radial_segments = 16
-			arch_top.rings = 1
-			var atn := _add_mesh_instance(
-				root, arch_top, dark_mat,
-				Vector3(0.0, 3.8, side_z * (radius + 0.04)),
+			_add_mesh_instance(
+				root, _pointed_arch_mesh(2.8, 0.35), dark_mat,
+				Vector3(0.0, 3.1, side_z * (radius + 0.04)),
 				"PortalArch", false
 			)
-			atn.rotation.x = PI * 0.5
+			# Stepped brick reveal: a slightly larger pointed ring behind.
+			var surround_mat: Material = (
+				_shared_masonry_material if _shared_masonry_material != null else _trakai_brick_material
+			)
+			_add_mesh_instance(
+				root, _pointed_arch_mesh(3.5, 0.16), surround_mat,
+				Vector3(0.0, 3.1, side_z * (radius + 0.02)),
+				"PortalReveal", true
+			)
 			# Upper Gothic arched window with mullion, transom, and brick sill.
 			var frame_mat: Material = _timber_dark_material if _timber_dark_material != null else _iron_material
 			var sill_mat: Material = _trakai_brick_material if _trakai_brick_material != null else _stone_material
@@ -6517,14 +6640,9 @@ func _place_trakai_arched_window(
 	glass.size = Vector3(w, body_h, 0.14)
 	_add_mesh_instance(holder, glass, glass_mat, Vector3(0.0, 0.0, 0.0), "Pane", false)
 
-	var arch := CylinderMesh.new()
-	arch.top_radius = w * 0.5
-	arch.bottom_radius = w * 0.5
-	arch.height = 0.14
-	arch.radial_segments = 12
-	arch.rings = 1
-	var an := _add_mesh_instance(holder, arch, glass_mat, Vector3(0.0, body_h * 0.5, 0.0), "Arch", false)
-	an.rotation.x = PI * 0.5
+	# Brick Gothic lancet head (equilateral pointed arch), not a Romanesque
+	# semicircle.
+	_add_mesh_instance(holder, _pointed_arch_mesh(w, 0.14), glass_mat, Vector3(0.0, body_h * 0.5, 0.0), "Arch", false)
 
 	# Dark oak/iron vertical mullion + transom cross.
 	var mullion := BoxMesh.new()
@@ -6538,6 +6656,54 @@ func _place_trakai_arched_window(
 	var sill := BoxMesh.new()
 	sill.size = Vector3(w + 0.24, 0.16, 0.28)
 	_add_mesh_instance(holder, sill, sill_mat, Vector3(0.0, -body_h * 0.5 - 0.08, 0.06), "Sill", true)
+
+
+## Equilateral pointed (lancet) arch head: width `w` at the spring line (y = 0),
+## apex at w * sin(60°), extruded `depth` along Z and centred on it. Cached
+## per size since every Trakai window reuses a handful of widths.
+func _pointed_arch_mesh(w: float, depth: float) -> ArrayMesh:
+	var key := "%.3f_%.3f" % [w, depth]
+	if _pointed_arch_cache.has(key):
+		return _pointed_arch_cache[key]
+	var outline: Array[Vector2] = []
+	var steps := 8
+	# Left half: arc centred on the right springing point, radius w.
+	for i in range(steps + 1):
+		var a := deg_to_rad(180.0 - 60.0 * float(i) / float(steps))
+		outline.append(Vector2(w * 0.5 + w * cos(a), w * sin(a)))
+	# Right half mirrors it back down to the right springing point.
+	for i in range(steps - 1, -1, -1):
+		var p := outline[i]
+		outline.append(Vector2(-p.x, p.y))
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var hz := depth * 0.5
+	var centre := Vector2(0.0, 0.0)
+	for i in range(outline.size() - 1):
+		var a2 := outline[i]
+		var b2 := outline[i + 1]
+		# The outline runs clockwise seen from +Z, and Godot front faces are
+		# clockwise: front (+Z) fan is (centre, a, b), back (-Z) fan reversed.
+		st.set_normal(Vector3.BACK)
+		st.add_vertex(Vector3(centre.x, centre.y, hz))
+		st.add_vertex(Vector3(a2.x, a2.y, hz))
+		st.add_vertex(Vector3(b2.x, b2.y, hz))
+		st.set_normal(Vector3.FORWARD)
+		st.add_vertex(Vector3(centre.x, centre.y, -hz))
+		st.add_vertex(Vector3(b2.x, b2.y, -hz))
+		st.add_vertex(Vector3(a2.x, a2.y, -hz))
+		# Outer edge strip, normal pointing away from the arch.
+		var edge := b2 - a2
+		st.set_normal(Vector3(-edge.y, edge.x, 0.0).normalized())
+		st.add_vertex(Vector3(a2.x, a2.y, -hz))
+		st.add_vertex(Vector3(b2.x, b2.y, -hz))
+		st.add_vertex(Vector3(b2.x, b2.y, hz))
+		st.add_vertex(Vector3(a2.x, a2.y, -hz))
+		st.add_vertex(Vector3(b2.x, b2.y, hz))
+		st.add_vertex(Vector3(a2.x, a2.y, hz))
+	var mesh := st.commit()
+	_pointed_arch_cache[key] = mesh
+	return mesh
 
 
 func _add_trakai_curtain_roofs(elements: Array) -> void:

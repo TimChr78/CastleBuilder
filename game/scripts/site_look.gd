@@ -28,6 +28,9 @@ extends Resource
 @export var lakebed_color := Color(0.29, 0.30, 0.26)
 @export var damp_lake_island := false
 @export var trakai_courtyard := false
+## PBR set under res://assets/textures/pbr/ paved into the courtyard mask
+## (albedo.jpg, normal.png, roughness.png). Empty keeps procedural gravel.
+@export var courtyard_paving_set := ""
 
 ## Water plane height and tint (water.gdshader uniforms).
 @export_group("Water")
@@ -43,6 +46,21 @@ extends Resource
 @export_group("Masonry")
 @export var wet_base_y := 6.0
 @export var dual_brick_mode := false
+## Wall stone texture set under res://assets/textures/pbr/ (albedo.jpg,
+## normal/roughness/ao/height.png) and its grade. In dual_brick_mode it is the
+## fieldstone base under the brick.
+@export var wall_stone_set := "cc0_castle_wall_slates"
+@export var wall_stone_tint := Color(0.64, 0.70, 0.78)
+@export var wall_stone_desaturate := 0.34
+@export var wall_stone_tile_scale := 0.24
+## Round towers laid in brick above a stone base, by document name (Bohus's
+## Röda Tornet), and the fraction of the drum height where the brick starts.
+@export var brick_tower_names: PackedStringArray = PackedStringArray()
+@export var brick_tower_from := 0.45
+## Weathered lime render on roofed domestic ranges, so inner wings read as
+## dwellings rather than more curtain. Coverage 0 keeps bare stone.
+@export var range_render_cover := 0.0
+@export var range_render_color := Color(0.80, 0.77, 0.70)
 
 ## Sun shadow rig (restored every frame by main._enforce_shadow_rig()).
 @export_group("Shadows")

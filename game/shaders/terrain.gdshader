@@ -59,6 +59,14 @@ uniform float wet_shore_band = 0.0;
 uniform vec4 wet_shore_color : source_color = vec4(0.15, 0.14, 0.11, 1.0);
 uniform bool damp_lake_island = false;
 uniform bool trakai_courtyard = false;
+// Photo-scanned courtyard paving under the Trakai gravel mask (SiteLook
+// courtyard_paving_set). Off means the procedural gravel fill is used.
+uniform bool courtyard_paving_enabled = false;
+uniform sampler2D courtyard_paving_albedo : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
+uniform sampler2D courtyard_paving_normal : hint_normal, repeat_enable, filter_linear_mipmap_anisotropic;
+uniform sampler2D courtyard_paving_roughness : hint_default_white, repeat_enable, filter_linear_mipmap_anisotropic;
+// Texture repeats per metre: the scan tile spans ~2.2 m of 12-15 cm cobbles.
+uniform float courtyard_paving_scale = 0.45;
 uniform vec4 lakebed_color : source_color = vec4(0.29, 0.30, 0.26, 1.0);
 
 uniform float grass_slope_limit : hint_range(0.0, 1.0) = 0.30;
@@ -1037,6 +1045,9 @@ void fragment() {
 	// Trakai Island Castle: packed medieval gravel/cobble inside the Foreburg
 	// courtyard, south bridgehead apron, and inner Ducal Palace yard.
 	float trakai_gravel_mask = 0.0;
+	vec3 paving_nrm = vec3(0.0, 1.0, 0.0);
+	float paving_rgh = 0.9;
+	float paving_w = 0.0;
 	if (trakai_courtyard && wp.y > 0.30) {
 		// Foreburg trapezoidal courtyard: z in [-3.5, 30.8], west edge leans
 		// from x=-30.5 at z=-4 to x=-23.5 at z=31; east edge from x=+8 at z=-4
@@ -1086,6 +1097,38 @@ void fragment() {
 			// Cobble & gravel micro-contrast so the yard reads crisp from above.
 			float pebble_var = 0.72 + 0.52 * (gravel_cobble * 0.55 + gravel_fine * 0.45);
 			gravel_col *= pebble_var * mix(1.0, 0.76, edge_damp);
+			if (courtyard_paving_enabled) {
+				// Two rotated, offset samples blended by low-frequency noise hide
+				// the 2 m tile repeat across the 30 m yard.
+				vec2 puv = wp.xz * courtyard_paving_scale;
+				mat2 prot = mat2(vec2(0.8, -0.6), vec2(0.6, 0.8));
+				vec2 puv2 = prot * puv + vec2(0.37, 0.61);
+				float pblend = smoothstep(0.35, 0.65, gravel_macro);
+				vec3 pav_a = texture(courtyard_paving_albedo, puv).rgb;
+				vec3 pav_b = texture(courtyard_paving_albedo, puv2).rgb;
+				vec3 pav = mix(pav_a, pav_b, pblend);
+				// Normal in world space: GL map, U = +x, image-up = -z. The
+				// rotated sample's tangent frame is rotated back by prot.
+				vec3 tna = texture(courtyard_paving_normal, puv).rgb * 2.0 - 1.0;
+				vec3 tnb = texture(courtyard_paving_normal, puv2).rgb * 2.0 - 1.0;
+				vec2 tnb_xy = transpose(prot) * tnb.xy;
+				vec3 tn = normalize(mix(tna, vec3(tnb_xy, tnb.z), pblend));
+				paving_nrm = normalize(vec3(tn.x, tn.z, -tn.y));
+				paving_rgh = mix(
+					texture(courtyard_paving_roughness, puv).r,
+					texture(courtyard_paving_roughness, puv2).r,
+					pblend
+				);
+				// Reference yard: cool mid-grey cobbles, a lighter worn footpath,
+				// darker damp earth along the walls, faint macro staining.
+				float pav_luma = dot(pav, vec3(0.299, 0.587, 0.114));
+				pav = mix(vec3(pav_luma), pav, 0.60) * vec3(0.74, 0.72, 0.82);
+				pav *= mix(0.86, 1.08, gravel_macro);
+				pav = mix(pav, pav * 1.14 + vec3(0.02), walkway * 0.60);
+				pav *= mix(1.0, 0.70, edge_damp);
+				gravel_col = pav;
+				paving_w = trakai_gravel_mask;
+			}
 			albedo = mix(albedo, gravel_col, trakai_gravel_mask * 0.94);
 		}
 		// Keep Trakai's exposed lakeside banks lush green turf right down to the
@@ -1109,6 +1152,7 @@ void fragment() {
 	ROUGHNESS = mix(ROUGHNESS, 0.68, submerged);
 	// Phase 43C: sandy-ochre gravel tread is matte grit, not polished turf.
 	ROUGHNESS = mix(ROUGHNESS, 0.96, max(path_gloss_gate, trakai_gravel_mask));
+	ROUGHNESS = mix(ROUGHNESS, clamp(paving_rgh, 0.55, 1.0), paving_w);
 	SPECULAR = mix(mix(mix(0.25, 0.30, wet), 0.34, sheen), 0.15, max(damp_floor, trakai_gravel_mask));
 	// Crisp sunlit snow is smoother and more reflective than turf or rock.
 	if (snow_mask > 0.001) {
@@ -1167,6 +1211,13 @@ void fragment() {
 		bumped = normalize(bumped + mgrad);
 	}
 
+	if (paving_w > 0.001) {
+		// Ground is near-flat in the yard, so the world-space map normal is
+		// tilted onto the mesh normal by adding its horizontal perturbation.
+		vec3 pav_pert = paving_nrm - vec3(0.0, paving_nrm.y, 0.0);
+		pav_pert -= n * dot(pav_pert, n);
+		bumped = normalize(bumped + pav_pert * paving_w);
+	}
 	NORMAL = normalize((VIEW_MATRIX * vec4(bumped, 0.0)).xyz);
 
 	// Cool Nordic sky hemisphere fill so shaded meadow slopes and north-facing
