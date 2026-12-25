@@ -90,7 +90,7 @@ Each step follows the look-dev rule: capture locked shots before and after, chan
 - **E1** Boulders: add 3–4 more CC0 rock scans (Poly Haven), wider scale distribution, clustered (Poisson + cluster) placement instead of uniform scatter, fewer bright sprigs. **Done 2026-12-25** (see log).
 - **E2** Trees: more silhouette variety (age/scale classes), break row alignment, and cheaper far LOD/impostor cards for horizon belts. **Done 2026-12-25** for variety and row alignment; impostor cards measured and deferred (see log).
 - **E3** Fix the dark inner-roof slots; desaturate and break up the ivy. **Done 2026-12-25** (see log).
-- **E4** Normalise texel density (all wall sets at 2k, or all at 1k plus detail normals).
+- **E4** Normalise texel density (all wall sets at 2k, or all at 1k plus detail normals). **Done 2026-12-25** as a measured audit plus fixes to the real outliers (see log).
 
 ## 4. Progress log
 
@@ -298,3 +298,25 @@ C4 has reached diminishing returns. The remaining per-material costs at High are
 - **Cost:** ivy in the close shot at 2560x1364 High is 0.17 ms vs 0.14 ms before (8 → 24 draws). The roof change is a constant.
 - **Tools:** `lookdev_capture.gd --eye x,y,z --target x,y,z [--fov] [--season]` captures one ad-hoc view (`99_custom`).
 - **Test:** `_check_wall_ivy` checks ≥ 3 distinct ivy meshes on one shared material and bounds the summer tint's saturation. The old tint fails it.
+
+### 2026-12-25: E4 texel density
+
+- **Audit tool:** `game/tools/texel_density.gd` builds every site and lists each world-mapped textured material as texture width × tiles per metre. It covers StandardMaterial3D world-triplanar materials, plus the masonry, cliff and terracotta shader projections declared in the tool. `--fail-below N` exits 1 if any map is under N texels/m.
+- **Finding:** resolution was the wrong yardstick. The 2k castle-wall set tiles at 0.24/m (492 texels/m), so it sits in the same band as the 1k roof slates (471), clay tiles (532), Welsh sandstone (532), CC0 brick (356) and planks (328). "All 2k" would have doubled memory for no visible gain. The real outliers were:
+  - `_stone_material` (tower wall-walks, well kerb, window surrounds, sills) on every site, and the lake-island plinth. They carried only the 256 px runtime ashlar normal map at 0.20/0.28 tiles/m: **51 and 72 texels/m**, flat albedo.
+  - The cliff and boulder triplanar (`cc0_rock_face_03`, 1k at 0.18/m): **184 texels/m**, the most visible surface in the Bohus river and shore views.
+- **Fixes:**
+  - The stone material and the plinth (on styles without their own plinth stone) now use the CC0 castle-wall set at the masonry wall scale and grade (`_bind_wall_stone()`, 492 texels/m).
+  - `cc0_rock_face_03` is now 2k from Poly Haven, checked to be the same scan (1k-downsampled means within 0.6 of the old maps) and converted to 8-bit: **369 texels/m**.
+  - The masonry band is now 287–532 texels/m for every base surface.
+- **Left as is:**
+  - High-density trim: Bohus coping/plinth 655–922 and the lake-island limestone trim 1,075 are finer than the walls. That costs nothing visible. The Baltic soot-stone quoins (3,379) are deliberately granite grain at capstone scale.
+  - Timber normal grain (2,867 along the grain): anisotropic on purpose.
+  - The self-made `brick_baltic` (287, lake-island buttresses and chimneys) is in band. The CC0 brick is 35% darker, so swapping it would need the tints retuned; not worth it for density alone.
+  - The other two self-made sets (`sandstone_welsh`, `limestone_dressed`) have no CC0 equivalent in the repo yet.
+- **Dead code removed:** `main.gd` bound `pbr_wall_*`, `pbr_roof_*`, `material_palette` and `use_pbr_albedo` per palette into the masonry material. No current shader declares them (they belonged to the masonry.gdshader deleted in D2).
+- **Captures:** Bohus, Headland, lake island, promontory and Trakai differ only on the stone props and close rock faces (mean per-pixel differences 0.1–1.5/255, mostly animated grass and ivy).
+- **Cost:**
+  - Export PCK 99.7 → 111.7 MB for the 2k rock maps.
+  - About +16 MB of VRAM (4 maps at 4× the texels). No measurable GPU time change; the extra mip level only samples close up.
+  - At 1440p the 1k map was under one texel per pixel only within ~10 m, so the gain is in close shoreline and courtyard views.

@@ -258,7 +258,38 @@ func _apply_ashlar_textures() -> void:
 ## overrides that pass's normal/AO/scale on the materials it owns: a real
 ## chiselled albedo + normal + roughness triple reads far better than the old
 ## single grey relief map on merlons, coping, plinths and chimneys.
+## E4: the shared stone material (tower wall-walks, well kerb, window
+## surrounds, sills) and the plinth on styles without their own plinth stone
+## carried only the 256 px procedural ashlar normal at 0.20-0.28 tiles/m
+## (51-72 texels/m) beside masonry walls at ~490. They now use the same CC0
+## castle-wall set at the masonry wall scale and grade.
+const WALL_STONE_SCALE := 0.24
+const WALL_STONE_TINT := Color(0.64, 0.70, 0.78)
+
+
+func _bind_wall_stone(material: StandardMaterial3D) -> void:
+	var albedo: Variant = _textures.get("pbr_granite_albedo", null)
+	if material == null or not (albedo is Texture2D):
+		return
+	material.albedo_texture = albedo
+	material.albedo_color = WALL_STONE_TINT
+	material.normal_texture = _textures.get("pbr_granite_normal", null)
+	material.normal_enabled = material.normal_texture != null
+	material.normal_scale = 1.0
+	material.roughness_texture = _textures.get("pbr_granite_roughness", null)
+	material.roughness = 1.0
+	# The ashlar pass fed its own mortar-joint map through AO; it no longer
+	# lines up with the scanned stone.
+	material.ao_enabled = false
+	material.uv1_triplanar = true
+	material.uv1_world_triplanar = true
+	material.uv1_triplanar_sharpness = 12.0
+	material.uv1_scale = Vector3.ONE * WALL_STONE_SCALE
+	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+
+
 func _apply_pbr_textures() -> void:
+	_bind_wall_stone(_stone_material)
 	if _style_id == "edwardian_welsh":
 		# Phase 43D: Headland crenellation caps, coping trims and merlon bodies
 		# are cut from the same weathered Welsh sandstone as the towers, not
@@ -385,6 +416,8 @@ func _apply_pbr_textures() -> void:
 			else:
 				_plinth_material.uv1_scale = Vector3(0.30, 0.30, 0.30)
 				_plinth_material.albedo_color = Color(0.86, 0.86, 0.86)
+		elif plinth_prefix == "":
+			_bind_wall_stone(_plinth_material)
 	if _chimney_material != null and _style_id == "baltic_brick":
 		# Baltic red-brick flues: real brick bond instead of a flat rust tint.
 		var brick_albedo: Variant = _textures.get("pbr_brick_albedo", null)

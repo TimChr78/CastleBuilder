@@ -2457,47 +2457,10 @@ func _apply_scene(
 	var style_id := str(data.get("style_id", "edwardian_welsh"))
 	_hud.call("set_style_selection", style_id)
 	_hud.call("set_site_selection", site_id)
-	var palette_index := 0
-	var pbr_wall_stem := "pbr_sandstone"
-	# Phase 22B calibrated PBR scales: each stone now reads at its true
-	# medieval course height instead of stretching the authored 1024² maps
-	# across oversized blocks. Baltic brick gets ~1.7x finer courses, the
-	# Edwardian Welsh sandstone blocks come out crisper, and the coursed
-	# Bohus granite reads as tight, crisp Nordic courses.
-	var pbr_wall_scale := 0.38
-	match str(data.get("material_palette", "limestone")):
-		"limestone":
-			# Phase 24B: Headland's Edwardian Welsh sandstone needed finer,
-			# naturally proportioned blocks (0.38 -> 0.52 scale) so the
-			# coursed stone no longer reads as oversized slabs.
-			pbr_wall_scale = 0.52
-		"red_brick":
-			palette_index = 1
-			pbr_wall_stem = "pbr_brick"
-			pbr_wall_scale = 0.62
-		"nordic_granite":
-			palette_index = 2
-			pbr_wall_stem = "pbr_granite"
-			pbr_wall_scale = 0.28
-	_set_masonry_parameter("material_palette", palette_index)
-	var wall_alb: Variant = _procedural_textures.get("%s_albedo" % pbr_wall_stem, null)
-	var wall_nrm: Variant = _procedural_textures.get("%s_normal" % pbr_wall_stem, null)
-	var wall_rgh: Variant = _procedural_textures.get("%s_roughness" % pbr_wall_stem, null)
-	var roof_alb: Variant = _procedural_textures.get("pbr_slate_albedo", null)
-	var roof_nrm: Variant = _procedural_textures.get("pbr_slate_normal", null)
-	var roof_rgh: Variant = _procedural_textures.get("pbr_slate_roughness", null)
-	if wall_alb != null and wall_nrm != null and wall_rgh != null and roof_alb != null and roof_nrm != null and roof_rgh != null:
-		_set_masonry_parameter("pbr_wall_albedo", wall_alb)
-		_set_masonry_parameter("pbr_wall_normal", wall_nrm)
-		_set_masonry_parameter("pbr_wall_roughness", wall_rgh)
-		_set_masonry_parameter("pbr_roof_albedo", roof_alb)
-		_set_masonry_parameter("pbr_roof_normal", roof_nrm)
-		_set_masonry_parameter("pbr_roof_roughness", roof_rgh)
-		_set_masonry_parameter("pbr_wall_scale", pbr_wall_scale)
-		_set_masonry_parameter("pbr_roof_scale", 0.48)
-		_set_masonry_parameter("use_pbr_albedo", true)
-	else:
-		_set_masonry_parameter("use_pbr_albedo", false)
+	# E4: the per-palette `pbr_wall_*` / `pbr_roof_*` / `material_palette`
+	# bindings that used to sit here fed uniforms of the old masonry.gdshader.
+	# masonry_simple declares none of them (it binds its CC0 sets once in
+	# _make_standard_masonry_material), so they were silently ignored.
 
 	if reset_play:
 		_hud.call("clear_error")
