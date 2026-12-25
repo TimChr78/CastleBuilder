@@ -345,3 +345,23 @@ C4 has reached diminishing returns. The remaining per-material costs at High are
 - **Cost, same-session A/B:** trees 1.08 → 0.50 ms close and 0.76 → 0.37 ms overview. Frame 11.61 → 11.02 ms and 14.76 → 14.38 ms.
 - **Look:** captures on all five sites are equivalent. Mean per-pixel differences are 0.5–3/255, mostly animated foliage and water; image brightness is within 1.1/255.
 - **Test:** `_check_tree_shadow_split` checks that the visible layer stops casting, the card twin shares the MultiMesh and ends at the range, and the proxy starts there, is opaque, has < 200 triangles and stays inside the tree bounds.
+
+### 2026-12-25: water reflections measured; no change shipped
+
+In-process `shader_ab.gd` A/B, 2560x1364 High unless noted:
+
+| Variant | River | Overview |
+|---|---|---|
+| Whole water mesh (render_profile `--prefix Water`) | — | 0.46 ms |
+| SSR march off (screen texture still referenced) | −0.18…0.20 | −0.07…0.09 |
+| 20 steps ×1.27 (371 m reach) / 16 steps ×1.33 (246 m) | −0.04 / −0.06 | −0.01 / −0.03 |
+| No screen texture at all (no SSR) | −0.36 | −0.33 |
+| Screen texture without mipmaps (mip 0, 4 taps) | +0.01 | 0.00 |
+
+- **Where the water's ~0.46 ms goes:** the reflection march is 0.07–0.18 ms, the screen copy that any `hint_screen_texture` read triggers is 0.18–0.26 ms, and surface shading is ~0.1 ms. Godot makes the copy whether or not the sampler asks for mipmaps, so a mip-free read saves nothing. Shorter marches save almost nothing, because rays that hit stop early.
+- **Tried a Low-preset `water_lite`:** the shader split into an include with a `WATER_SSR` define, plus a preset flag swapping main's and the Bohus basin's water materials. It kept the depth-only march and shaded hits as a dark sky-tinted silhouette, without the screen copy.
+  - Bohus on Low looked unchanged.
+  - Saving on Low: 0.11–0.13 ms (~1.3%); it would be 0.16–0.23 ms on Medium.
+  - On Trakai the lake lost its orange-brick castle mirror entirely and became plain blue.
+  - Not worth one of the game's signature looks, so it was reverted.
+- **Revisit** only if a lower "Very low" tier is added for weak GPUs, where the copy is proportionally larger.
