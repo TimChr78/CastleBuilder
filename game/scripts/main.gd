@@ -379,6 +379,19 @@ func _apply_procedural_textures() -> void:
 		_terrain_material.set_shader_parameter("use_terrain_textures", true)
 
 
+## Bind the look's courtyard paving scan to the terrain, or turn it off.
+func _apply_courtyard_paving(look: Resource) -> void:
+	var pav_set := String(look.get("courtyard_paving_set"))
+	var dir := "res://assets/textures/pbr/%s/" % pav_set
+	var enabled := not pav_set.is_empty() and ResourceLoader.exists(dir + "albedo.jpg")
+	_terrain_material.set_shader_parameter("courtyard_paving_enabled", enabled)
+	if not enabled:
+		return
+	_terrain_material.set_shader_parameter("courtyard_paving_albedo", load(dir + "albedo.jpg"))
+	_terrain_material.set_shader_parameter("courtyard_paving_normal", load(dir + "normal.png"))
+	_terrain_material.set_shader_parameter("courtyard_paving_roughness", load(dir + "roughness.png"))
+
+
 ## Mirror a shared masonry uniform onto both render passes so a material swap
 ## never shows a stale construction front, palette, frost or light direction.
 func _set_masonry_parameter(parameter: StringName, value: Variant) -> void:
@@ -465,6 +478,7 @@ func _apply_site_look(site_id: String) -> void:
 		]:
 			_terrain_material.set_shader_parameter(parameter, look.get(parameter))
 		_terrain_material.set_shader_parameter("wet_shore_band", look.wet_shore_band)
+		_apply_courtyard_paving(look)
 
 	_configure_water(look)
 	_water_level = look.water_level

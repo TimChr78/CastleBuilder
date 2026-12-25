@@ -413,7 +413,11 @@ In-process `shader_ab.gd` A/B, 2560x1364 High unless noted:
   - The gate has a brick reveal.
 - **Eaves:** gatehouse and round-tower soffits use the warm wood material; they were a black ring.
 - **Cost:** two 2K texture sets; the export PCK is 135 MB.
+- **Trakai courtyard:**
+  - The procedural gravel fill read as a flat concrete slab.
+  - The yard mask now paves with Poly Haven `cobblestone_floor_001` (CC0) via `SiteLook.courtyard_paving_set`, with a two-sample anti-tiling blend and a world-space normal.
+  - Graded to cool grey, with a lighter worn walkway and darker damp edges.
+  - Shoreline boulders are no longer scattered onto the yard (`_paved_yard_zones`).
 - **Not done:**
-  - Trakai's flat courtyard ground.
   - Trakai donjon gable is plain where the real one is crow-stepped.
   - The Bohus inner wings share the curtain stone.

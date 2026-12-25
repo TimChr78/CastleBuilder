@@ -86,6 +86,9 @@ Keepwright ships only procedural, self-made, MIT, CC0-1.0, CC-BY-4.0, or AI-gene
 | height.png | `game/assets/textures/pbr/cc0_clay_roof_tiles_02/height.png` | Poly Haven | CC0-1.0 | [polyhaven.com/a/clay_roof_tiles_02](https://polyhaven.com/a/clay_roof_tiles_02) |
 | normal.png | `game/assets/textures/pbr/cc0_clay_roof_tiles_02/normal.png` | Poly Haven | CC0-1.0 | [polyhaven.com/a/clay_roof_tiles_02](https://polyhaven.com/a/clay_roof_tiles_02) |
 | roughness.png | `game/assets/textures/pbr/cc0_clay_roof_tiles_02/roughness.png` | Poly Haven | CC0-1.0 | [polyhaven.com/a/clay_roof_tiles_02](https://polyhaven.com/a/clay_roof_tiles_02) |
+| albedo.jpg | `game/assets/textures/pbr/cc0_cobblestone_floor_001/albedo.jpg` | Poly Haven (Rob Tuytel) | CC0-1.0 | [polyhaven.com/a/cobblestone_floor_001](https://polyhaven.com/a/cobblestone_floor_001) |
+| normal.png | `game/assets/textures/pbr/cc0_cobblestone_floor_001/normal.png` | Poly Haven (Rob Tuytel) | CC0-1.0 | [polyhaven.com/a/cobblestone_floor_001](https://polyhaven.com/a/cobblestone_floor_001) |
+| roughness.png | `game/assets/textures/pbr/cc0_cobblestone_floor_001/roughness.png` | Poly Haven (Rob Tuytel) | CC0-1.0 | [polyhaven.com/a/cobblestone_floor_001](https://polyhaven.com/a/cobblestone_floor_001) |
 | albedo.jpg | `game/assets/textures/pbr/cc0_rock_face_03/albedo.jpg` | Poly Haven (Dimitrios Savva / Rico Cilliers) | CC0-1.0 | [polyhaven.com/a/rock_face_03](https://polyhaven.com/a/rock_face_03) |
 | ao.png | `game/assets/textures/pbr/cc0_rock_face_03/ao.png` | Poly Haven (Dimitrios Savva / Rico Cilliers) | CC0-1.0 | [polyhaven.com/a/rock_face_03](https://polyhaven.com/a/rock_face_03) |
 | normal.png | `game/assets/textures/pbr/cc0_rock_face_03/normal.png` | Poly Haven (Dimitrios Savva / Rico Cilliers) | CC0-1.0 | [polyhaven.com/a/rock_face_03](https://polyhaven.com/a/rock_face_03) |
@@ -170,7 +173,7 @@ These manifest entries are not part of a shipped build.
 
 | Licence | Shipped entries |
 | --- | ---: |
-| CC0-1.0 | 61 |
+| CC0-1.0 | 64 |
 | self-made | 55 |
 
 Manifest schema version 1.

@@ -28,6 +28,9 @@ extends Resource
 @export var lakebed_color := Color(0.29, 0.30, 0.26)
 @export var damp_lake_island := false
 @export var trakai_courtyard := false
+## PBR set under res://assets/textures/pbr/ paved into the courtyard mask
+## (albedo.jpg, normal.png, roughness.png). Empty keeps procedural gravel.
+@export var courtyard_paving_set := ""
 
 ## Water plane height and tint (water.gdshader uniforms).
 @export_group("Water")

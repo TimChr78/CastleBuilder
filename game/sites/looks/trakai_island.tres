@@ -17,6 +17,7 @@ bedrock_slope = 0.86
 shore_height = 0.0
 wet_shore_band = 0.35
 trakai_courtyard = true
+courtyard_paving_set = "cc0_cobblestone_floor_001"
 water_level = 0.0
 water_shallow = Color(0.04, 0.15, 0.2, 1)
 water_deep = Color(0.012, 0.058, 0.115, 1)
