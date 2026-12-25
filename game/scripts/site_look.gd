@@ -57,6 +57,10 @@ extends Resource
 ## Röda Tornet), and the fraction of the drum height where the brick starts.
 @export var brick_tower_names: PackedStringArray = PackedStringArray()
 @export var brick_tower_from := 0.45
+## Weathered lime render on roofed domestic ranges, so inner wings read as
+## dwellings rather than more curtain. Coverage 0 keeps bare stone.
+@export var range_render_cover := 0.0
+@export var range_render_color := Color(0.80, 0.77, 0.70)
 
 ## Sun shadow rig (restored every frame by main._enforce_shadow_rig()).
 @export_group("Shadows")

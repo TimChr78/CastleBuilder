@@ -2433,6 +2433,7 @@ fn elements_array(document: &CastleDocument, terrain: &SiteTerrain) -> Array<Var
                 let half_w = range.width_mm as f64 * 0.0005;
                 let corners =
                     oriented_rect_corners(range.centre_mm, range.orientation_deg, half_l, half_w);
+                let first = elements.len();
                 push_rect_walls(
                     &mut elements,
                     terrain,
@@ -2440,6 +2441,22 @@ fn elements_array(document: &CastleDocument, terrain: &SiteTerrain) -> Array<Var
                     0.6,
                     range.wall_height_mm as f32 / 1000.0,
                 );
+                // Tag the four walls with their building so presentation can
+                // tell a range's own exterior face from the curtain it hugs.
+                let range_centre = Vector2::new(
+                    range.centre_mm[0] as f32 / 1000.0,
+                    range.centre_mm[1] as f32 / 1000.0,
+                );
+                let range_half = Vector2::new(half_l as f32, half_w as f32);
+                for index in first..elements.len() {
+                    if let Some(mut entry) = elements.get(index) {
+                        entry.set("range_id", range.id as i64);
+                        entry.set("range_centre", range_centre);
+                        entry.set("range_half", range_half);
+                        entry.set("range_yaw_deg", range.orientation_deg as f32);
+                        entry.set("range_pitch_deg", range.roof_pitch_deg as f32);
+                    }
+                }
             }
             Element::Ditch(_) | Element::TerrainSculpt(_) => {}
         }

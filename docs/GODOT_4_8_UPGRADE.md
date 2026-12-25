@@ -421,5 +421,10 @@ In-process `shader_ab.gd` A/B, 2560x1364 High unless noted:
 - **Trakai donjon gable:**
   - The reference photos show it is not crow-stepped. It has straight brick-coped rakes, seven graduated blind pointed niches between pilasters with slits in the tallest, and square pinnacles at the apex and both feet.
   - `castle_life._add_donjon_gable_face` now builds that on both gables; it was a plain triangle with three slits.
-- **Not done:**
-  - The Bohus inner wings share the curtain stone.
+- **Bohus inner wings:** they read as more curtain: the same bare stone, sky-glossy pale slate roofs, and no visible windows.
+  - **Windows:** range windows faced away from the castle centre, which for inner wings is into the curtain they hug.
+    - keep-gd now tags range walls with `range_id`, `range_centre`, `range_half`, `range_yaw_deg` and `range_pitch_deg`.
+    - Windows face out of their own building, skip spots blocked by other masonry (`_window_blocked`), and get a second storey on tall ranges.
+  - **Render:** weathered lime render on range walls and gables, via `SiteLook.range_render_cover`/`range_render_color` and a box mask in the masonry shader (`main._apply_range_render`). Bohus only.
+    - This is an interpretive choice for the intact fortress (Renaissance residential wings were commonly rendered), not a sourced fact about Bohus.
+  - **Slate:** darkened by about 20% and given a satin finish (roughness 0.56–0.74).

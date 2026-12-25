@@ -34,6 +34,14 @@ uniform float brick_transition_y = 6.2;
 // starts. Set from the site look's brick_tower_names (main._apply_brick_towers).
 uniform bool brick_drum_enabled = false;
 uniform vec4 brick_drum = vec4(0.0, 0.0, 0.0, 0.0);
+// Limewashed domestic ranges (SiteLook.range_render_*): up to 8 oriented
+// boxes from main._apply_range_render. a = (centre x, centre z, half length,
+// half width), b = (cos yaw, sin yaw, eaves y, gable apex y).
+uniform int range_box_count = 0;
+uniform vec4 range_box_a[8];
+uniform vec4 range_box_b[8];
+uniform vec4 range_render_color : source_color = vec4(0.80, 0.77, 0.70, 1.0);
+uniform float range_render_cover : hint_range(0.0, 1.0) = 0.82;
 
 uniform vec3 stone_tint : source_color = vec3(0.72, 0.76, 0.82);
 uniform float desaturate : hint_range(0.0, 1.0) = 0.38;
@@ -190,6 +198,7 @@ void fragment() {
 	float dual_brick_mask_out = 0.0;
 	float slate_roof_mask = 0.0;
 	float brick_drum_mask = 0.0;
+	float range_mask = 0.0;
 	if (dual_brick_mode) {
 		// Trakai Island Castle dual-zone CC0 PBR Baltic Brick Gothic masonry:
 		// glacial fieldstone rubble below ~6.2 m transitioning crisply into
@@ -339,7 +348,8 @@ void fragment() {
 			// E3: the old (0.22, 0.26, 0.33) tint put the slate at ~0.04 linear
 			// albedo (charcoal), so every shaded roof plane and valley read as a
 			// black slot from the overview. Weathered roofing slate is ~0.08-0.12.
-			s_alb = mix(s_alb, vec3(s_luma), 0.35) * vec3(0.50, 0.55, 0.64);
+			// Broad sunlit range roofs read as pale concrete at 0.50-0.64.
+			s_alb = mix(s_alb, vec3(s_luma), 0.35) * vec3(0.40, 0.44, 0.53);
 			// Subtle green Nordic moss patina along weathered slate overlaps.
 			float s_moss = smoothstep(0.56, 0.82, vnoise(v_world_pos.xz * 0.28 + vec2(7.1, 3.3)));
 			s_alb = mix(s_alb, vec3(0.11, 0.15, 0.07), s_moss * 0.22 * (1.0 - snow_cover * 0.85));
@@ -390,6 +400,36 @@ void fragment() {
 				tex_ao = mix(tex_ao, mix(0.76, 1.0, texture(brick_ao_tex, d_uv).r), brick_drum_mask);
 			}
 		}
+		for (int i = 0; i < range_box_count; i++) {
+			vec4 ra = range_box_a[i];
+			vec4 rb = range_box_b[i];
+			vec2 d = v_world_pos.xz - ra.xy;
+			float lu = d.x * rb.x + d.y * rb.y;
+			float lv = -d.x * rb.y + d.y * rb.x;
+			float inside = (1.0 - smoothstep(ra.z + 0.32, ra.z + 0.42, abs(lu)))
+				* (1.0 - smoothstep(ra.w + 0.32, ra.w + 0.42, abs(lv)));
+			// Side walls up to the eaves; the gable ends (faces along the
+			// length axis) carry on up to the apex.
+			float gable_face = step(0.7, abs(dot(wn.xz, rb.xy)));
+			float top = mix(rb.z, rb.w, gable_face);
+			range_mask = max(range_mask, inside * (1.0 - step(top + 0.05, v_world_pos.y)));
+		}
+		range_mask *= (1.0 - slate_roof_mask) * (1.0 - brick_drum_mask);
+		if (range_mask > 0.01) {
+			// Weathered lime render over the granite: peels in patches so the
+			// stone shows through, with faint vertical rain streaking.
+			vec2 rq = vec2(dot(v_world_pos.xz, vec2(0.71, 0.71)), v_world_pos.y);
+			float peel = vnoise(rq * 0.55 + vec2(3.1, 7.7)) * 0.65 + vnoise(rq * 2.1 + vec2(9.4, 1.3)) * 0.35;
+			float cover = range_render_cover * smoothstep(0.22, 0.42, peel);
+			float streak = vnoise(vec2(rq.x * 2.6, rq.y * 0.12) + vec2(5.5, 2.2));
+			float stone_l = dot(alb, vec3(0.299, 0.587, 0.114));
+			vec3 lime = range_render_color.rgb * (0.94 + 0.14 * stone_l) * mix(0.86, 1.0, streak);
+			alb = mix(alb, lime, range_mask * cover);
+			// Render fills the joints: flatten most of the stone relief.
+			ts_nrm = normalize(mix(ts_nrm, vec3(0.0, 0.0, 1.0), range_mask * cover * 0.85));
+			tex_ao = mix(tex_ao, mix(0.85, 1.0, tex_ao), range_mask * cover);
+			range_mask *= cover;
+		}
 	}
 
 	// Transform tangent-space normal into world space, then Godot view space.
@@ -408,7 +448,8 @@ void fragment() {
 	if (!dual_brick_mode) {
 		float luma = dot(alb, vec3(0.299, 0.587, 0.114));
 		vec3 graded_stone = mix(alb, vec3(luma), desaturate) * stone_tint;
-		alb = mix(graded_stone, alb, max(slate_roof_mask, brick_drum_mask));
+		// Lime render keeps its own colour; only bare granite takes the grade.
+		alb = mix(graded_stone, alb, max(max(slate_roof_mask, brick_drum_mask), range_mask));
 	}
 
 	// Large-scale world-space weathering patches (6..16 m).
@@ -423,7 +464,7 @@ void fragment() {
 	// red Gothic brickwork stays clean and warm.
 	float moss_patch = smoothstep(0.42, 0.78, vnoise(v_world_pos.xz * 0.42 + vec2(v_world_pos.y * 0.28, 3.7)));
 	float joint_moss = smoothstep(0.32, 0.72, 1.0 - tex_ao) * moss_patch;
-	float moss_weight = dual_brick_mode ? (1.0 - dual_brick_mask_out) * 0.28 : 0.55 * (1.0 - brick_drum_mask * 0.7);
+	float moss_weight = dual_brick_mode ? (1.0 - dual_brick_mask_out) * 0.28 : 0.55 * (1.0 - brick_drum_mask * 0.7) * (1.0 - range_mask * 0.6);
 	alb = mix(alb, vec3(0.055, 0.085, 0.035), joint_moss * moss_weight);
 
 	ALBEDO = alb;
@@ -433,7 +474,9 @@ void fragment() {
 	ROUGHNESS = dual_brick_mode ? clamp(mix(0.88, base_rgh, detail_fade), 0.72, 0.98) : base_rgh;
 	float slate_gloss = slate_roof_mask * (1.0 - snow_cover * 0.9);
 	// Split slate is dense and smooth: glossier than the rough granite walls.
-	ROUGHNESS = mix(ROUGHNESS, clamp(base_rgh * 0.55 - 0.02, 0.38, 0.60), slate_gloss);
+	// 0.38-0.60 mirrored the bright sky and read as pale concrete on the
+	// broad Bohus range roofs; weathered slate is a soft satin.
+	ROUGHNESS = mix(ROUGHNESS, clamp(base_rgh * 0.70, 0.56, 0.74), slate_gloss);
 	METALLIC = 0.0;
 	SPECULAR = mix(dual_brick_mode ? mix(0.18, 0.28, detail_fade) : 0.42, 0.20, slate_gloss);
 	AO = mix(1.0, mix(1.0, tex_ao, mix(0.35, 1.0, detail_fade)) * v_ao, ao_strength);

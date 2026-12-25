@@ -3349,17 +3349,50 @@ func _add_architectural_windows(towers: Array, keeps: Array, elements: Array) ->
 		var centre: Vector2 = wall["centre"]
 		var dir: Vector2 = (wall["end"] - wall["start"]).normalized()
 		var outward := Vector2(-dir.y, dir.x)
-		if anchors > 0 and outward.dot(centre - scene_centre) < 0.0:
+		var owner: Variant = wall.get("range_centre", null)
+		if owner is Vector2:
+			# A range's windows face out of its own building. Facing away from
+			# the castle centre put inner wings' windows against the curtain.
+			if outward.dot(centre - owner) < 0.0:
+				outward = -outward
+		elif anchors > 0 and outward.dot(centre - scene_centre) < 0.0:
 			outward = -outward
-		var window_y := float(wall["base_y"]) + height - 2.2
+		var base_y := float(wall["base_y"])
+		var storeys: Array[float] = [base_y + height - 2.2]
+		if height >= 8.0:
+			storeys.append(base_y + height - 5.4)
 		var count := clampi(int(length / 2.9), 1, 4)
-		for i in range(count):
-			var t := (float(i) + 0.5) / float(count) - 0.5
-			var offset := dir * (t * length * 0.82) + outward * (thickness * 0.5 - 0.03)
-			var position := Vector3(centre.x + offset.x, window_y, centre.y + offset.y)
-			var lit := ((i * 3 + int(absf(centre.x))) % 10) < 6
-			_add_window_assembly(kit, position, atan2(outward.x, outward.y), lit, true, index)
-			index += 1
+		for si in range(storeys.size()):
+			for i in range(count):
+				var t := (float(i) + 0.5) / float(count) - 0.5
+				var along := dir * (t * length * 0.82)
+				var probe := centre + along + outward * (thickness * 0.5 + 0.7)
+				if _window_blocked(probe, wall, walls, towers):
+					continue
+				var offset := along + outward * (thickness * 0.5 - 0.03)
+				var position := Vector3(centre.x + offset.x, storeys[si], centre.y + offset.y)
+				var lit := ((i * 3 + si * 7 + int(absf(centre.x))) % 10) < 6
+				_add_window_assembly(kit, position, atan2(outward.x, outward.y), lit, true, index)
+				index += 1
+
+
+## True when the ground just outside a window is taken by other masonry (a
+## curtain, another range or a tower drum), so the window would be buried.
+func _window_blocked(probe: Vector2, own: Dictionary, walls: Array, towers: Array) -> bool:
+	for other in walls:
+		if other == own:
+			continue
+		var a: Vector2 = other["start"]
+		var b: Vector2 = other["end"]
+		var ab := b - a
+		var t := clampf((probe - a).dot(ab) / maxf(ab.length_squared(), 1e-6), 0.0, 1.0)
+		if probe.distance_to(a + ab * t) < float(other["thickness"]) * 0.5 + 0.35:
+			return true
+	for tower in towers:
+		var c: Vector2 = tower["centre"]
+		if probe.distance_to(c) < float(tower["radius"]) + 0.35:
+			return true
+	return false
 
 
 ## Shared primitive meshes for one arched window assembly. The whole dressed
@@ -5459,6 +5492,7 @@ func _collect_walls(elements: Array) -> Array:
 			"thickness": float(element.get("thickness", 1.0)),
 			"base_y": float(element.get("base_y", 0.0)),
 			"height": float(element.get("height", 6.0)),
+			"range_centre": element.get("range_centre", null),
 		})
 	return walls
 

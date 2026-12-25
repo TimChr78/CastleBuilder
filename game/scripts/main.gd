@@ -438,6 +438,47 @@ func _apply_brick_towers(elements: Array) -> void:
 	_set_masonry_parameter("brick_drum", drum)
 
 
+## Oriented boxes around each roofed range (from the range_* tags keep-gd puts
+## on its four walls) for the masonry shader's lime-render mask.
+func _apply_range_render(elements: Array) -> void:
+	var look := _site_look()
+	var ranges := {}
+	if look.range_render_cover > 0.0:
+		for element in elements:
+			if not (element is Dictionary) or not element.has("range_id"):
+				continue
+			var id := int(element["range_id"])
+			var top := maxf(
+				float(element.get("base_y", 0.0)),
+				maxf(float(element.get("start_y", 0.0)), float(element.get("end_y", 0.0)))
+			) + float(element.get("height", 0.0))
+			if ranges.has(id):
+				ranges[id]["eaves"] = maxf(float(ranges[id]["eaves"]), top)
+			else:
+				ranges[id] = {"element": element, "eaves": top}
+	var box_a := PackedVector4Array()
+	var box_b := PackedVector4Array()
+	for id in ranges:
+		if box_a.size() >= 8:
+			break
+		var element: Dictionary = ranges[id]["element"]
+		var centre: Vector2 = element["range_centre"]
+		var half: Vector2 = element["range_half"]
+		var yaw := deg_to_rad(float(element.get("range_yaw_deg", 0.0)))
+		var eaves := float(ranges[id]["eaves"])
+		var apex := eaves + half.y * tan(deg_to_rad(float(element.get("range_pitch_deg", 45.0))))
+		box_a.append(Vector4(centre.x, centre.y, half.x, half.y))
+		box_b.append(Vector4(cos(yaw), sin(yaw), eaves, apex))
+	while box_a.size() < 8:
+		box_a.append(Vector4.ZERO)
+		box_b.append(Vector4.ZERO)
+	_set_masonry_parameter("range_box_count", mini(ranges.size(), 8))
+	_set_masonry_parameter("range_box_a", box_a)
+	_set_masonry_parameter("range_box_b", box_b)
+	_set_masonry_parameter("range_render_cover", look.range_render_cover)
+	_set_masonry_parameter("range_render_color", look.range_render_color)
+
+
 ## Load a site's look profile; unknown ids fall back to the promontory look.
 func _load_site_look(site_id: String) -> SiteLook:
 	var path := SITE_LOOK_DIR + site_id + ".tres"
@@ -2417,6 +2458,7 @@ func _apply_scene(
 	if scene_elements is Array:
 		element_array = scene_elements
 	_apply_brick_towers(element_array)
+	_apply_range_render(element_array)
 	var terrain_mesh: Variant = data.get("terrain")
 	if _environment_props != null:
 		# Hand in the leaf-cluster / pine-bough textures before rebuilding so the
