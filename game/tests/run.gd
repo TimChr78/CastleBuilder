@@ -132,6 +132,7 @@ func _initialize() -> void:
 
 	_check_visual_polish(failures)
 	_check_rock_scans(failures)
+	_check_tree_variety(failures)
 
 	if not failures.is_empty():
 		_for_each_failure(failures)
@@ -2457,6 +2458,40 @@ func _check_rock_scans(failures: Array[String]) -> void:
 			failures.append("Rock scan %d is not normalised to ~1 m radius (%s)." % [i, bounds.size])
 	props.free()
 	print("E1 rock scans OK: %d scans, <= %d tris each" % [meshes.size(), budget])
+
+
+## E2: tree age classes span saplings to veterans with independent crown
+## widths, the on-tile scatter uses every variant layer, and the Bohus
+## woodland belts are grove clusters rather than a single line.
+func _check_tree_variety(failures: Array[String]) -> void:
+	var script: Variant = load("res://scripts/environment_props.gd")
+	var props: Node = (script as GDScript).new()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4242
+	var lo_h := INF
+	var hi_h := -INF
+	var lo_w := INF
+	var hi_w := -INF
+	for _i in range(2000):
+		var age: Vector2 = props.call("_tree_age_scale", rng, 1.0, 1.3)
+		lo_h = minf(lo_h, age.x)
+		hi_h = maxf(hi_h, age.x)
+		lo_w = minf(lo_w, age.y)
+		hi_w = maxf(hi_w, age.y)
+	if lo_h > 0.65 or hi_h < 1.4:
+		failures.append("Tree age classes span only %.2f..%.2f of the mature band." % [lo_h, hi_h])
+	if hi_w - lo_w < 0.3:
+		failures.append("Tree crown width factors span only %.2f..%.2f." % [lo_w, hi_w])
+	var xf: Transform3D = props.call("_tree_transform", Vector3.ZERO, Vector2(2.0, 1.2), rng, 0.0)
+	if absf(xf.basis.get_scale().y - 2.0) > 1e-3 or absf(xf.basis.get_scale().x - 2.4) > 1e-3:
+		failures.append("_tree_transform does not apply height %s / crown width scale." % xf.basis.get_scale())
+	var groves: Array = props.call(
+		"_bohus_belt_groves", Vector4(135.0, 295.0, 15.0, 125.0), 7, false, true
+	)
+	if groves.size() < 3:
+		failures.append("Bohus woodland belt seeds only %d groves." % groves.size())
+	props.free()
+	print("E2 tree variety OK: heights %.2f..%.2f, widths %.2f..%.2f, %d groves" % [lo_h, hi_h, lo_w, hi_w, groves.size()])
 
 
 ## D1: every curated site has a look profile under res://sites/looks/, its

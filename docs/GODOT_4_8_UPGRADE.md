@@ -88,7 +88,7 @@ Each step follows the look-dev rule: capture locked shots before and after, chan
 
 ### Phase E: assets
 - **E1** Boulders: add 3–4 more CC0 rock scans (Poly Haven), wider scale distribution, clustered (Poisson + cluster) placement instead of uniform scatter, fewer bright sprigs. **Done 2026-12-25** (see log).
-- **E2** Trees: more silhouette variety (age/scale classes), break row alignment, and cheaper far LOD/impostor cards for horizon belts.
+- **E2** Trees: more silhouette variety (age/scale classes), break row alignment, and cheaper far LOD/impostor cards for horizon belts. **Done 2026-12-25** for variety and row alignment; impostor cards measured and deferred (see log).
 - **E3** Fix the dark inner-roof slots; desaturate and break up the ivy.
 - **E4** Normalise texel density (all wall sets at 2k, or all at 1k plus detail normals).
 
@@ -275,3 +275,13 @@ C4 has reached diminishing returns. The remaining per-material costs at High are
 - **Export size:** the exported PCK grows from 75 to 99.7 MB, mostly the imported full-resolution scan meshes (the runtime decimation happens after load). Importing pre-decimated meshes would recover most of it.
 - **Also fixed:** the licence manifest still listed `masonry.gdshader`, deleted in D2. It now points at `masonry_simple.gdshaderinc`.
 
+
+### 2026-12-25: E2 trees
+
+- **Age classes:** `_tree_age_scale()` replaces the narrow uniform scale draws (pine 0.94–1.32, and so on) with 14% saplings, 26% young trees, 46% mature and 14% veterans, relative to each species' old band. It also returns a crown-width factor (0.80–1.22, narrow for saplings, broad for veterans) that `_tree_transform()` applies across the crown in the tree's own frame, so one authored GLB reads as several trees. Pines, birches, broadleaf (on every site) and the Bohus woodland belts use it. The average tree is about 10% shorter, so stands now have an understorey and a broken canopy line instead of one even height.
+- **Variant pick:** `_put_tree()` picks a random variant layer and falls through when one is full. The old `placed % 3` pick cycled the three silhouettes in placement order.
+- **Rows:** the Bohus woodland belts (`_place_bohus_woodland`) sampled one lerp line plus a sine wave with a narrow lateral spread, which drew the far banks and the east valley as thin ribbons of crowns along a contour. Each belt now seeds grove centres along its axis (`_bohus_belt_groves()`, seeded by belt alone, so pines and broadleaf share the same stands), and trees gather around them, with 16% stragglers across the belt so the glades between groves are not empty holes. In 03_overview the east-valley snake is now separate stands, and the 04_river far bank is clumps instead of a picket line.
+- **Cost:** neutral. At 2560x1364 High overview, the on-tile tree layers cost 0.76 ms (0.78 before) and the horizon belts 0.22 ms (0.22).
+- **Impostor cards deferred:** the horizon belts are already the cheap procedural crowns, don't cast shadows, and cost 0.22 ms in total for ~2,300 trees. Baked impostor cards would save at most ~0.15 ms, which is not worth an atlas-bake pipeline now. Revisit if the horizon tree count grows or the belt shows up above 0.5 ms.
+- **Not changed:** the number of authored silhouettes (3 per species). More GLB variants from `generate_trees.py` would add one layer × cell set of draw calls each. Captures on the Headland, lake island and promontory show the mixed heights with no regressions.
+- **Test:** `_check_tree_variety` checks the age span and width spread, the transform's height and width scale, and that a belt seeds several groves. A planted uniform-scale fault fails it.

@@ -808,20 +808,13 @@ func _scatter_pines(
 		_tree_ground.append(spot)
 		# Calibrated against the old procedural pines so the real branching
 		# silhouettes tower over the meadow without dwarfing the castle.
-		var scale := PINE_MODEL_SCALE * rng.randf_range(0.94, 1.32)
+		var age := _tree_age_scale(rng, 0.94, 1.32)
 		# Phase 44B: coastal woodland groves mix saplings and tall sentinels.
 		if site_id == "coastal_headland":
-			scale = PINE_MODEL_SCALE * rng.randf_range(0.86, 1.16)
-		var variant := placed % layers.size()
-		var variant_mm := layers[variant].multimesh
-		var slot := counters[variant]
-		if slot >= variant_mm.instance_count:
+			age = _tree_age_scale(rng, 0.86, 1.16)
+		age.x *= PINE_MODEL_SCALE
+		if not _put_tree(layers, counters, spot, age, rng, 0.045):
 			continue
-		_record_canopy(spot, scale)
-		variant_mm.set_instance_transform(
-			slot, _transform_at(spot, scale, rng, 0.045)
-		)
-		counters[variant] = slot + 1
 		placed += 1
 	_finish_tree_layers(layers, counters)
 	_counts["pines"] = placed
@@ -882,19 +875,12 @@ func _scatter_birches(
 			continue
 		_tree_spots.append(Vector2(spot.x, spot.z))
 		_tree_ground.append(spot)
-		var scale := BIRCH_MODEL_SCALE * rng.randf_range(0.86, 1.32)
+		var age := _tree_age_scale(rng, 0.86, 1.32)
 		if site_id == "coastal_headland":
-			scale = BIRCH_MODEL_SCALE * rng.randf_range(0.80, 1.15)
-		var variant := placed % layers.size()
-		var variant_mm := layers[variant].multimesh
-		var slot := counters[variant]
-		if slot >= variant_mm.instance_count:
+			age = _tree_age_scale(rng, 0.80, 1.15)
+		age.x *= BIRCH_MODEL_SCALE
+		if not _put_tree(layers, counters, spot, age, rng, 0.06):
 			continue
-		_record_canopy(spot, scale)
-		variant_mm.set_instance_transform(
-			slot, _transform_at(spot, scale, rng, 0.06)
-		)
-		counters[variant] = slot + 1
 		placed += 1
 	_finish_tree_layers(layers, counters)
 	_counts["birches"] = placed
@@ -960,24 +946,14 @@ func _scatter_broadleaf(
 			continue
 		_tree_spots.append(Vector2(spot.x, spot.z))
 		_tree_ground.append(spot)
-		var scale := BROADLEAF_MODEL_SCALE * rng.randf_range(0.86, 1.45)
+		var age := _tree_age_scale(rng, 0.86, 1.45)
 		# Coastal shrubs and windswept broadleaf stay low and gnarled.
 		if site_id == "coastal_headland":
-			scale = (
-				BROADLEAF_MODEL_SCALE
-				* rng.randf_range(0.80, 1.15)
-				* rng.randf_range(0.62, 0.92)
-			)
-		var variant := placed % layers.size()
-		var variant_mm := layers[variant].multimesh
-		var slot := counters[variant]
-		if slot >= variant_mm.instance_count:
+			age = _tree_age_scale(rng, 0.80, 1.15)
+			age.x *= rng.randf_range(0.62, 0.92)
+		age.x *= BROADLEAF_MODEL_SCALE
+		if not _put_tree(layers, counters, spot, age, rng, 0.07):
 			continue
-		_record_canopy(spot, scale)
-		variant_mm.set_instance_transform(
-			slot, _transform_at(spot, scale, rng, 0.07)
-		)
-		counters[variant] = slot + 1
 		placed += 1
 	_finish_tree_layers(layers, counters)
 	_counts["broadleaf"] = placed
@@ -2978,6 +2954,55 @@ func _edge_feather_accept(spot: Vector3, rng: RandomNumberGenerator) -> bool:
 	var noise := coarse * 0.68 + fine * 0.32
 	var accept := lerpf(0.06, 1.0, smoothstep(0.0, 1.0, edge_t))
 	return rng.randf() < accept * (0.35 + 1.05 * noise)
+
+
+## E2: tree age classes. Uniform scale draws in a narrow band made every
+## stand one even height of identical crowns. Returns Vector2(height scale,
+## crown width factor) relative to the species' mature band [lo, hi]:
+## 14% saplings, 26% young trees, 46% mature, 14% broad veterans. The width
+## factor stretches the crown sideways independently of the height, so one
+## authored silhouette reads as several trees.
+func _tree_age_scale(rng: RandomNumberGenerator, lo: float, hi: float) -> Vector2:
+	var roll := rng.randf()
+	if roll < 0.14:
+		return Vector2(lo * rng.randf_range(0.56, 0.76), rng.randf_range(0.80, 0.98))
+	if roll < 0.40:
+		return Vector2(lo * rng.randf_range(0.78, 1.0), rng.randf_range(0.86, 1.06))
+	if roll < 0.86:
+		return Vector2(rng.randf_range(lo, hi), rng.randf_range(0.90, 1.12))
+	return Vector2(hi * rng.randf_range(1.0, 1.16), rng.randf_range(1.04, 1.22))
+
+
+## Yaw, small lean, then a crown-widening scale in the tree's own frame.
+func _tree_transform(
+	position: Vector3, age: Vector2, rng: RandomNumberGenerator, tilt: float
+) -> Transform3D:
+	var basis := Basis(Vector3.UP, rng.randf_range(0.0, TAU))
+	if tilt > 0.0:
+		var axis := Vector3(rng.randf_range(-1.0, 1.0), 0.0, rng.randf_range(-1.0, 1.0))
+		if axis.length_squared() > 1e-4:
+			basis = basis * Basis(axis.normalized(), rng.randf_range(-tilt, tilt))
+	var width := age.x * age.y
+	return Transform3D(basis * Basis.from_scale(Vector3(width, age.x, width)), position)
+
+
+## Place one on-tile tree in a random variant layer (falling through to the
+## next when full) and record its canopy for the grounding mask. A modulo
+## pick cycled the variants in placement order, so neighbours repeated.
+func _put_tree(
+	layers: Array[MultiMeshInstance3D], counters: PackedInt32Array, spot: Vector3,
+	age: Vector2, rng: RandomNumberGenerator, tilt: float
+) -> bool:
+	var start := rng.randi_range(0, layers.size() - 1)
+	for step in range(layers.size()):
+		var i := (start + step) % layers.size()
+		var mm := layers[i].multimesh
+		if counters[i] < mm.instance_count:
+			_record_canopy(spot, age.x * sqrt(age.y))
+			mm.set_instance_transform(counters[i], _tree_transform(spot, age, rng, tilt))
+			counters[i] += 1
+			return true
+	return false
 
 
 func _transform_at(
@@ -5658,27 +5683,46 @@ func _place_bohus_woodland(
 		var west := index == 4 or index == 5
 		var east := index >= 6
 		var target_per_belt := east_target if east else (west_target if west else bank_target)
+		# E2: groves instead of one wavy line. Sampling a single lerp line with a
+		# sine wave and a narrow lateral spread drew the far banks as ruler rows
+		# of crowns. Each belt now seeds its own grove centres (shared by both
+		# species via a belt-only seed, so pines and broadleaf mix in the same
+		# stands) and trees gather around them; a few stragglers keep the
+		# glades between groves from reading as empty holes.
+		var groves := _bohus_belt_groves(belt, index, west, east)
+		var weight_total := 0.0
+		for g in groves:
+			weight_total += g.z * g.z
 		var belt_count := 0
 		for _attempt in range(target_per_belt * 12):
 			if belt_count >= target_per_belt:
 				break
-			var t := rng.randf()
-			var x := lerpf(belt.x, belt.y, t)
-			var wave := sin(x * 0.037 + float(index) * 1.7) * 14.0 + cos(x * 0.091) * 6.0
-			var z := lerpf(belt.z, belt.w, t) + wave
-			var half_width := lerpf(14.0, 34.0, sin(t * PI)) + sin(x * 0.08 + float(index)) * 9.0
-			if west:
-				half_width = lerpf(28.0, 52.0, sin(t * PI))
-			elif east:
-				half_width = lerpf(10.0, 24.0, sin(t * PI))
-			# Gaussian-like radial spread breaks up hard rectangular belt edges
-			# into organic wooded groves from overhead.
-			var spread := (rng.randf_range(-1.0, 1.0) + rng.randf_range(-1.0, 1.0)) * 0.65
-			var point := Vector2(x + rng.randf_range(-6.0, 6.0), z + spread * half_width)
+			var point: Vector2
+			if rng.randf() < 0.16:
+				var t := rng.randf()
+				var half := lerpf(16.0, 40.0, sin(t * PI))
+				var axis := Vector2(belt.y - belt.x, belt.w - belt.z).normalized()
+				point = (
+					Vector2(lerpf(belt.x, belt.y, t), lerpf(belt.z, belt.w, t))
+					+ Vector2(-axis.y, axis.x) * rng.randf_range(-half, half)
+				)
+			else:
+				var pick := rng.randf() * weight_total
+				var grove: Vector3 = groves[groves.size() - 1]
+				for g in groves:
+					pick -= g.z * g.z
+					if pick <= 0.0:
+						grove = g
+						break
+				# Sum of two uniforms: dense heart, feathered edge.
+				var r := (rng.randf() + rng.randf()) * 0.5 * grove.z * 1.25
+				var a := rng.randf_range(0.0, TAU)
+				point = Vector2(grove.x + cos(a) * r, grove.y + sin(a) * r * 0.8)
 			var height := _sample_horizon_surface(point, centre, rows)
 			if height < water_level + 4.0:
 				continue
-			var tree_scale := rng.randf_range(1.05, 1.85) if east else rng.randf_range(0.85, 1.60)
+			var age := _tree_age_scale(rng, 1.05, 1.70) if east else _tree_age_scale(rng, 0.90, 1.50)
+			var tree_scale := age.x
 			# Seat distant horizon canopies low into the hillside undergrowth so
 			# tall bare lower trunks never form an orange picket-fence row along
 			# the riverbanks (especially the right bank of 04_river).
@@ -5687,7 +5731,7 @@ func _place_bohus_woodland(
 			var spot := Vector3(point.x, height - sink, point.y)
 			if Rect2(GROUNDING_MASK_ORIGIN, Vector2.ONE * GROUNDING_MASK_SPAN).has_point(point):
 				_record_canopy(spot, tree_scale)
-			mm.set_instance_transform(placed, _transform_at(spot, tree_scale, rng, 0.045))
+			mm.set_instance_transform(placed, _tree_transform(spot, age, rng, 0.045))
 			var tint := rng.randf_range(0.80, 1.06)
 			if is_pine:
 				# Deep Nordic spruce-conifer greens with subtle cool-shadow variety.
@@ -5701,6 +5745,29 @@ func _place_bohus_woodland(
 			belt_count += 1
 	mm.visible_instance_count = placed
 	_counts[String(layer.name)] = placed
+
+
+## E2: grove centres (x, z, radius) along one Bohus woodland belt. Seeded by
+## the belt alone so the pine and broadleaf passes share the same stands.
+func _bohus_belt_groves(belt: Vector4, index: int, west: bool, east: bool) -> Array[Vector3]:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _site_seed("bohus_bagaholmen") + 977 + index * 131
+	var start := Vector2(belt.x, belt.z)
+	var stop := Vector2(belt.y, belt.w)
+	var axis := (stop - start).normalized()
+	var side := Vector2(-axis.y, axis.x)
+	var length := start.distance_to(stop)
+	var count := maxi(3, int(length / (34.0 if east else 28.0)))
+	var reach := 26.0 if west else (12.0 if east else 20.0)
+	var groves: Array[Vector3] = []
+	for g in range(count):
+		var t := (float(g) + rng.randf_range(0.1, 0.9)) / float(count)
+		var along := start.lerp(stop, t)
+		var offset := rng.randf_range(-1.0, 1.0) * reach
+		var radius := rng.randf_range(10.0, 22.0) if east else rng.randf_range(12.0, 30.0)
+		var heart := along + side * offset
+		groves.append(Vector3(heart.x, heart.y, radius))
+	return groves
 
 
 func _horizon_inner_radius(site_id: String) -> float:
