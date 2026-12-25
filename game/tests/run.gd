@@ -138,6 +138,41 @@ func _initialize() -> void:
 		return
 
 	print("M0b feel scripts OK")
+	# Some UI contracts only hold inside a live scene tree (Range only emits
+	# value_changed there), so they run after the first frame.
+	_check_in_tree.call_deferred()
+
+
+## Checks that need nodes inside the running scene tree.
+func _check_in_tree() -> void:
+	await process_frame
+	var failures: Array[String] = []
+	var hud_script: Variant = load("res://scripts/debug_hud.gd")
+	if hud_script is GDScript:
+		var hud: Node = (hud_script as GDScript).new()
+		root.add_child(hud)
+		await process_frame
+		# Re-ranging the cut slider must not echo a re-snapped value back to
+		# main.gd: changing min_value snapped 6.0 to 5.98 and overrode the
+		# Bohus default cut, which then sliced off the whole castle.
+		if hud.get("_cutaway_slider") == null:
+			failures.append("DebugHud built no cutaway slider.")
+		else:
+			var echoed: Array = []
+			hud.connect("cutaway_position_changed", func(v): echoed.append(v))
+			hud.call("set_cutaway_range", -2.0, 24.0, 6.0)
+			echoed.clear()
+			hud.call("set_cutaway_range", -7.57, 45.0, 18.73)
+			if not echoed.is_empty():
+				failures.append("DebugHud.set_cutaway_range() emitted cutaway_position_changed(%s)." % str(echoed))
+			if absf(float(hud.call("get_cutaway_position")) - 18.73) > 0.06:
+				failures.append("DebugHud.set_cutaway_range() did not keep the requested cut height (got %s)." % str(hud.call("get_cutaway_position")))
+		hud.queue_free()
+	if not failures.is_empty():
+		_for_each_failure(failures)
+		quit(1)
+		return
+	print("In-tree UI checks OK: cutaway slider re-range")
 	quit(0)
 
 
@@ -1363,28 +1398,64 @@ func _check_bohus(bridge: Object, failures: Array[String]) -> void:
 
 func _check_m4(failures: Array[String]) -> void:
 	# --- Early-Z shader split -----------------------------------------
-	var masonry_source := _read_text("res://shaders/masonry.gdshader", failures)
+	# Both passes share masonry_simple.gdshaderinc; only the wrappers differ.
+	var masonry_source := _read_text("res://shaders/masonry_simple.gdshader", failures)
 	if not masonry_source.is_empty():
 		if masonry_source.find("cull_back") == -1:
-			failures.append("masonry.gdshader does not use cull_back for the hot path.")
-		if masonry_source.find("cull_disabled") != -1:
-			failures.append("masonry.gdshader still declares cull_disabled.")
-		if masonry_source.find("discard") != -1:
-			failures.append("masonry.gdshader still discards fragments in the hot path.")
+			failures.append("masonry_simple.gdshader does not use cull_back for the hot path.")
+		if masonry_source.find("cull_disabled") != -1 or masonry_source.find("MASONRY_CUTAWAY") != -1:
+			failures.append("masonry_simple.gdshader enables cutaway behaviour in the hot path.")
+		if masonry_source.find("masonry_simple.gdshaderinc") == -1:
+			failures.append("masonry_simple.gdshader does not include the shared masonry body.")
 
 	var cutaway_source := _read_text("res://shaders/masonry_cutaway.gdshader", failures)
 	if not cutaway_source.is_empty():
 		if cutaway_source.find("cull_disabled") == -1:
 			failures.append("masonry_cutaway.gdshader does not use cull_disabled.")
-		if cutaway_source.find("cutaway_mode") == -1:
-			failures.append("masonry_cutaway.gdshader has no cutaway_mode uniform.")
-		if cutaway_source.find("discard") == -1:
-			failures.append("masonry_cutaway.gdshader never clips the active plane.")
-		for token in ["winter_frost", "build_front", "material_palette"]:
-			if cutaway_source.find(token) == -1:
-				failures.append(
-					"masonry_cutaway.gdshader is missing shared token \"%s\"." % token
-				)
+		if cutaway_source.find("#define MASONRY_CUTAWAY") == -1 \
+				or cutaway_source.find("masonry_simple.gdshaderinc") == -1:
+			failures.append("masonry_cutaway.gdshader is not the shared body with MASONRY_CUTAWAY.")
+
+	var include_source := _read_text("res://shaders/masonry_simple.gdshaderinc", failures)
+	if not include_source.is_empty():
+		# Every discard statement must sit inside an open #ifdef MASONRY_CUTAWAY.
+		var in_cutaway := false
+		var discards := 0
+		for line in include_source.split("\n"):
+			var t := line.strip_edges()
+			if t.begins_with("#ifdef MASONRY_CUTAWAY"):
+				in_cutaway = true
+			elif t.begins_with("#endif"):
+				in_cutaway = false
+			elif t.begins_with("discard;"):
+				discards += 1
+				if not in_cutaway:
+					failures.append("masonry include discards outside #ifdef MASONRY_CUTAWAY (breaks early-Z).")
+		if discards == 0:
+			failures.append("masonry include never clips the cutaway plane.")
+		for token in ["cutaway_mode", "cutaway_pos", "build_front", "snow_cover"]:
+			if include_source.find(token) == -1:
+				failures.append("masonry include is missing \"%s\"." % token)
+	var masonry_shader: Variant = load("res://shaders/masonry_simple.gdshader")
+	var cutaway_shader: Variant = load("res://shaders/masonry_cutaway.gdshader")
+	if masonry_shader is Shader and cutaway_shader is Shader:
+		var hot_names := (masonry_shader as Shader).get_shader_uniform_list().map(func(u): return u["name"])
+		var cut_names := (cutaway_shader as Shader).get_shader_uniform_list().map(func(u): return u["name"])
+		if hot_names.is_empty() or cut_names.is_empty():
+			failures.append("masonry_simple/masonry_cutaway failed to compile (no uniforms).")
+		for uniform_name in hot_names:
+			if not cut_names.has(uniform_name):
+				failures.append("masonry_cutaway lacks hot-path uniform %s." % uniform_name)
+		if not cut_names.has("cutaway_mode") or hot_names.has("cutaway_mode"):
+			failures.append("cutaway_mode must exist only in the cutaway pass.")
+		# The dollhouse material starts as a copy of the live masonry material.
+		var hot_mat := ShaderMaterial.new()
+		hot_mat.shader = masonry_shader
+		hot_mat.set_shader_parameter("tile_scale", 0.31)
+		var cut_mat := hot_mat.duplicate() as ShaderMaterial
+		cut_mat.shader = cutaway_shader
+		if not is_equal_approx(float(cut_mat.get_shader_parameter("tile_scale")), 0.31):
+			failures.append("Swapping the duplicated masonry material to the cutaway shader drops its parameters.")
 
 	var hud_script: Variant = load("res://scripts/debug_hud.gd")
 	if hud_script is GDScript:
@@ -1983,23 +2054,17 @@ func _check_visual_polish(failures: Array[String]) -> void:
 			"anisotropic_filtering_level is %d, expected 4 (16x AF)." % af
 		)
 
-	# LOD0 must band-limit its procedural detail with screen-space derivatives
-	# and carry the weathering terms.
-	var shader_file := FileAccess.open("res://shaders/masonry.gdshader", FileAccess.READ)
+	# The castle masonry body must band-limit its texture detail with distance
+	# and screen-space derivatives and carry the weathering terms.
+	var shader_file := FileAccess.open("res://shaders/masonry_simple.gdshaderinc", FileAccess.READ)
 	if shader_file == null:
-		failures.append("masonry.gdshader could not be opened for inspection.")
+		failures.append("masonry_simple.gdshaderinc could not be opened for inspection.")
 	else:
 		var source := shader_file.get_as_text()
 		shader_file.close()
-		for token in [
-			"dFdx(uv.x)",
-			"grain_visible",
-			"weathered_stone(",
-			"fresh_lift",
-			"wet_base_y",
-		]:
+		for token in ["dFdx(", "detail_fade", "parallax_depth", "snow_cover", "macro_variation"]:
 			if source.find(token) == -1:
-				failures.append("masonry.gdshader is missing \"%s\"." % token)
+				failures.append("masonry_simple.gdshaderinc is missing \"%s\"." % token)
 
 	# HUD speed / time-lapse / mute contract.
 	var hud_script: Variant = load("res://scripts/debug_hud.gd")

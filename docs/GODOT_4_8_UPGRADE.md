@@ -83,7 +83,7 @@ Each step follows the look-dev rule: capture locked shots before and after, chan
 
 ### Phase D: code health (incremental)
 - **D1** Move per-site look parameters out of `main.gd`/`environment_props.gd`/`castle_life.gd` branches into data (a per-site look profile next to `sites/`).
-- **D2** Shared `.gdshaderinc` for masonry and masonry_cutaway.
+- **D2** Shared `.gdshaderinc` for masonry and masonry_cutaway. **Done 2026-12-25** (see log).
 - **D3** Linux/Windows `export_presets.cfg` plus a CI-able export smoke test that loads every asset through `ResourceLoader`.
 
 ### Phase E: assets
@@ -234,3 +234,15 @@ No StandardMaterial3D object group is above the noise floor; the largest, window
   - skipping fbm for fields faded to their mean: −0.04 ms. The overview's horizon pixels are rarely fully faded.
 
 C4 has reached diminishing returns. The remaining per-material costs at High are each under about 1 ms, and the frame is dominated by fixed effect costs.
+
+### 2026-12-25: D2 shared masonry body; dollhouse cutaway fixes
+
+- **Audit finding:** `masonry.gdshader` (2,205 lines) was no longer rendered. Castle walls have used `masonry_simple.gdshader` since an earlier step, and `MASONRY_SHADER` was preloaded but unused. The dollhouse cutaway still swapped walls to `masonry_cutaway.gdshader`, a drifted copy of the dead shader using default parameters, so slicing the castle changed its look (warm brown walls instead of grey granite).
+- **Shared body:** the castle shading now lives in `shaders/masonry_simple.gdshaderinc`.
+  - `masonry_simple.gdshader` is `cull_back` plus the include: the hot path, with no discard, so early-Z holds.
+  - `masonry_cutaway.gdshader` is `cull_disabled` plus `#define MASONRY_CUTAWAY` plus the include. The define adds the clip plane and the rubble-core tint on cut and back faces.
+  - The cutaway material is a duplicate of the live masonry material, so it carries every parameter.
+  - `masonry.gdshader` is deleted.
+  - Tests check that every `discard` sits inside the define, that both passes expose the hot-path uniforms, and that duplicated parameters survive the shader swap.
+- **Cut-height bug** (pre-existing): on Bohus the horizontal cut landed at 5.98 m, below the whole castle (wall foot at 13.2 m), so the dollhouse showed an empty plateau. Cause: `debug_hud.set_cutaway_range()` assigned `min_value`, and Godot re-snapped the slider value to the step grid and emitted `value_changed`, which overrode main's 18.7 m default. The HUD now blocks signals while re-ranging. The test suite gained a deferred in-tree phase for this check, because Range only emits inside a live tree; the test fails without the fix.
+- The normal view is unchanged (mean difference under 1/255).

@@ -13,7 +13,6 @@ extends Node3D
 ## M0b adds the construction theater (climbing scaffolding + rising dust), the
 ## procedural generator audio and the interactive design-tool overlay.
 
-const MASONRY_SHADER := preload("res://shaders/masonry.gdshader")
 const MASONRY_CUTAWAY_SHADER := preload("res://shaders/masonry_cutaway.gdshader")
 const TERRAIN_SHADER := preload("res://shaders/terrain.gdshader")
 const WATER_SHADER := preload("res://shaders/water.gdshader")
@@ -336,15 +335,15 @@ func _make_standard_masonry_material() -> ShaderMaterial:
 
 
 func _make_materials() -> void:
-	# Step 2 (Remove before you add): replace the 2,225-line masonry.gdshader
-	# with a clean StandardMaterial3D driven by a scanned CC0 PBR stone set.
+	# Castle walls: the lean CC0 PBR masonry_simple shader.
 	_masonry_material = _make_standard_masonry_material()
 
-	# Dollhouse pass: identical shading, but with back-face culling disabled so
-	# sliced walls show their interior. Only assigned while a cut is active.
-	_cutaway_material = ShaderMaterial.new()
+	# Dollhouse pass: the same shader body (masonry_simple.gdshaderinc) with
+	# back-face culling disabled so sliced walls show their interior, and the
+	# same parameters, so slicing never changes the castle's look. Only
+	# assigned while a cut is active; _set_masonry_parameter keeps both in sync.
+	_cutaway_material = (_masonry_material as ShaderMaterial).duplicate() as ShaderMaterial
 	_cutaway_material.shader = MASONRY_CUTAWAY_SHADER
-	_cutaway_material.set_shader_parameter("build_front", 1.0)
 
 	_terrain_material = ShaderMaterial.new()
 	_terrain_material.shader = TERRAIN_SHADER

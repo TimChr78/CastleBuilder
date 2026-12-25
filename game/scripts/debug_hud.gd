@@ -1074,9 +1074,14 @@ func set_cutaway_mode(mode: int) -> void:
 func set_cutaway_range(min_value: float, max_value: float, value: float) -> void:
 	if _cutaway_slider == null:
 		return
+	# Changing min/max re-snaps the current value to the step grid and emits
+	# value_changed, which would push a stale cut height back into main.gd
+	# (Bohus cut at 5.98 m, below the whole castle). Block signals meanwhile.
+	_cutaway_slider.set_block_signals(true)
 	_cutaway_slider.min_value = min_value
 	_cutaway_slider.max_value = max_value
 	_cutaway_slider.set_value_no_signal(clampf(value, min_value, max_value))
+	_cutaway_slider.set_block_signals(false)
 	if _cutaway_value_label != null:
 		_cutaway_value_label.text = _format_cutaway_value()
 
