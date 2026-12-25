@@ -28,6 +28,10 @@ ALPHA_CARDS = {
     "grass_tuft_card.png": 0.36,
 }
 GRAYSCALE_STEMS = ("roughness", "ao", "height", "_arm_")
+# Imported-size caps (process/size_limit, longest side in px); sources stay
+# at full resolution. The rock scans' ARM maps feed only ambient occlusion
+# (environment_props.ROCK_SCAN_ROUGHNESS), which holds up at half size.
+SIZE_LIMITS = (("models/rocks_cc0/", "_arm_", 512),)
 
 
 def role(path: pathlib.Path) -> str:
@@ -52,7 +56,12 @@ def params_for(path: pathlib.Path) -> dict:
         "mipmaps/generate": "true",
         "mipmaps/preserve_alpha_test_coverage": "false",
         "detect_3d/compress_to": 0,
+        "process/size_limit": 0,
     }
+    rel = path.relative_to(ASSETS).as_posix()
+    for folder, stem, limit in SIZE_LIMITS:
+        if folder in rel and stem in path.name.lower():
+            p["process/size_limit"] = limit
     if r == "hdr":
         p.update({"compress/high_quality": "false", "mipmaps/generate": "false", "compress/hdr_compression": 1})
     elif r == "lut":

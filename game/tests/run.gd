@@ -2455,6 +2455,12 @@ func _check_rock_scans(failures: Array[String]) -> void:
 			failures.append("Rock scan %d has %d triangles, over the %d budget." % [i, tris, budget])
 		if not (materials[i] is StandardMaterial3D) or (materials[i] as StandardMaterial3D).albedo_texture == null:
 			failures.append("Rock scan %d lost its photogrammetry material." % i)
+		elif (materials[i] as StandardMaterial3D).roughness_texture != null \
+				or not (materials[i] as StandardMaterial3D).ao_enabled \
+				or (materials[i] as StandardMaterial3D).ao_texture == null:
+			# The scans' ARM roughness reads as wet foil (rock_07 averages
+			# 0.30); they take ROCK_SCAN_ROUGHNESS and use ARM only for AO.
+			failures.append("Rock scan %d must use constant roughness and ARM-red AO." % i)
 		var bounds := mesh.get_aabb()
 		if bounds.size.length() < 1.0 or bounds.size.length() > 3.5:
 			failures.append("Rock scan %d is not normalised to ~1 m radius (%s)." % [i, bounds.size])

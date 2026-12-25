@@ -255,6 +255,13 @@ C4 has reached diminishing returns. The remaining per-material costs at High are
 - **Export blocker fixed:** `environment_props.gd` parsed the tree, cliff and CC0 rock models at runtime with `GLTFDocument` from the source `.glb`/`.gltf`, behind a `FileAccess.file_exists("res://…")` guard. Exported PCKs contain only the imported scenes, so in a real build every tree, cliff and scanned boulder would have silently vanished. `_instantiate_model()` now loads the imported `PackedScene` through `ResourceLoader` and keeps the GLTFDocument parse only as the fresh-checkout fallback. Look-dev captures are unchanged: identical means, with per-pixel differences only from the animated grass.
 - **Not verified here:** full binary exports (`--export-release`), which need the 4.8 export templates. That includes whether the GDExtension library, referenced as `res://../core/target/release/libkeep_gd.so` outside the project folder, is copied next to the binary. (Fixed below: the library now lives in `res://bin/`.) Next step once templates are installed: export Linux release and run the binary headless for a few hundred frames.
 
+### 2026-12-25: Rock scan ARM maps at 512, matte roughness, AO from ARM
+
+- **Found while halving:** close-ups showed the scanned rocks with a silvery, crumpled-foil sheen. The material was correct (metallic 0, roughness × ARM green), but the source roughness was not. `rock_07`'s ARM green averages 0.30 (range 0.25–0.35) and `rock_09`'s 0.51: wet or polished captures. The Namaqualand and boulder_01 scans sit at 0.78–0.87. Forcing roughness to 0.85 alone removed the sheen, which confirmed the cause. `rock_09` also feeds the wall-base cobbles.
+- **Fix:** `build_cc0_rock_mesh()` now drops the ARM roughness and metallic bindings, uses `ROCK_SCAN_ROUGHNESS = 0.85` (dry lichened granite), and binds the ARM red channel as ambient occlusion (`ao_enabled`; it was off before, so the AO data was unused). The five bakes were regenerated. `_check_rock_scans` now fails if a scan material samples ARM roughness or loses its AO.
+- **Halved:** with ARM feeding only AO, `tools/apply_texture_import_presets.py` gained `SIZE_LIMITS`, which caps the rock scans' `_arm_` imports at 512 px through `process/size_limit`. The 1k source JPGs are unchanged, so the cap is one line to revert. Each imported ARM went from 1.4 MB to 0.35 MB BPTC. The PCK went from 103.0 to 98.0 MB.
+- **Verified:** close-ups of two Bohus boulder groups before, with roughness forced, and after: matte stone, crevice detail kept, and the rest of each frame unchanged. Tests pass; `export_smoke --full` passes on Linux natively and on Windows under Wine.
+
 ### 2026-12-25: Windows cross-compile of keep-gd
 
 - **Toolchain:** Arch's `rust` package ships no Windows standard library, so the Windows target comes from a user-local rustup: `~/.rustup`, toolchain 1.100.1 (the same compiler as the system Rust), `--profile minimal`, target `x86_64-pc-windows-gnu`. It was installed with `--no-modify-path`, so PATH and the system `rust` package are untouched. The linker is pacman's `mingw-w64-gcc`. `tools/versions.toml` now pins rust 1.100.1, which `build_core.py` reads for the toolchain.
@@ -351,7 +358,7 @@ C4 has reached diminishing returns. The remaining per-material costs at High are
   - Run from an isolated directory with `--main-pack`, the game has no glTF sources and loads all five rocks from the bakes (Bohus: 145 boulders and 762 shore rocks, as before).
   - Captures differ only in animated water, foliage and flags; the rock pixels are identical.
 - **Guard:** `_check_rock_scans` now requires each bake to exist, to reference ≥ 3 scan textures, and to match a fresh source build (triangle count and bounds). Changing `ROCK_SCAN_MAX_TRIS` without re-baking fails as "stale".
-- **Remaining size:** the scans' 15 × 1k BPTC textures (~21 MB with mips) are now the bulk of the rock cost. Halving the ARM (AO/roughness/metal) maps to 512 would save ~5 MB if needed.
+- **Remaining size:** the scans' 15 × 1k BPTC textures (~21 MB with mips) are now the bulk of the rock cost. Halving the ARM (AO/roughness/metal) maps to 512 would save ~5 MB if needed. (Done below, together with a roughness fix.)
 
 ### 2026-12-25: foliage cost is tree shadow casting, not overdraw
 

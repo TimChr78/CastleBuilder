@@ -189,6 +189,12 @@ const ROCK_SCAN_ALBEDO_FACTORS: Array[Vector3] = [
 	Vector3(0.456, 0.418, 0.332),
 ]
 const ROCK_SCAN_MAX_TRIS := 2000
+# Dry, lichened granite. The scans' ARM roughness channels are not usable as
+# shipped: rock_07 averages 0.30 and rock_09 0.51 (wet/polished captures), so
+# under a low sun they read as crumpled foil. The scans take this constant
+# instead, and the ARM map is used only for its red (ambient occlusion)
+# channel, imported at 512 px (tools/apply_texture_import_presets.py).
+const ROCK_SCAN_ROUGHNESS := 0.85
 
 # Imported Blender branching tree variants (real-world authored height). Each
 # species ships three deterministic silhouettes that are scattered evenly.
@@ -6729,8 +6735,15 @@ func build_cc0_rock_mesh(gltf_res_path: String) -> ArrayMesh:
 				# match the dark crag bedrock instead of reading as warm brown.
 				mat.albedo_color = Color(0.24, 0.28, 0.33, 1.0)
 				mat.vertex_color_use_as_albedo = false
-				mat.roughness = 1.0
+				var arm: Texture2D = mat.roughness_texture
+				mat.roughness_texture = null
+				mat.roughness = ROCK_SCAN_ROUGHNESS
+				mat.metallic_texture = null
 				mat.metallic = 0.0
+				if arm != null:
+					mat.ao_enabled = true
+					mat.ao_texture = arm
+					mat.ao_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
 				mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 				out_mesh.surface_set_material(0, mat)
 
