@@ -1,0 +1,59 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://scripts/site_look.gd" id="1_look"]
+
+[resource]
+script = ExtResource("1_look")
+resource_name = "coastal_headland"
+description = "Lush windswept coastal turf over weathered slate-grey sea cliffs and a deep Welsh maritime sapphire sea at -0.3 m (upper shelf +17.5 m, cliff foot -16.0 m). Low golden-hour key, a tight 95 m shadow cascade, light maritime fog pushed out over the 5 km sea, and a lifted cool ambient fill with softer SSAO so wall recesses and tree shade stay readable."
+grass_tint = Color(0.92, 1.04, 0.92, 1)
+rock_tint = Color(0.9, 0.95, 1.0, 1)
+grass_lush = Color(0.23, 0.36, 0.15, 1)
+grass_dry = Color(0.34, 0.37, 0.2, 1)
+bedrock_color = Color(0.38, 0.41, 0.39, 1)
+scree_color = Color(0.23, 0.25, 0.19, 1)
+grass_slope_limit = 0.54
+scree_slope = 0.7
+bedrock_slope = 0.8
+shore_height = -0.3
+wet_shore_band = 2.6
+water_level = -0.3
+water_shallow = Color(0.05, 0.17, 0.26, 1)
+water_deep = Color(0.02, 0.08, 0.16, 1)
+water_foam = Color(0.78, 0.84, 0.84, 1)
+wet_base_y = 8.5
+shadow_max_distance = 95.0
+shadow_blur = 0.65
+shadow_normal_bias = 0.85
+shadow_split_3 = 0.48
+sun_elevation_scale = 0.6
+sun_elevation_range = Vector2(15.0, 18.0)
+sun_energy_low = 1.85
+sun_energy_high = 2.05
+spring_sun_color = Color(1, 0.8, 0.54, 1)
+horizon_tint = Color(0.52, 0.64, 0.78, 1)
+horizon_tint_weight = 0.55
+fog_tint = Color(0.28, 0.4, 0.56, 1)
+fog_tint_weight = 0.62
+fog_tint_skip_hdr = true
+fog_depth_begin = 950.0
+fog_depth_end = 4800.0
+fog_density = 0.00035
+volumetric_fog_density = 0.00018
+seasonal_ambient = false
+ambient_color = Color(0.74, 0.77, 0.8, 1)
+ambient_energy_low = 0.78
+ambient_energy_high = 0.88
+ssao_intensity = 1.15
+ssao_light_affect = 0.22
+sdfgi_energy = 1.7
+tonemap_exposure_low = 0.92
+tonemap_exposure_high = 0.92
+season_overrides = {
+"summer": {
+"ambient_sky_contribution": 0.72
+},
+"autumn": {
+"ambient_sky_contribution": 0.7
+}
+}

@@ -579,6 +579,7 @@ func _check_m1(bridge: Object, failures: Array[String]) -> void:
 			for key in ["id", "name", "description"]:
 				if str((site as Dictionary).get(key, "")).is_empty():
 					failures.append("list_sites()[%d] is missing \"%s\"." % [index, key])
+		_check_site_looks(sites as Array, failures)
 
 	var lake_data := _require_ok(
 		bridge.call("load_site", "lake_island"), "load_site(lake_island)", failures
@@ -2425,6 +2426,57 @@ func _check_codex_panel_script(entries: Variant, failures: Array[String]) -> voi
 	if bool(panel.call("is_open")):
 		failures.append("CodexPanel.close() did not close the panel.")
 	(panel as Node).free()
+
+
+## D1: every curated site has a look profile under res://sites/looks/, its
+## season overrides only name real SiteLook properties, resolving a season never
+## mutates the shared base profile, and main.gd's look code reads the profiles
+## instead of branching on site ids.
+func _check_site_looks(sites: Array, failures: Array[String]) -> void:
+	var site_look_script: Variant = load("res://scripts/site_look.gd")
+	var site_ids: Array[String] = []
+	for site in sites:
+		if site is Dictionary:
+			site_ids.append(str((site as Dictionary).get("id", "")))
+	for site_id in site_ids:
+		var path := "res://sites/looks/%s.tres" % site_id
+		if not ResourceLoader.exists(path):
+			failures.append("Site %s has no look profile at %s." % [site_id, path])
+			continue
+		var look: Resource = load(path)
+		if look == null or look.get_script() != site_look_script:
+			failures.append("%s did not load as a SiteLook." % path)
+			continue
+		if str(look.get("description")).is_empty():
+			failures.append("%s has no description." % path)
+		var overrides: Dictionary = look.get("season_overrides")
+		for season in overrides:
+			if not season in ["summer", "autumn", "winter", "spring"]:
+				failures.append("%s overrides unknown season %s." % [path, season])
+				continue
+			for key in overrides[season]:
+				if not (key in look):
+					failures.append("%s %s override names unknown property %s." % [path, season, key])
+		var before := var_to_str(look.get("sun_elevation"))
+		var base_fog := var_to_str(look.get("fog_tint_weight"))
+		for season in ["summer", "autumn", "winter", "spring"]:
+			look.call("resolved", season)
+		if var_to_str(look.get("sun_elevation")) != before or var_to_str(look.get("fog_tint_weight")) != base_fog:
+			failures.append("%s: resolved() mutated the base profile." % path)
+	var bohus: Resource = load("res://sites/looks/bohus_bagaholmen.tres")
+	if bohus != null and not is_equal_approx(float(bohus.call("resolved", "winter").get("sun_elevation")), 12.0):
+		failures.append("bohus_bagaholmen winter look did not resolve its 12 degree sun.")
+	var source := _read_text("res://scripts/main.gd", failures)
+	for function_name in ["_apply_site_look", "_configure_water", "_apply_sun_time", "_ensure_valley_mist"]:
+		var start := source.find("\nfunc %s(" % function_name)
+		if start < 0:
+			failures.append("main.gd has no %s()." % function_name)
+			continue
+		var end := source.find("\nfunc ", start + 1)
+		var body := source.substr(start, end - start if end > 0 else -1)
+		for site_id in site_ids:
+			if body.contains("\"%s\"" % site_id):
+				failures.append("main.gd %s() branches on site id %s; use its look profile." % [function_name, site_id])
 
 
 func _check_m3_1_main_methods(failures: Array[String]) -> void:

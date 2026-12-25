@@ -1,0 +1,42 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://scripts/site_look.gd" id="1_look"]
+
+[resource]
+script = ExtResource("1_look")
+resource_name = "lake_island"
+description = "Lush damp island grass rising out of a blue-green lake at -1.6 m (island +4.2 m, lake basin -3.44 m). Summer gets a cool blue-green lake haze."
+grass_tint = Color(0.94, 1.12, 0.84, 1)
+rock_tint = Color(0.95, 0.99, 0.98, 1)
+grass_lush = Color(0.22, 0.36, 0.16, 1)
+grass_dry = Color(0.32, 0.38, 0.2, 1)
+bedrock_color = Color(0.42, 0.45, 0.43, 1)
+scree_color = Color(0.31, 0.28, 0.21, 1)
+grass_slope_limit = 0.34
+scree_slope = 0.48
+bedrock_slope = 0.7
+shore_height = -1.6
+wet_shore_band = 3.0
+lakebed_color = Color(0.22, 0.2, 0.13, 1)
+damp_lake_island = true
+water_level = -1.6
+water_shallow = Color(0.16, 0.44, 0.4, 1)
+water_deep = Color(0.05, 0.19, 0.22, 1)
+water_foam = Color(0.8, 0.84, 0.78, 1)
+sheltered_lake = true
+wet_base_y = 2.0
+season_overrides = {
+"summer": {
+"ambient_sky_contribution": 0.72,
+"fog_tint": Color(0.22, 0.34, 0.4, 1),
+"fog_tint_weight": 0.56,
+"fog_depth_begin": 430.0,
+"fog_depth_end": 1550.0
+},
+"autumn": {
+"ambient_sky_contribution": 0.7
+},
+"winter": {
+"volumetric_fog_density": 0.0012
+}
+}

@@ -1,0 +1,29 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://scripts/site_look.gd" id="1_look"]
+
+[resource]
+script = ExtResource("1_look")
+resource_name = "m0a_promontory"
+description = "Green upland meadow, warm pale limestone cliff and a dark wet river bank in the lower shelf. River at -6.0 m (plateau +10.5 m, river shelf bottom -12.7 m)."
+grass_tint = Color(1.02, 1.06, 0.94, 1)
+rock_tint = Color(1.2, 1.07, 0.88, 1)
+grass_lush = Color(0.24, 0.34, 0.16, 1)
+grass_dry = Color(0.35, 0.34, 0.19, 1)
+shore_height = -6.0
+wet_shore_band = 3.5
+water_level = -6.0
+water_shallow = Color(0.18, 0.34, 0.3, 1)
+water_deep = Color(0.06, 0.16, 0.15, 1)
+water_foam = Color(0.72, 0.76, 0.7, 1)
+season_overrides = {
+"summer": {
+"ambient_sky_contribution": 0.72
+},
+"autumn": {
+"ambient_sky_contribution": 0.7
+},
+"winter": {
+"volumetric_fog_density": 0.0012
+}
+}

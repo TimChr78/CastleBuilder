@@ -1,0 +1,54 @@
+[gd_resource type="Resource" format=3]
+
+[ext_resource type="Script" path="res://scripts/site_look.gd" id="1_look"]
+
+[resource]
+script = ExtResource("1_look")
+resource_name = "bohus_bagaholmen"
+description = "Bagaholmen: cool Nordic pine-meadow turf over grey-rose granite rising from the Göta älv / Nordre älv fork, one cohesive emerald-teal river, a true golden-hour west-southwest sun per season, and localized river-valley mist (winter steam)."
+rock_tint = Color(0.95, 0.96, 0.98, 1)
+grass_lush = Color(0.18, 0.3, 0.14, 1)
+grass_dry = Color(0.3, 0.32, 0.19, 1)
+bedrock_color = Color(0.34, 0.35, 0.36, 1)
+scree_color = Color(0.26, 0.28, 0.26, 1)
+scree_slope = 0.4
+bedrock_slope = 0.54
+shore_height = 0.0
+wet_shore_band = 2.8
+water_level = 0.0
+water_shallow = Color(0.05, 0.11, 0.12, 1)
+water_deep = Color(0.018, 0.042, 0.055, 1)
+water_foam = Color(0.68, 0.72, 0.72, 1)
+bohus_river = true
+wet_base_y = 19.5
+sun_elevation = 20.0
+winter_sun_elevation_range = Vector2(10.5, 12.0)
+sun_azimuth_fixed = true
+sun_azimuth = -72.0
+sun_energy_low = 3.85
+sun_energy_high = 3.85
+spring_sun_color = Color(1, 0.8, 0.54, 1)
+fog_depth_begin = 260.0
+fog_depth_end = 1350.0
+valley_mist = true
+ambient_energy_low = 0.17
+ambient_energy_high = 0.17
+sdfgi_energy = 1.08
+season_overrides = {
+"summer": {
+"ambient_sky_contribution": 0.48,
+"fog_tint": Color(0.76, 0.84, 0.92, 1),
+"fog_tint_weight": 0.35
+},
+"autumn": {
+"sun_elevation": 16.0,
+"ambient_sky_contribution": 0.52
+},
+"winter": {
+"sun_elevation": 12.0,
+"volumetric_fog_density": 0.0012
+},
+"spring": {
+"sun_elevation": 19.0
+}
+}
