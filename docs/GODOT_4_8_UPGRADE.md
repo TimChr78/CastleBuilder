@@ -225,3 +225,12 @@ Corrected table (overview, 2560x1364, High, noise floor 0.02 ms):
 | masonry_simple | −0.62 (culling it exposes terrain) |
 
 No StandardMaterial3D object group is above the noise floor; the largest, window mullions, is 0.07 ms. **No StandardMaterial3D work is warranted.** At High, materials total about 3.7 ms of the 14.6 ms frame. The rest is fixed cost (shadows, SSIL, contact shadows, volumetric fog, post) that scales with render resolution.
+
+### 2026-12-25: shader_ab bias fix; horizon_terrain left as is
+
+- **shader_ab bias:** timing a material's original Shader resource against fresh `Shader.new()` objects showed a constant ~0.1 ms bias for byte-identical code; the shipped slot looked slower. A is now rebuilt from the shipped file like the variants, and an identical copy now reads −0.01 ms. Earlier small shader_ab deltas were about 0.1 ms optimistic. Corrected: water analytic normals −0.17 ms overview / −0.38 ms river; foliage analytic bump −1.4 ms; terrain `tri_noise` skip −0.8 ms. The quality_bench whole-frame numbers were not affected.
+- **horizon_terrain** (0.68 ms at High): upper bounds were Voronoi ~0.23 ms and all fbm ~0.54 ms. Two output-identical changes measured as noise, so the shader is unchanged:
+  - hashing the Voronoi cell ID only for the winning cell: −0.01 ms;
+  - skipping fbm for fields faded to their mean: −0.04 ms. The overview's horizon pixels are rarely fully faded.
+
+C4 has reached diminishing returns. The remaining per-material costs at High are each under about 1 ms, and the frame is dominated by fixed effect costs.

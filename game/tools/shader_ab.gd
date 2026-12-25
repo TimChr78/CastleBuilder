@@ -114,7 +114,14 @@ func _run() -> void:
 		return
 	var original: Shader = (materials[0] as ShaderMaterial).shader
 	var labels: Array[String] = ["A (shipped)"]
-	var shaders: Array[Shader] = [original]
+	# A is rebuilt from the shipped file the same way as the variants. Timing
+	# the material's original Shader resource against fresh Shader objects
+	# showed a constant ~0.1 ms bias even for byte-identical code.
+	var shipped := _load_variant(shader_path)
+	if shipped == null:
+		quit(1)
+		return
+	var shaders: Array[Shader] = [shipped]
 	for p in variant_paths:
 		var sh := _load_variant(p)
 		if sh == null:
