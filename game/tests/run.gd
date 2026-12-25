@@ -133,6 +133,7 @@ func _initialize() -> void:
 	_check_visual_polish(failures)
 	_check_rock_scans(failures)
 	_check_tree_variety(failures)
+	_check_wall_ivy(failures)
 
 	if not failures.is_empty():
 		_for_each_failure(failures)
@@ -2492,6 +2493,30 @@ func _check_tree_variety(failures: Array[String]) -> void:
 		failures.append("Bohus woodland belt seeds only %d groves." % groves.size())
 	props.free()
 	print("E2 tree variety OK: heights %.2f..%.2f, widths %.2f..%.2f, %d groves" % [lo_h, hi_h, lo_w, hi_w, groves.size()])
+
+
+## E3: wall ivy ships several patch silhouettes that share one seasonal
+## material, and its summer tint keeps the saturated leaf card a muted green.
+func _check_wall_ivy(failures: Array[String]) -> void:
+	var script: Variant = load("res://scripts/environment_props.gd")
+	var props: Node = (script as GDScript).new()
+	props.call("_ensure_meshes")
+	var meshes: Array = props.get("_ivy_patch_meshes")
+	var shared: Material = props.get("_ivy_season_material")
+	var sizes := {}
+	for mesh in meshes:
+		sizes[(mesh as ArrayMesh).surface_get_array_len(0)] = true
+		if (mesh as ArrayMesh).surface_get_material(0) != shared:
+			failures.append("An ivy variant does not share the seasonal ivy material.")
+	if meshes.size() < 3 or sizes.size() < meshes.size():
+		failures.append("Expected >= 3 distinct ivy patch meshes, got %d (%d distinct)." % [meshes.size(), sizes.size()])
+	# Leaf card mean linear colour (0.141, 0.213, 0.055) times the summer tint.
+	var tint: Vector3 = props.get("IVY_SUMMER_TINT")
+	var leaf := Vector3(0.141, 0.213, 0.055) * tint
+	if leaf.y / maxf(leaf.z, 1e-4) > 4.0 or leaf.y / maxf(leaf.x, 1e-4) > 2.2:
+		failures.append("Summer ivy tint is oversaturated: %s linear." % leaf)
+	props.free()
+	print("E3 wall ivy OK: %d patch variants, summer leaf %s" % [meshes.size(), leaf])
 
 
 ## D1: every curated site has a look profile under res://sites/looks/, its

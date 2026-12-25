@@ -146,6 +146,8 @@ const GRANITE_MOSS := Color(0.24, 0.30, 0.21)
 # Wall ivy sways more gently than tree crowns. Wall shrubs use a separate
 # palette for their baked leaf tones.
 const IVY_CARD_WIND := 0.03
+# E3: summer ivy tint on a white base_tint (see _apply_season_tints).
+const IVY_SUMMER_TINT := Vector3(0.15, 0.175, 0.21)
 const SHRUB_LEAF_BOTTOM := Color(0.28, 0.40, 0.20)
 const SHRUB_LEAF_TOP := Color(0.46, 0.62, 0.30)
 
@@ -269,6 +271,7 @@ var _grass_clump_mesh: ArrayMesh
 var _grass_blade_mesh: ArrayMesh
 var _flower_clump_mesh: ArrayMesh
 var _ivy_patch_mesh: ArrayMesh
+var _ivy_patch_meshes: Array[ArrayMesh] = []
 var _shrub_mesh: ArrayMesh
 var _cliff_slab_meshes: Array[ArrayMesh] = []
 var _grass_material: Material
@@ -318,6 +321,7 @@ func set_textures(textures: Dictionary) -> void:
 	_birch_mesh = null
 	_broadleaf_mesh = null
 	_ivy_patch_mesh = null
+	_ivy_patch_meshes.clear()
 	_shrub_mesh = null
 
 
@@ -2312,8 +2316,16 @@ func _apply_season_tints() -> void:
 	_apply_tree_season(
 		_pine_mesh, _pine_card_mat, pine, crown_snow, minf(warmth, 0.08)
 	)
-	var ivy_tint := Vector3(1.24, 0.97, 0.81) if _season == "autumn" else (
-		Vector3(0.18, 0.30, 0.14) if _season == "summer" else shrub
+	# E3: ivy is evergreen, so every season scales one dark, muted ivy green
+	# (~0.021, 0.037, 0.012 linear on the leaf card) instead of reusing the
+	# shrub tints, which made spring and winter ivy ~3x brighter than summer.
+	# The old summer tint multiplied the saturated leaf card to green ~13x blue.
+	var ivy_tint := IVY_SUMMER_TINT * (
+		Vector3(1.12, 1.0, 0.80) if _season == "autumn" else (
+			Vector3(0.92, 0.95, 1.0) if _season == "winter" else (
+				Vector3(1.04, 1.10, 0.96) if _season == "spring" else Vector3.ONE
+			)
+		)
 	)
 	_apply_material_season(_ivy_season_material, ivy_tint, shrub_snow, warmth * 0.20)
 	_apply_material_season(_shrub_season_material, shrub, shrub_snow, warmth)
@@ -3619,17 +3631,20 @@ func _scatter_wall_ivy_and_shrubs(
 	var front_angle := PI * 0.5 - 0.65
 	# Spare slots guarantee clustered climbing growth on every round tower.
 	# Preserve the leaf shader’s packed per-vertex AO, sway and jitter channels.
-	var ivy_layer := _create_layer(
-		"WallIvy",
-		_ivy_patch_mesh,
-		null,
-		ivy_target * 3 + towers.size() * 9 + 10,
-		# Godot 4.8 directional contact shadows ground the ivy on the wall face;
-		# casting into the 4-split shadow map only added speckled acne.
-		false, false
-	)
-	var ivy_mm := ivy_layer.multimesh
-	var ivy_capacity := ivy_mm.instance_count
+	var ivy_capacity := ivy_target * 3 + towers.size() * 9 + 10
+	var ivy_layers: Array[MultiMeshInstance3D] = []
+	for variant in range(_ivy_patch_meshes.size()):
+		ivy_layers.append(_create_layer(
+			"WallIvy_%d" % variant,
+			_ivy_patch_meshes[variant],
+			null,
+			ivy_capacity,
+			# Godot 4.8 directional contact shadows ground the ivy on the wall
+			# face; casting into the 4-split shadow map only added speckled acne.
+			false, false
+		))
+	var ivy_counters := PackedInt32Array()
+	ivy_counters.resize(ivy_layers.size())
 	var coastal := site_id == "coastal_headland"
 	var shrub_target := 465 if coastal else 75
 	var shrub_layer := _create_layer("WallShrubs", _shrub_mesh, null, shrub_target, false)
@@ -3739,7 +3754,7 @@ func _scatter_wall_ivy_and_shrubs(
 					height_offset + rng.randf_range(-0.06, 0.10),
 					tangent.y * lateral
 				)
-				ivy_mm.set_instance_transform(ivy_placed, Transform3D(basis, piece))
+				_put_ivy(ivy_layers, ivy_counters, Transform3D(basis, piece))
 				ivy_placed += 1
 
 	# Dedicated round-tower pass: 2-3 clustered growths per drum, spread across
@@ -3809,9 +3824,10 @@ func _scatter_wall_ivy_and_shrubs(
 					base_y + height_offset + rng.randf_range(-0.06, 0.10),
 					tower_centre.y + shot_outward.y * (radius - 0.05)
 				)
-				ivy_mm.set_instance_transform(ivy_placed, Transform3D(basis, piece))
+				_put_ivy(ivy_layers, ivy_counters, Transform3D(basis, piece))
 				ivy_placed += 1
-	ivy_mm.visible_instance_count = ivy_placed
+	for variant in range(ivy_layers.size()):
+		ivy_layers[variant].multimesh.visible_instance_count = ivy_counters[variant]
 	_counts["ivy"] = ivy_placed
 
 	# Wider coastal belts tuck bronze bracken and heather around the wall feet
@@ -4400,6 +4416,17 @@ func _build_ice_floe(rng: RandomNumberGenerator) -> ArrayMesh:
 ## Weighted wall selection: long curtain walls receive proportionally more
 ## ivy and shrubs than the short interior partitions, so the dressing follows
 ## the real perimeter instead of clustering on the keep's inner faces.
+## E3: one ivy shoot into a variant layer picked from its position, so the
+## shared scatter rng (and every shrub placed after the ivy) is unchanged.
+func _put_ivy(
+	layers: Array[MultiMeshInstance3D], counters: PackedInt32Array, xf: Transform3D
+) -> void:
+	var key := absi(int(xf.origin.x * 7.31) * 73856093 ^ int(xf.origin.z * 7.31) * 19349663)
+	var variant := key % layers.size()
+	layers[variant].multimesh.set_instance_transform(counters[variant], xf)
+	counters[variant] += 1
+
+
 func _pick_wall_by_length(walls: Array, rng: RandomNumberGenerator) -> Dictionary:
 	var total := 0.0
 	for wall in walls:
@@ -6253,6 +6280,9 @@ func _ensure_meshes() -> void:
 		_flower_clump_mesh = _build_flower_clump_mesh()
 	if _ivy_patch_mesh == null:
 		_ivy_patch_mesh = _build_ivy_patch_mesh()
+		_ivy_patch_meshes = [_ivy_patch_mesh]
+		for variant in range(1, IVY_VARIANTS.size()):
+			_ivy_patch_meshes.append(_build_ivy_patch_mesh(variant))
 	if _shrub_mesh == null:
 		_shrub_mesh = _build_wall_shrub_mesh()
 	if _cliff_slab_meshes.is_empty():
@@ -7079,17 +7109,29 @@ func _build_flower_clump_mesh() -> ArrayMesh:
 
 ## Three branching shoots carry 32 folded leaf cards, with an opaque woody
 ## framework tucked against the wall (local +Z points away from the masonry).
-func _build_ivy_patch_mesh() -> ArrayMesh:
+## E3: ivy patch silhouettes (seed, shoots, shoot spacing, min/max top).
+## One shared mesh made every patch on a wall the same cut-out; variant 0 is
+## the original three-shoot patch.
+const IVY_VARIANTS := [
+	[0x1A1B, 3, 0.62, 4.4, 6.0],
+	[0x2C3D, 2, 0.80, 2.8, 4.4],
+	[0x4E5F, 4, 0.44, 4.8, 6.8],
+]
+
+
+func _build_ivy_patch_mesh(variant: int = 0) -> ArrayMesh:
+	var spec: Array = IVY_VARIANTS[variant]
 	var leaves := SurfaceTool.new()
 	leaves.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var stems := SurfaceTool.new()
 	stems.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var rng := RandomNumberGenerator.new()
-	rng.seed = 0x1A1B
+	rng.seed = int(spec[0])
 	var bark := Color(0.18, 0.13, 0.09)
-	for shoot in range(3):
-		var root_x := float(shoot - 1) * 0.62
-		var top := rng.randf_range(4.4, 6.0)
+	var shoots: int = spec[1]
+	for shoot in range(shoots):
+		var root_x := (float(shoot) - float(shoots - 1) * 0.5) * float(spec[2])
+		var top := rng.randf_range(float(spec[3]), float(spec[4]))
 		# Root the woody vine flush against the stepped plinth, then lean
 		# slightly inward (-y * 0.030) to hug battered walls and curved drums.
 		var previous := Vector3(root_x, -0.08, 0.24)
@@ -7117,11 +7159,20 @@ func _build_ivy_patch_mesh() -> ArrayMesh:
 				_add_ivy_stem(stems, node, inner, 0.012, bark)
 				_add_ivy_card(leaves, inner, rng.randf_range(0.56, 0.82) * spread, -side, rng, z_hug)
 	var mesh := leaves.commit()
+	if _ivy_season_material != null and variant > 0:
+		mesh.surface_set_material(0, _ivy_season_material)
+		stems.commit(mesh)
+		mesh.surface_set_material(1, _ivy_patch_mesh.surface_get_material(1))
+		return mesh
 	var material := _make_card_material(
 		BROADLEAF_CARD_TEXTURE, 0.38, 0.0 if _reduced_motion else IVY_CARD_WIND
 	)
 	if material is ShaderMaterial:
-		material.set_shader_parameter("base_tint", Vector3(0.54, 0.66, 0.42))
+		material.set_shader_parameter("base_tint", Vector3.ONE)
+		material.set_shader_parameter("season_tint", IVY_SUMMER_TINT)
+		# Old and young leaves differ a lot in value; a wide per-card spread
+		# breaks the flat cut-out read.
+		material.set_shader_parameter("card_value_spread", 0.55)
 	mesh.surface_set_material(0, material)
 	_ivy_season_material = material
 	stems.commit(mesh)

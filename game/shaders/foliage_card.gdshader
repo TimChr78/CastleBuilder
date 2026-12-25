@@ -37,6 +37,8 @@ uniform float snow_cover : hint_range(0.0, 1.0) = 0.0;
 uniform float autumn_warmth : hint_range(0.0, 1.0) = 0.0;
 // Gentle organic flutter. Set to 0.0 for reduced-motion captures.
 uniform float wind_strength : hint_range(0.0, 1.0) = 0.08;
+// Per-card value spread (wall ivy uses a wider one than tree crowns).
+uniform float card_value_spread : hint_range(0.0, 1.0) = 0.22;
 
 varying vec3 v_world_pos;
 varying vec3 v_world_normal;
@@ -132,7 +134,7 @@ void fragment() {
 	vec3 cool_crown = vec3(0.74, 0.86, 0.72);
 	vec3 warm_crown = vec3(1.18, 1.08, 0.70);
 	vec3 species_tint = mix(cool_crown, warm_crown, smoothstep(0.15, 0.85, tree_hash));
-	float value = 0.84 + tree_hash2 * 0.34 + (card_hash - 0.5) * 0.22;
+	float value = 0.84 + tree_hash2 * 0.34 + (card_hash - 0.5) * card_value_spread;
 	albedo *= mix(species_tint, vec3(1.0), autumn_warmth * 0.65) * value;
 
 	// Phase 44B: species-true Autumn. A per-tree hash picks one of three muted

@@ -325,7 +325,10 @@ void fragment() {
 				s_mix
 			);
 			float s_luma = dot(s_alb, vec3(0.299, 0.587, 0.114));
-			s_alb = mix(s_alb, vec3(s_luma), 0.35) * vec3(0.22, 0.26, 0.33);
+			// E3: the old (0.22, 0.26, 0.33) tint put the slate at ~0.04 linear
+			// albedo (charcoal), so every shaded roof plane and valley read as a
+			// black slot from the overview. Weathered roofing slate is ~0.08-0.12.
+			s_alb = mix(s_alb, vec3(s_luma), 0.35) * vec3(0.50, 0.55, 0.64);
 			// Subtle green Nordic moss patina along weathered slate overlaps.
 			float s_moss = smoothstep(0.56, 0.82, vnoise(v_world_pos.xz * 0.28 + vec2(7.1, 3.3)));
 			s_alb = mix(s_alb, vec3(0.11, 0.15, 0.07), s_moss * 0.22 * (1.0 - snow_cover * 0.85));

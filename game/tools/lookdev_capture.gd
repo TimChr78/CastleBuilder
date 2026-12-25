@@ -9,6 +9,7 @@ extends SceneTree
 ## Usage:
 ##   godot --path game --resolution 1280x720 --script res://tools/lookdev_capture.gd -- --out /abs/path
 ##   [--shots 04_river,03_overview_summer] [--hide Boulders,BohusHeath] (hide layers by name prefix)
+##   [--eye x,y,z --target x,y,z [--fov 40] [--season summer]] (one ad-hoc shot, id 99_custom)
 
 const SHOTS := [
 	{
@@ -142,6 +143,7 @@ func _parse_args() -> Dictionary:
 	var quality := "ultra"
 	var hide := PackedStringArray()
 	var only_shots := PackedStringArray()
+	var custom := {}
 	var user_args := OS.get_cmdline_user_args()
 	var i := 0
 	while i < user_args.size():
@@ -164,6 +166,9 @@ func _parse_args() -> Dictionary:
 		elif arg == "--shots" and i + 1 < user_args.size():
 			only_shots = user_args[i + 1].split(",", false)
 			i += 2
+		elif arg in ["--eye", "--target", "--fov", "--season"] and i + 1 < user_args.size():
+			custom[arg.substr(2)] = user_args[i + 1]
+			i += 2
 		elif arg == "--gray-clay":
 			gray_clay = true
 			i += 1
@@ -171,8 +176,15 @@ func _parse_args() -> Dictionary:
 			i += 1
 	return {
 		"out_dir": out_dir, "label": label, "preset": preset, "gray_clay": gray_clay, "quality": quality,
-		"hide": hide, "only_shots": only_shots,
+		"hide": hide, "only_shots": only_shots, "custom": custom,
 	}
+
+
+func _parse_vec3(text: String) -> Vector3:
+	var parts := text.split(",", false)
+	if parts.size() != 3:
+		return Vector3.ZERO
+	return Vector3(float(parts[0]), float(parts[1]), float(parts[2]))
 
 
 func _is_foliage_card_node(node: Node) -> bool:
@@ -346,6 +358,13 @@ func _run() -> void:
 		active_shots = TRAKAI_SHOTS
 	elif preset != "bohus":
 		active_shots = _orbit_shots(camera)
+	var custom: Dictionary = opts["custom"]
+	if custom.has("eye") and custom.has("target"):
+		active_shots = [{
+			"id": "99_custom", "label": "Custom", "season": custom.get("season", "summer"),
+			"eye": _parse_vec3(custom["eye"]), "target": _parse_vec3(custom["target"]),
+			"fov": float(custom.get("fov", "40")),
+		}]
 	var only_shots: PackedStringArray = opts["only_shots"]
 	for shot in active_shots:
 		var shot_id: String = shot["id"]

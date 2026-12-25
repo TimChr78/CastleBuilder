@@ -89,7 +89,7 @@ Each step follows the look-dev rule: capture locked shots before and after, chan
 ### Phase E: assets
 - **E1** Boulders: add 3–4 more CC0 rock scans (Poly Haven), wider scale distribution, clustered (Poisson + cluster) placement instead of uniform scatter, fewer bright sprigs. **Done 2026-12-25** (see log).
 - **E2** Trees: more silhouette variety (age/scale classes), break row alignment, and cheaper far LOD/impostor cards for horizon belts. **Done 2026-12-25** for variety and row alignment; impostor cards measured and deferred (see log).
-- **E3** Fix the dark inner-roof slots; desaturate and break up the ivy.
+- **E3** Fix the dark inner-roof slots; desaturate and break up the ivy. **Done 2026-12-25** (see log).
 - **E4** Normalise texel density (all wall sets at 2k, or all at 1k plus detail normals).
 
 ## 4. Progress log
@@ -285,3 +285,16 @@ C4 has reached diminishing returns. The remaining per-material costs at High are
 - **Impostor cards deferred:** the horizon belts are already the cheap procedural crowns, don't cast shadows, and cost 0.22 ms in total for ~2,300 trees. Baked impostor cards would save at most ~0.15 ms, which is not worth an atlas-bake pipeline now. Revisit if the horizon tree count grows or the belt shows up above 0.5 ms.
 - **Not changed:** the number of authored silhouettes (3 per species). More GLB variants from `generate_trees.py` would add one layer × cell set of draw calls each. Captures on the Headland, lake island and promontory show the mixed heights with no regressions.
 - **Test:** `_check_tree_variety` checks the age span and width spread, the transform's height and width scale, and that a belt seeds several groves. A planted uniform-scale fault fails it.
+
+### 2026-12-25: E3 inner roofs and ivy
+
+- **Dark roof slots, cause:** the "slots" in 03_overview were the shaded slopes and valleys of the inner-range slate roofs, not gaps in the geometry. The masonry shader multiplied the CC0 roof-slate albedo (mean 0.16 linear) by `(0.22, 0.26, 0.33)`, so the slate came out at about 0.04 linear albedo, roughly charcoal. Every slope facing away from the sun then fell to near black under SSAO and the texture AO. Weathered roofing slate is about 0.08–0.12.
+- **Roof fix:** the slate tint is now `(0.50, 0.55, 0.64)` (~0.085 linear) in `masonry_simple.gdshaderinc`. The shaded slopes now read as roof planes from the overview; sunlit slopes are lighter grey. This affects every non-brick site with slate inner ranges (Bohus and the lake island show it). Trakai's brick mode is unaffected, and the winter snow on the roofs is unchanged.
+- **Ivy colour, cause:** the summer tint `(0.18, 0.30, 0.14)` × base tint `(0.54, 0.66, 0.42)` multiplied the already saturated broadleaf card (0.141, 0.213, 0.055) to (0.014, 0.042, 0.003) linear, with green ~13× blue. It was dark, but exposure lifted it to flat neon. Spring and winter reused the shrub tints, so ivy was ~3× brighter there than in summer.
+- **Ivy fix:**
+  - Colour: ivy is evergreen, so it now has one `IVY_SUMMER_TINT` `(0.15, 0.175, 0.21)` on a white base tint, about (0.021, 0.037, 0.012) linear, with small per-season multipliers on top.
+  - Leaf variation: `foliage_card.gdshader` gained `card_value_spread` (default 0.22, unchanged for trees). Ivy uses 0.55, so old and young leaves differ in value.
+  - Shapes: `IVY_VARIANTS` builds three patch silhouettes (3 shoots, a low 2-shoot patch, a tall 4-shoot patch) that share one seasonal material. Shoots go to `WallIvy_<n>` by a hash of their position, so the shared scatter rng, and every shrub placed after the ivy, is unchanged.
+- **Cost:** ivy in the close shot at 2560x1364 High is 0.17 ms vs 0.14 ms before (8 → 24 draws). The roof change is a constant.
+- **Tools:** `lookdev_capture.gd --eye x,y,z --target x,y,z [--fov] [--season]` captures one ad-hoc view (`99_custom`).
+- **Test:** `_check_wall_ivy` checks ≥ 3 distinct ivy meshes on one shared material and bounds the summer tint's saturation. The old tint fails it.
