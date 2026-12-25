@@ -6037,35 +6037,7 @@ func _add_trakai_donjon_roof(keep: Dictionary, index: int, terrain_mesh: ArrayMe
 			gst.set_normal(qn); gst.add_vertex(q3)
 		_add_mesh_instance(root, gst.commit(), brick_mat, Vector3.ZERO, "BrickGable", true)
 
-		# Three small dark ventilation slits + projecting Gothic blind-arcade
-		# brick pilasters framing the 3 lancet niches on the Donjon gable.
-		var slit_mat := StandardMaterial3D.new()
-		slit_mat.albedo_color = Color(0.035, 0.03, 0.028)
-		slit_mat.roughness = 0.95
-		for sx: float in [-1.4, 0.0, 1.4]:
-			var slit := BoxMesh.new()
-			slit.size = Vector3(0.24, 0.78, 0.14)
-			_add_mesh_instance(
-				root, slit, slit_mat,
-				Vector3(sx, 2.35, z_out + side_z * 0.02),
-				"GableSlit", false
-			)
-		var pilaster_specs := [
-			[-2.15, 3.2],
-			[-0.72, 4.9],
-			[0.72, 4.9],
-			[2.15, 3.2],
-		]
-		for pspec in pilaster_specs:
-			var px := float(pspec[0])
-			var ph := float(pspec[1])
-			var pil := BoxMesh.new()
-			pil.size = Vector3(0.26, ph, 0.18)
-			_add_mesh_instance(
-				root, pil, brick_mat,
-				Vector3(px, 1.15 + ph * 0.5, z_out + side_z * 0.06),
-				"GablePilaster", true
-			)
+		_add_donjon_gable_face(root, brick_mat, gw, gable_h, z_out, side_z, gable_thick)
 		# Horizontal brick cornice band at the base of the gable parapet.
 		var cornice := BoxMesh.new()
 		cornice.size = Vector3(width + 0.18, 0.20, 0.22)
@@ -6096,13 +6068,125 @@ func _add_trakai_donjon_roof(keep: Dictionary, index: int, terrain_mesh: ArrayMe
 		rod.height = 1.6
 		rod.radial_segments = 6
 		rod.rings = 1
+		# Rises from the apex pinnacle's pyramid cap (_add_donjon_gable_face).
 		_add_mesh_instance(
 			root, rod, _iron_material,
-			Vector3(0.0, roof_h + 0.72, side_z * (gd - 0.15)),
+			Vector3(0.0, gable_h + DONJON_PINNACLE_TOP + 0.6, side_z * (gd - gable_thick * 0.5)),
 			"GableFinial", false
 		)
 
 	return seat_y + roof_h
+
+
+## Height of the apex pinnacle (shaft + pyramid cap) above the gable apex.
+const DONJON_PINNACLE_TOP := 1.55
+
+
+## The Donjon's brick gable face as at Trakai: seven blind pointed niches
+## climbing toward the apex between projecting pilasters, ventilation slits in
+## the tallest, brick coping on both rakes, and square pinnacles at the apex
+## and both gable feet. Local origin is the gable foot centre; the face is at
+## z_out and side_z points outward.
+func _add_donjon_gable_face(
+	root: Node3D, brick_mat: Material, gw: float, gable_h: float,
+	z_out: float, side_z: float, gable_thick: float
+) -> void:
+	var rake_y := func(x: float) -> float:
+		return gable_h * (1.0 - absf(x) / gw)
+	# Niches read as recessed by shadow: the same brick, darkened.
+	var niche_mat := _trakai_brick_material.duplicate() as StandardMaterial3D
+	niche_mat.albedo_color = Color(0.50, 0.40, 0.36)
+	var slit_mat := StandardMaterial3D.new()
+	slit_mat.albedo_color = Color(0.035, 0.03, 0.028)
+	slit_mat.roughness = 0.95
+	var yaw := 0.0 if side_z > 0.0 else PI
+	var niche_floor := 1.45
+	var pitch := 0.98
+	var niche_w := 0.64
+	for i in range(-3, 4):
+		var x := float(i) * pitch
+		var apex: float = minf(float(rake_y.call(absf(x) + niche_w * 0.5)) - 0.42, gable_h - 1.7)
+		var head_h := niche_w * 0.866
+		var body_h := apex - head_h - niche_floor
+		if body_h < 0.15:
+			continue
+		var body := BoxMesh.new()
+		body.size = Vector3(niche_w, body_h, 0.02)
+		_add_mesh_instance(
+			root, body, niche_mat,
+			Vector3(x, niche_floor + body_h * 0.5, z_out + side_z * 0.012),
+			"GableNiche", false
+		)
+		var head := _add_mesh_instance(
+			root, _pointed_arch_mesh(niche_w, 0.02), niche_mat,
+			Vector3(x, niche_floor + body_h, z_out + side_z * 0.012),
+			"GableNicheHead", false
+		)
+		head.rotation.y = yaw
+		if body_h > 2.0:
+			var slit := BoxMesh.new()
+			slit.size = Vector3(0.13, minf(0.9, body_h * 0.3), 0.03)
+			_add_mesh_instance(
+				root, slit, slit_mat,
+				Vector3(x, niche_floor + body_h * 0.55, z_out + side_z * 0.03),
+				"GableSlit", false
+			)
+	# Pilasters between and outside the niches, each stopped under the rake.
+	var pil_w := pitch - niche_w
+	for i in range(-3, 3):
+		var px := (float(i) + 0.5) * pitch
+		var top: float = float(rake_y.call(absf(px) + pil_w * 0.5)) - 0.12
+		var ph := top - 1.2
+		if ph < 0.3:
+			continue
+		var pil := BoxMesh.new()
+		pil.size = Vector3(pil_w, ph, 0.16)
+		_add_mesh_instance(
+			root, pil, brick_mat,
+			Vector3(px, 1.2 + ph * 0.5, z_out + side_z * 0.08),
+			"GablePilaster", true
+		)
+	# Brick coping riding both rakes, proud of the face and the roof tiles.
+	var rake_len := sqrt(gw * gw + gable_h * gable_h)
+	var rake_ang := atan2(gable_h, gw)
+	var z_mid := z_out - side_z * gable_thick * 0.5
+	for sx: float in [-1.0, 1.0]:
+		var cop := BoxMesh.new()
+		cop.size = Vector3(rake_len, 0.26, gable_thick + 0.2)
+		var cnode := _add_mesh_instance(
+			root, cop, brick_mat,
+			Vector3(sx * gw * 0.5, gable_h * 0.5 + 0.1, z_mid),
+			"GableCoping", true
+		)
+		cnode.rotation.z = -sx * rake_ang
+	# Square brick pinnacles with steep pyramid caps: apex and both feet.
+	var pyramid := CylinderMesh.new()
+	pyramid.top_radius = 0.0
+	pyramid.bottom_radius = 0.52
+	pyramid.height = 0.75
+	pyramid.radial_segments = 4
+	pyramid.rings = 1
+	var specs := [
+		[0.0, gable_h - 0.2, 0.72, DONJON_PINNACLE_TOP - 0.75 + 0.2],
+		[-(gw - 0.32), 1.0, 0.68, 1.55],
+		[gw - 0.32, 1.0, 0.68, 1.55],
+	]
+	for spec in specs:
+		var cx := float(spec[0])
+		var y0 := float(spec[1])
+		var size := float(spec[2])
+		var shaft_h := float(spec[3])
+		var shaft := BoxMesh.new()
+		shaft.size = Vector3(size, shaft_h, size)
+		_add_mesh_instance(
+			root, shaft, brick_mat, Vector3(cx, y0 + shaft_h * 0.5, z_mid), "GablePinnacle", true
+		)
+		var cap := _add_mesh_instance(
+			root, pyramid, _terracotta_roof_material,
+			Vector3(cx, y0 + shaft_h + 0.375, z_mid), "GablePinnacleCap", true
+		)
+		cap.rotation.y = PI * 0.25
+		cap.scale = Vector3(size / 0.72, 1.0, size / 0.72)
 
 
 func _add_trakai_gate_portal(towers: Array) -> void:

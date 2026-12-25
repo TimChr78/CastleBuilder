@@ -418,6 +418,8 @@ In-process `shader_ab.gd` A/B, 2560x1364 High unless noted:
   - The yard mask now paves with Poly Haven `cobblestone_floor_001` (CC0) via `SiteLook.courtyard_paving_set`, with a two-sample anti-tiling blend and a world-space normal.
   - Graded to cool grey, with a lighter worn walkway and darker damp edges.
   - Shoreline boulders are no longer scattered onto the yard (`_paved_yard_zones`).
+- **Trakai donjon gable:**
+  - The reference photos show it is not crow-stepped. It has straight brick-coped rakes, seven graduated blind pointed niches between pilasters with slits in the tallest, and square pinnacles at the apex and both feet.
+  - `castle_life._add_donjon_gable_face` now builds that on both gables; it was a plain triangle with three slits.
 - **Not done:**
-  - Trakai donjon gable is plain where the real one is crow-stepped.
   - The Bohus inner wings share the curtain stone.
