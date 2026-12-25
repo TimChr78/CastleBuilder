@@ -125,6 +125,7 @@ func _measure() -> Vector2i:
 
 
 var _prefixes := PackedStringArray()
+var _shadow_only := false
 
 
 ## Cost of every visible GeometryInstance3D whose name starts with one of
@@ -147,19 +148,27 @@ func _prefix_cost(main: Node, prefixes: PackedStringArray) -> void:
 	for _round in range(7):
 		var shown := await _gpu_ms(30)
 		var with := await _measure()
+		var casts: Array = []
 		for n in nodes:
-			n.visible = false
+			if _shadow_only:
+				casts.append((n as GeometryInstance3D).cast_shadow)
+				(n as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			else:
+				n.visible = false
 		var hidden := await _gpu_ms(30)
 		var without := await _measure()
-		for n in nodes:
-			n.visible = true
+		for i in range(nodes.size()):
+			if _shadow_only:
+				(nodes[i] as GeometryInstance3D).cast_shadow = casts[i]
+			else:
+				nodes[i].visible = true
 		deltas.append(shown - hidden)
 		shown_ms.append(shown)
 		counts = with - without
 	deltas.sort()
 	shown_ms.sort()
-	print("render_profile: prefix %s: %d nodes, %d draws, %.2fM prims, GPU %.2f ms of %.2f ms" % [
-		",".join(prefixes), nodes.size(), counts.x, counts.y / 1.0e6,
+	print("render_profile: prefix %s%s: %d nodes, %d draws, %.2fM prims, GPU %.2f ms of %.2f ms" % [
+		",".join(prefixes), " (shadow casting only)" if _shadow_only else "", nodes.size(), counts.x, counts.y / 1.0e6,
 		deltas[deltas.size() / 2], shown_ms[shown_ms.size() / 2],
 	])
 
@@ -180,6 +189,9 @@ func _run() -> void:
 			_only = args[i + 1]
 		elif args[i] == "--prefix" and i + 1 < args.size():
 			_prefixes = args[i + 1].split(",", false)
+		elif args[i] == "--shadows":
+			# With --prefix: cost only the matching nodes' shadow casting.
+			_shadow_only = true
 
 	# Frame times are meaningless under vsync (they quantise to the refresh).
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)

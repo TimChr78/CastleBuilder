@@ -322,6 +322,7 @@ func set_textures(textures: Dictionary) -> void:
 	_broadleaf_mesh = null
 	_ivy_patch_mesh = null
 	_ivy_patch_meshes.clear()
+	_tree_shadow_proxies.clear()
 	_shrub_mesh = null
 
 
@@ -521,6 +522,7 @@ func rebuild(
 	# Split map-wide MultiMeshes into spatial cells so frustum culling and
 	# mesh LOD selection work per cell instead of per whole island.
 	_cellify_layers()
+	_split_tree_shadows()
 
 	# Adopt the current live season on every freshly built layer, so a rebuild
 	# (site switch, edit) never snaps back to plain summer.
@@ -2681,6 +2683,147 @@ func _place_rock_cluster(
 
 
 ## Commit the per-layer visible counts after an even variant scatter.
+## Trees within this camera distance cast their real alpha-tested leaf-card
+## shadows; beyond it an opaque crown proxy casts instead.
+const TREE_CARD_SHADOW_RANGE := 70.0
+const TREE_SHADOW_PROXY_SHRINK := 0.95
+var _tree_shadow_proxies := {}
+
+
+## Foliage overdraw follow-up: tree shadow casting cost 0.82 ms of the close
+## shot and 0.44 ms of the overview at 1440p High (most of the trees' cost),
+## because every alpha-scissored leaf card ran its fragment shader in all four
+## cascades. Past ~50 m the trees land in cascades 3-4, whose 0.1-0.2 m texels
+## blur the card gaps anyway. Each GLB tree cell now draws without casting,
+## plus two shadows-only twins switched by camera distance: the same cards up
+## to TREE_CARD_SHADOW_RANGE, and an opaque low-poly crown beyond it (Godot's
+## depth-only fast path, no fragment shader).
+func _split_tree_shadows() -> void:
+	for node in _layer_nodes.duplicate():
+		if not (node is MultiMeshInstance3D):
+			continue
+		var mmi := node as MultiMeshInstance3D
+		var layer_name := String(mmi.name)
+		if not (layer_name.begins_with("Pines_") or layer_name.begins_with("Broadleaf_") \
+				or layer_name.begins_with("Birches_")):
+			continue
+		if mmi.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+			continue
+		var mm := mmi.multimesh
+		if mm == null or mm.mesh == null or mm.mesh.get_surface_count() < 2:
+			continue
+		var count := mm.visible_instance_count if mm.visible_instance_count >= 0 else mm.instance_count
+		if count <= 0:
+			continue
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+		var near := MultiMeshInstance3D.new()
+		near.name = layer_name + "_shadow_cards"
+		near.multimesh = mm
+		near.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+		near.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+		near.visibility_range_end = TREE_CARD_SHADOW_RANGE
+		near.visibility_range_end_margin = 6.0
+		near.transform = mmi.transform
+
+		var proxy_mm := MultiMesh.new()
+		proxy_mm.transform_format = MultiMesh.TRANSFORM_3D
+		proxy_mm.use_colors = mm.use_colors
+		proxy_mm.use_custom_data = mm.use_custom_data
+		proxy_mm.mesh = _tree_shadow_proxy(mm.mesh)
+		proxy_mm.instance_count = mm.instance_count
+		var data := mm.buffer
+		if not data.is_empty() and data.size() == proxy_mm.buffer.size():
+			proxy_mm.buffer = data
+		else:
+			for i in range(count):
+				proxy_mm.set_instance_transform(i, mm.get_instance_transform(i))
+		proxy_mm.visible_instance_count = count
+		var far := MultiMeshInstance3D.new()
+		far.name = layer_name + "_shadow_proxy"
+		far.multimesh = proxy_mm
+		far.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+		far.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+		far.visibility_range_begin = TREE_CARD_SHADOW_RANGE
+		far.visibility_range_begin_margin = 6.0
+		far.transform = mmi.transform
+
+		var parent := mmi.get_parent()
+		parent.add_child(near)
+		parent.add_child(far)
+		_layer_nodes.append(near)
+		_layer_nodes.append(far)
+
+
+## Opaque shadow caster for one tree variant: an ellipsoid inside the canopy
+## card bounds (shrunk so its solid shadow covers about as much ground as the
+## gappy card cloud) plus a trunk prism.
+func _tree_shadow_proxy(tree: Mesh) -> ArrayMesh:
+	if _tree_shadow_proxies.has(tree):
+		return _tree_shadow_proxies[tree]
+	var crown := _surface_aabb(tree, 1)
+	var bark := _surface_aabb(tree, 0)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var centre := crown.get_center()
+	var radii := crown.size * 0.5 * TREE_SHADOW_PROXY_SHRINK
+	var rings := 6
+	var segments := 10
+	for r in range(rings):
+		var t0 := PI * float(r) / float(rings)
+		var t1 := PI * float(r + 1) / float(rings)
+		for g in range(segments):
+			var p0 := TAU * float(g) / float(segments)
+			var p1 := TAU * float(g + 1) / float(segments)
+			var a := _ellipsoid_point(centre, radii, t0, p0)
+			var b := _ellipsoid_point(centre, radii, t1, p0)
+			var c := _ellipsoid_point(centre, radii, t1, p1)
+			var d := _ellipsoid_point(centre, radii, t0, p1)
+			for v in [a, b, c, a, c, d]:
+				st.add_vertex(v)
+	# Trunk from the ground to the crown's lower third.
+	var half := maxf(minf(bark.size.x, bark.size.z) * 0.08, 0.06)
+	var bottom := bark.position.y
+	var top := centre.y - radii.y * 0.4
+	var bx := bark.get_center().x
+	var bz := bark.get_center().z
+	var corners := [
+		Vector2(-half, -half), Vector2(half, -half), Vector2(half, half), Vector2(-half, half)
+	]
+	for i in range(4):
+		var p: Vector2 = corners[i]
+		var q: Vector2 = corners[(i + 1) % 4]
+		var v0 := Vector3(bx + p.x, bottom, bz + p.y)
+		var v1 := Vector3(bx + q.x, bottom, bz + q.y)
+		var v2 := Vector3(bx + q.x, top, bz + q.y)
+		var v3 := Vector3(bx + p.x, top, bz + p.y)
+		for v in [v0, v2, v1, v0, v3, v2]:
+			st.add_vertex(v)
+	st.generate_normals()
+	var proxy := st.commit()
+	var material := StandardMaterial3D.new()
+	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	proxy.surface_set_material(0, material)
+	_tree_shadow_proxies[tree] = proxy
+	return proxy
+
+
+func _ellipsoid_point(centre: Vector3, radii: Vector3, theta: float, phi: float) -> Vector3:
+	return centre + Vector3(
+		sin(theta) * cos(phi) * radii.x, cos(theta) * radii.y, sin(theta) * sin(phi) * radii.z
+	)
+
+
+func _surface_aabb(mesh: Mesh, surface: int) -> AABB:
+	var verts: PackedVector3Array = mesh.surface_get_arrays(surface)[Mesh.ARRAY_VERTEX]
+	if verts.is_empty():
+		return mesh.get_aabb()
+	var box := AABB(verts[0], Vector3.ZERO)
+	for v in verts:
+		box = box.expand(v)
+	return box
+
+
 func _finish_tree_layers(
 	layers: Array[MultiMeshInstance3D], counters: PackedInt32Array
 ) -> void:

@@ -332,3 +332,16 @@ C4 has reached diminishing returns. The remaining per-material costs at High are
   - Captures differ only in animated water, foliage and flags; the rock pixels are identical.
 - **Guard:** `_check_rock_scans` now requires each bake to exist, to reference ≥ 3 scan textures, and to match a fresh source build (triangle count and bounds). Changing `ROCK_SCAN_MAX_TRIS` without re-baking fails as "stale".
 - **Remaining size:** the scans' 15 × 1k BPTC textures (~21 MB with mips) are now the bulk of the rock cost. Halving the ARM (AO/roughness/metal) maps to 512 would save ~5 MB if needed.
+
+### 2026-12-25: foliage cost is tree shadow casting, not overdraw
+
+- **Re-measured after E2/E3** (2560x1364 High, material slot-culling): `foliage_card` 0.26 ms overview, 0.64 ms close; `foliage` 0.23 / −0.06; `grass_blade` 0.19 / 0.11. On-screen overdraw is no longer a large item.
+- **Where the close-shot 0.64 ms went:** per object, almost all of it was pine and broadleaf cells standing *behind* the walls (0.36 + 0.32 ms), against 0.09 ms for the ivy in frame. `render_profile.gd --prefix … --shadows` (new: toggles shadow casting instead of visibility) put tree shadow casting at **0.82 ms close and 0.44 ms overview**. Every alpha-scissored leaf card ran its fragment shader in all four cascades.
+- **Fix (`_split_tree_shadows()`, after cellify):** each GLB tree cell draws without casting, plus two shadows-only twins switched by camera distance (`visibility_range`):
+  - Up to `TREE_CARD_SHADOW_RANGE` (70 m): the same cards on the shared MultiMesh, so near shadows keep their dappling.
+  - Beyond it: an opaque crown proxy (a 120-triangle ellipsoid at 0.95 of the card bounds plus a trunk prism, StandardMaterial3D). That takes the depth-only fast path, with no fragment shader.
+  - Past ~50 m trees fall in cascades 3–4 (0.1–0.2 m texels), where the card gaps blur anyway.
+  - A 0.78 proxy left mid-distance groves flat: the outer cards lost the self-shadowing the upper cards gave them. At 0.95 the crown interiors shade again (grove crop brightness 82.4 vs 84.0, contrast 28.3 vs 29.2).
+- **Cost, same-session A/B:** trees 1.08 → 0.50 ms close and 0.76 → 0.37 ms overview. Frame 11.61 → 11.02 ms and 14.76 → 14.38 ms.
+- **Look:** captures on all five sites are equivalent. Mean per-pixel differences are 0.5–3/255, mostly animated foliage and water; image brightness is within 1.1/255.
+- **Test:** `_check_tree_shadow_split` checks that the visible layer stops casting, the card twin shares the MultiMesh and ends at the range, and the proxy starts there, is opaque, has < 200 triangles and stays inside the tree bounds.

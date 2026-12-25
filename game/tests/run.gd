@@ -134,6 +134,7 @@ func _initialize() -> void:
 	_check_rock_scans(failures)
 	_check_tree_variety(failures)
 	_check_wall_ivy(failures)
+	_check_tree_shadow_split(failures)
 
 	if not failures.is_empty():
 		_for_each_failure(failures)
@@ -2536,6 +2537,46 @@ func _check_wall_ivy(failures: Array[String]) -> void:
 		failures.append("Summer ivy tint is oversaturated: %s linear." % leaf)
 	props.free()
 	print("E3 wall ivy OK: %d patch variants, summer leaf %s" % [meshes.size(), leaf])
+
+
+## Foliage cost: a GLB tree layer stops casting itself and gets a shadows-only
+## card twin (near) and an opaque low-poly crown proxy (far), switched by
+## camera distance at the same range.
+func _check_tree_shadow_split(failures: Array[String]) -> void:
+	var script: Variant = load("res://scripts/environment_props.gd")
+	var props: Node = (script as GDScript).new()
+	props.call("_ensure_meshes")
+	var pines: Array = props.get("_pine_meshes")
+	if pines.is_empty():
+		failures.append("No pine GLB variants loaded for the shadow split check.")
+		props.free()
+		return
+	var tree: Mesh = pines[0]
+	var layer: MultiMeshInstance3D = props.call("_create_layer", "Pines_0", tree, null, 4, true, false)
+	layer.multimesh.visible_instance_count = 4
+	props.call("_split_tree_shadows")
+	var near := props.get_node_or_null("Pines_0_shadow_cards") as MultiMeshInstance3D
+	var far := props.get_node_or_null("Pines_0_shadow_proxy") as MultiMeshInstance3D
+	var range_m: float = props.get("TREE_CARD_SHADOW_RANGE")
+	if layer.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+		failures.append("Visible tree layer still casts shadows after the split.")
+	if near == null or far == null:
+		failures.append("Tree shadow split did not create card and proxy casters.")
+	else:
+		if near.multimesh != layer.multimesh or near.visibility_range_end != range_m \
+				or near.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY:
+			failures.append("Near tree shadow caster is not a shadows-only card twin ending at %.0f m." % range_m)
+		if far.visibility_range_begin != range_m \
+				or far.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY:
+			failures.append("Far tree shadow proxy is not shadows-only from %.0f m." % range_m)
+		var proxy := far.multimesh.mesh
+		var tris := proxy.get_faces().size() / 3
+		if tris > 200 or not tree.get_aabb().grow(0.01).encloses(proxy.get_aabb()):
+			failures.append("Tree shadow proxy has %d tris or leaves the tree bounds." % tris)
+		if not (proxy.surface_get_material(0) is StandardMaterial3D):
+			failures.append("Tree shadow proxy must be opaque StandardMaterial3D (depth-only fast path).")
+	props.free()
+	print("Tree shadow split OK: cards to %.0f m, opaque crown proxy beyond" % range_m)
 
 
 ## D1: every curated site has a look profile under res://sites/looks/, its
