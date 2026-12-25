@@ -8,7 +8,7 @@ extends SceneTree
 ## "GrassChunk_12" and "GrassChunk_13" are costed together.
 ##
 ## Usage:
-##   godot --path game --resolution 1280x720 --script res://tools/render_profile.gd -- [--shot close|overview] [--top 25]
+##   godot --path game --resolution 1280x720 --script res://tools/render_profile.gd -- [--shot close|overview] [--top 25] [--quality ultra] [--only StandardMaterial3D]
 
 const SHOTS := {
 	"overview": {"eye": Vector3(68.0, 56.0, 74.0), "target": Vector3(0.0, 21.0, 2.0), "fov": 45.0},
@@ -100,6 +100,9 @@ func _settle(frames: int = 5) -> void:
 
 
 var _vp_rid: RID
+## When set (e.g. "StandardMaterial3D"), the instance-group table is skipped
+## and the material table lists that material's slots per object group.
+var _only := ""
 
 
 ## Median GPU render time (ms) of the main viewport over `frames` frames.
@@ -113,33 +116,6 @@ func _gpu_ms(frames: int = 40) -> float:
 	return float(samples[samples.size() / 2])
 
 
-## Shader (or material class) that draws this instance, for per-shader costing.
-func _shader_key(gi: GeometryInstance3D) -> String:
-	var mat: Material = gi.material_override
-	if mat == null and gi is MeshInstance3D:
-		var mi := gi as MeshInstance3D
-		if mi.mesh != null and mi.mesh.get_surface_count() > 0:
-			mat = mi.get_active_material(0)
-	elif mat == null and gi is MultiMeshInstance3D:
-		var mmi := gi as MultiMeshInstance3D
-		if mmi.multimesh != null and mmi.multimesh.mesh != null and mmi.multimesh.mesh.get_surface_count() > 0:
-			mat = mmi.multimesh.mesh.surface_get_material(0)
-	if mat is ShaderMaterial and (mat as ShaderMaterial).shader != null:
-		var path := (mat as ShaderMaterial).shader.resource_path
-		return path.get_file() if not path.is_empty() else "<inline shader>"
-	return mat.get_class() if mat != null else "<no material>"
-
-
-func _collect_by_shader(node: Node, out: Dictionary) -> void:
-	if node is GeometryInstance3D and (node as GeometryInstance3D).visible:
-		var key := _shader_key(node as GeometryInstance3D)
-		if not out.has(key):
-			out[key] = []
-		out[key].append(node)
-	for child in node.get_children():
-		_collect_by_shader(child, out)
-
-
 func _measure() -> Vector2i:
 	await _settle(4)
 	return Vector2i(
@@ -151,18 +127,24 @@ func _measure() -> Vector2i:
 func _run() -> void:
 	var shot_name := "overview"
 	var top := 25
+	var quality := "ultra"
 	var args := OS.get_cmdline_user_args()
 	for i in range(args.size()):
 		if args[i] == "--shot" and i + 1 < args.size():
 			shot_name = args[i + 1]
 		elif args[i] == "--top" and i + 1 < args.size():
 			top = int(args[i + 1])
+		elif args[i] == "--quality" and i + 1 < args.size():
+			quality = args[i + 1]
+		elif args[i] == "--only" and i + 1 < args.size():
+			_only = args[i + 1]
 
 	# Frame times are meaningless under vsync (they quantise to the refresh).
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	var main: Node = (load("res://scenes/main.tscn") as PackedScene).instantiate()
 	root.add_child(main)
 	await _settle(12)
+	main.call("_apply_graphics_quality", quality)
 	for prop in ["_hud", "_agent_panel", "_photo_mode", "_codex_panel", "_commission_panel", "_settings_panel", "_coplay_panel"]:
 		var ui = main.get(prop)
 		if ui is CanvasItem or ui is CanvasLayer:
@@ -216,7 +198,7 @@ func _run() -> void:
 
 	# Attribute render-buffer memory by toggling the heavy Environment effects.
 	var env: Environment = main.get("_environment")
-	if env != null:
+	if env != null and _only.is_empty():
 		for fx in ["sdfgi_enabled", "volumetric_fog_enabled", "ssil_enabled", "ssao_enabled", "glow_enabled"]:
 			if not bool(env.get(fx)):
 				continue
@@ -229,8 +211,19 @@ func _run() -> void:
 			env.set(fx, true)
 			await _settle(180 if fx == "sdfgi_enabled" else 6)
 
+	# Noise floor: the same off/on/off measurement with nothing hidden. Rows
+	# within a few times this of zero are not real costs.
+	var noise: Array = []
+	for _k in range(6):
+		var a_ms := await _gpu_ms()
+		var b_ms := await _gpu_ms()
+		noise.append(absf(a_ms - b_ms))
+	noise.sort()
+	print("render_profile: noise floor (median |A-A| of 6 null toggles) %.3f ms, max %.3f ms" % [noise[3], noise[5]])
+
 	var groups := {}
-	_collect(main, groups)
+	if _only.is_empty():
+		_collect(main, groups)
 	var rows: Array = []
 	for key in groups.keys():
 		var nodes: Array = groups[key]
@@ -250,21 +243,81 @@ func _run() -> void:
 		var r: Dictionary = rows[i]
 		print("render_profile: %-48s %6d %7d %9.2fM %8.2f" % [r["key"], r["count"], r["draws"], r["prims"] / 1.0e6, r["gpu"]])
 
-	# Same, grouped by the shader that draws each instance.
-	var by_shader := {}
-	_collect_by_shader(main, by_shader)
+	# Same, by the material that draws each surface. Multi-surface meshes
+	# (tree trunk + canopy) are split correctly: instead of hiding instances,
+	# each material slot is swapped for a vertex-culling material, so only that
+	# surface's cost (all passes, shadows included) disappears.
+	var slots: Array = []
+	_collect_material_slots(main, slots, {})
+	var cull_mat := ShaderMaterial.new()
+	cull_mat.shader = Shader.new()
+	cull_mat.shader.code = "shader_type spatial;\nrender_mode unshaded, cull_disabled;\nvoid vertex() { POSITION = vec4(0.0, 0.0, -2.0, 1.0); }\nvoid fragment() { ALBEDO = vec3(0.0); }\n"
+	var buckets := {}
+	for slot in slots:
+		var bkey: String = slot["key"] if _only.is_empty() else ("%s  [%s]" % [slot["label"], slot["key"]])
+		if not _only.is_empty() and slot["key"] != _only:
+			continue
+		if not buckets.has(bkey):
+			buckets[bkey] = []
+		buckets[bkey].append(slot)
 	var shader_rows: Array = []
-	for key in by_shader.keys():
-		var nodes: Array = by_shader[key]
-		for n in nodes:
-			(n as GeometryInstance3D).visible = false
+	for key in buckets.keys():
+		var bucket: Array = buckets[key]
+		var with_a := await _gpu_ms()
+		for slot in bucket:
+			_swap_slot(slot, cull_mat)
 		var without_gpu := await _gpu_ms()
-		for n in nodes:
-			(n as GeometryInstance3D).visible = true
-		var with_gpu := await _gpu_ms()
-		shader_rows.append({"key": key, "count": nodes.size(), "gpu": with_gpu - without_gpu})
+		for slot in bucket:
+			_swap_slot(slot, slot["mat"])
+		var with_b := await _gpu_ms()
+		shader_rows.append({"key": key, "count": bucket.size(), "gpu": 0.5 * (with_a + with_b) - without_gpu})
 	shader_rows.sort_custom(func(a, b): return a["gpu"] > b["gpu"])
-	print("render_profile: %-48s %6s %9s" % ["shader (GPU ms saved when hidden)", "nodes", "GPU ms"])
-	for r in shader_rows:
-		print("render_profile: %-48s %6d %8.2f" % [r["key"], r["count"], r["gpu"]])
+	print("render_profile: %-60s %6s %9s" % ["material (GPU ms saved when its surfaces are culled)", "slots", "GPU ms"])
+	for i in range(shader_rows.size() if _only.is_empty() else mini(top, shader_rows.size())):
+		var r: Dictionary = shader_rows[i]
+		print("render_profile: %-60s %6d %8.2f" % [r["key"], r["count"], r["gpu"]])
 	quit(0)
+
+
+func _material_key(m: Material) -> String:
+	if m is ShaderMaterial and (m as ShaderMaterial).shader != null:
+		var path := (m as ShaderMaterial).shader.resource_path
+		return path.get_file() if not path.is_empty() else "<inline shader>"
+	return m.get_class()
+
+
+## Every visible material slot: (instance override | surface override | mesh
+## surface material), deduplicated for meshes shared by several instances.
+func _collect_material_slots(node: Node, out: Array, seen: Dictionary) -> void:
+	if node is GeometryInstance3D and (node as GeometryInstance3D).visible:
+		var gi := node as GeometryInstance3D
+		var label := RegEx.create_from_string("_cell.*$").sub(_group_key(node), "")
+		if gi.material_override != null:
+			out.append({"key": _material_key(gi.material_override), "label": label, "kind": 0, "obj": gi, "idx": 0, "mat": gi.material_override})
+		else:
+			var mesh: Mesh = null
+			if gi is MeshInstance3D:
+				mesh = (gi as MeshInstance3D).mesh
+			elif gi is MultiMeshInstance3D and (gi as MultiMeshInstance3D).multimesh != null:
+				mesh = (gi as MultiMeshInstance3D).multimesh.mesh
+			if mesh != null:
+				for si in range(mesh.get_surface_count()):
+					if gi is MeshInstance3D and (gi as MeshInstance3D).get_surface_override_material(si) != null:
+						var m := (gi as MeshInstance3D).get_surface_override_material(si)
+						out.append({"key": _material_key(m), "label": label, "kind": 1, "obj": gi, "idx": si, "mat": m})
+					elif mesh.surface_get_material(si) != null:
+						var id := "%d:%d" % [mesh.get_instance_id(), si]
+						if seen.has(id):
+							continue
+						seen[id] = true
+						var m2 := mesh.surface_get_material(si)
+						out.append({"key": _material_key(m2), "label": label, "kind": 2, "obj": mesh, "idx": si, "mat": m2})
+	for child in node.get_children():
+		_collect_material_slots(child, out, seen)
+
+
+func _swap_slot(slot: Dictionary, mat: Material) -> void:
+	match int(slot["kind"]):
+		0: (slot["obj"] as GeometryInstance3D).material_override = mat
+		1: (slot["obj"] as MeshInstance3D).set_surface_override_material(int(slot["idx"]), mat)
+		2: (slot["obj"] as Mesh).surface_set_material(int(slot["idx"]), mat)

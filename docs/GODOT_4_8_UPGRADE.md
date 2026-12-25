@@ -199,3 +199,29 @@ The look-dev captures are visually equivalent and their mean colour and contrast
 | Ultra | 21.6 ms (46 fps) | 18.0 ms | 19.1 ms |
 
 High now has about 2 ms of headroom under 16.7 ms on every look-dev camera.
+
+### 2026-12-25: C4 StandardMaterial3D props: a profiler misattribution
+
+The "StandardMaterial3D 1.76 ms" row was wrong. Every tree MultiMesh, plus the heath, ivy and shrub MultiMeshes, has a StandardMaterial3D trunk or stem on one surface and a `foliage` / `foliage_card` canopy on the other. `render_profile.gd` keyed each instance by surface 0 and hid whole instances, so canopy cost was booked as trunk cost. An interleaved category test confirmed it: hiding the "StandardMaterial3D" trees saved 1.6 ms, nearly all of it from pine and broadleaf canopies.
+
+`render_profile.gd` now:
+- **Material table:** costs each material by swapping its slots (instance override, surface override or mesh surface) for a vertex-culling material, so a multi-surface mesh is split correctly and shadow passes are included.
+- **Noise floor:** prints a null-toggle noise floor first.
+- **Options:** adds `--quality <preset>` and `--only <material>`, which gives per-object rows for one material.
+
+Corrected table (overview, 2560x1364, High, noise floor 0.02 ms):
+
+| Material | GPU ms when culled |
+|---|---|
+| terrain | 1.20 |
+| water | 0.85 |
+| horizon_terrain | 0.68 |
+| foliage | 0.47 |
+| foliage_card | 0.27 |
+| grass_blade | 0.22 |
+| cliff_rock | 0.12 |
+| copper_roof | −0.03 |
+| StandardMaterial3D (621 slots) | −0.13 |
+| masonry_simple | −0.62 (culling it exposes terrain) |
+
+No StandardMaterial3D object group is above the noise floor; the largest, window mullions, is 0.07 ms. **No StandardMaterial3D work is warranted.** At High, materials total about 3.7 ms of the 14.6 ms frame. The rest is fixed cost (shadows, SSIL, contact shadows, volumetric fog, post) that scales with render resolution.
