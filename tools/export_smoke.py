@@ -7,18 +7,24 @@
    `--export-pack`, which validates the presets, filters and resource
    conversion without needing the platform export templates.
 
-Full binary exports (`--export-release`) additionally need the Godot export
-templates for the pinned version installed.
+With `--full`, also run `--export-release` for every preset whose release
+GDExtension library is staged in game/bin/ (python3 tools/build_core.py
+--release), check the library was copied next to the binary, and run the
+host-platform binary headless for 300 frames from an unrelated working
+directory. Needs the Godot export templates for the pinned version.
+Presets without a staged library are skipped with a note, not failed.
 
-Usage:  python3 tools/export_smoke.py [--godot godot] [--out build/export_smoke]
+Usage:  python3 tools/export_smoke.py [--godot godot] [--out build/export_smoke] [--full]
 """
 from __future__ import annotations
 
 import argparse
 import configparser
 import pathlib
+import platform
 import subprocess
 import sys
+import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 GAME = ROOT / "game"
@@ -35,6 +41,49 @@ def run(cmd: list[str], label: str) -> str:
     return out
 
 
+# preset name -> (platform tag, binary file name, staged release library)
+FULL_EXPORTS = {
+    "Linux": ("linux", "keepwright.x86_64", "libkeep_gd.linux.release.x86_64.so"),
+    "Windows": ("windows", "keepwright.exe", "keep_gd.windows.release.x86_64.dll"),
+}
+
+
+def full_export(godot: str, name: str, out_dir: pathlib.Path) -> None:
+    if name not in FULL_EXPORTS:
+        print(f"  {name}: no full-export recipe, skipped")
+        return
+    plat, binary, library = FULL_EXPORTS[name]
+    if not (GAME / "bin" / library).exists():
+        print(f"  {name}: game/bin/{library} not staged, full export skipped")
+        return
+    target = out_dir / plat
+    target.mkdir(parents=True, exist_ok=True)
+    for stale in target.iterdir():
+        stale.unlink()
+    log = run([godot, "--headless", "--path", str(GAME), "--export-release", name, str(target / binary)],
+              f"export release {name}")
+    if "ERROR" in log:
+        print("\n".join([l for l in log.splitlines() if "ERROR" in l][:20]))
+        sys.exit(f"[export_smoke] export release {name} logged errors")
+    for expected in (binary, pathlib.Path(binary).stem + ".pck", library):
+        path = target / expected
+        if not path.is_file() or path.is_symlink():
+            sys.exit(f"[export_smoke] export release {name}: missing {path}")
+    print(f"  {name}: {binary} + pck + {library} -> {target}")
+    host = "windows" if platform.system().lower().startswith("win") else "linux"
+    if plat != host:
+        return
+    with tempfile.TemporaryDirectory() as elsewhere:
+        proc = subprocess.run([str(target / binary), "--headless", "--quit-after", "300"],
+                              cwd=elsewhere, capture_output=True, text=True, timeout=300)
+    out = proc.stdout + proc.stderr
+    errors = [l for l in out.splitlines() if "ERROR" in l]
+    if proc.returncode != 0 or errors or "godot-rust" not in out or " built in " not in out:
+        print(out[-4000:])
+        sys.exit(f"[export_smoke] exported {name} binary did not run cleanly")
+    print(f"  {name}: binary ran 300 frames headless from {elsewhere}, keep-gd loaded, site built")
+
+
 def preset_names() -> list[str]:
     cfg = configparser.ConfigParser(strict=False, interpolation=None)
     cfg.read(GAME / "export_presets.cfg")
@@ -49,6 +98,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--godot", default="godot")
     parser.add_argument("--out", default=str(ROOT / "build" / "export_smoke"))
+    parser.add_argument("--full", action="store_true", help="also --export-release and run the binary")
     args = parser.parse_args()
     out_dir = pathlib.Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -76,6 +126,9 @@ def main() -> None:
         if not pck.exists() or pck.stat().st_size < MIN_PCK_BYTES:
             sys.exit(f"[export_smoke] export pack {name} missing or too small: {pck}")
         print(f"  {name}: {pck.stat().st_size / 1048576:.1f} MB -> {pck}")
+    if args.full:
+        for name in names:
+            full_export(args.godot, name, out_dir)
     print("[export_smoke] OK")
 
 

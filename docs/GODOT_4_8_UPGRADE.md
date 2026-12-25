@@ -84,7 +84,7 @@ Each step follows the look-dev rule: capture locked shots before and after, chan
 ### Phase D: code health (incremental)
 - **D1** Move per-site look parameters out of `main.gd`/`environment_props.gd`/`castle_life.gd` branches into data (a per-site look profile next to `sites/`). **Done 2026-12-25** for the look (terrain, water, shadow rig, sun, fog, ambient); prop placement and heraldry stay in code (see log).
 - **D2** Shared `.gdshaderinc` for masonry and masonry_cutaway. **Done 2026-12-25** (see log).
-- **D3** Linux/Windows `export_presets.cfg` plus a CI-able export smoke test that loads every asset through `ResourceLoader`. **Done 2026-12-25**, except the full binary export, which needs templates (see log).
+- **D3** Linux/Windows `export_presets.cfg` plus a CI-able export smoke test that loads every asset through `ResourceLoader`. **Done 2026-12-25.** The Linux release binary export is verified. The Windows binary export needs a Windows build of keep-gd (see log).
 
 ### Phase E: assets
 - **E1** Boulders: add 3–4 more CC0 rock scans (Poly Haven), wider scale distribution, clustered (Poisson + cluster) placement instead of uniform scatter, fewer bright sprigs. **Done 2026-12-25** (see log).
@@ -254,6 +254,13 @@ C4 has reached diminishing returns. The remaining per-material costs at High are
 - **Driver:** `tools/export_smoke.py` runs import, the load-all test, and `--export-pack` for every preset. That validates presets, filters and resource conversion without export templates. Both PCKs build (75 MB).
 - **Export blocker fixed:** `environment_props.gd` parsed the tree, cliff and CC0 rock models at runtime with `GLTFDocument` from the source `.glb`/`.gltf`, behind a `FileAccess.file_exists("res://…")` guard. Exported PCKs contain only the imported scenes, so in a real build every tree, cliff and scanned boulder would have silently vanished. `_instantiate_model()` now loads the imported `PackedScene` through `ResourceLoader` and keeps the GLTFDocument parse only as the fresh-checkout fallback. Look-dev captures are unchanged: identical means, with per-pixel differences only from the animated grass.
 - **Not verified here:** full binary exports (`--export-release`), which need the 4.8 export templates. That includes whether the GDExtension library, referenced as `res://../core/target/release/libkeep_gd.so` outside the project folder, is copied next to the binary. (Fixed below: the library now lives in `res://bin/`.) Next step once templates are installed: export Linux release and run the binary headless for a few hundred frames.
+
+### 2026-12-25: Full binary export with the 4.8 templates
+
+- **Templates:** the official `Godot_v4.8-stable_export_templates.tpz` (1.35 GB, SHA-512 checked against the release's `SHA512-SUMS.txt`) is installed in `~/.local/share/godot/export_templates/4.8.stable/` (2.0 GB unpacked).
+- **Linux release:** `--export-release Linux` writes `keepwright.x86_64` (75.8 MB), `keepwright.pck` (103 MB) and `libkeep_gd.linux.release.x86_64.so` (5.9 MB). The exporter followed the `game/bin/` symlink and copied a real file. Run from an unrelated directory, the binary loads godot-rust in release mode ("safeguards balanced") and builds Bohus (19,455 blocks) with no errors, both headless for 300 frames and windowed on Vulkan/RX 6600 for 600 frames.
+- **Windows release:** the export fails only because `game/bin/keep_gd.windows.release.x86_64.dll` doesn't exist. This machine has no Windows cross toolchain (no rustup target, no mingw). Build keep-gd on Windows (`python3 tools/build_core.py --release` copies the DLL into `game/bin/`), or add `x86_64-pc-windows-gnu` plus mingw here, then export.
+- **Repeatable:** `python3 tools/export_smoke.py --full` runs the release export for every preset whose library is staged, checks that the binary, pck and library were written, and runs the host binary headless for 300 frames from a temporary directory. Presets without a staged library are skipped with a note.
 
 ### 2026-12-25: GDExtension library path inside the project
 
