@@ -43,6 +43,17 @@ extends Resource
 @export_group("Masonry")
 @export var wet_base_y := 6.0
 @export var dual_brick_mode := false
+## Wall stone texture set under res://assets/textures/pbr/ (albedo.jpg,
+## normal/roughness/ao/height.png) and its grade. In dual_brick_mode it is the
+## fieldstone base under the brick.
+@export var wall_stone_set := "cc0_castle_wall_slates"
+@export var wall_stone_tint := Color(0.64, 0.70, 0.78)
+@export var wall_stone_desaturate := 0.34
+@export var wall_stone_tile_scale := 0.24
+## Round towers laid in brick above a stone base, by document name (Bohus's
+## Röda Tornet), and the fraction of the drum height where the brick starts.
+@export var brick_tower_names: PackedStringArray = PackedStringArray()
+@export var brick_tower_from := 0.45
 
 ## Sun shadow rig (restored every frame by main._enforce_shadow_rig()).
 @export_group("Shadows")

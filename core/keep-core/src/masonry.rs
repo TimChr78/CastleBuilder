@@ -2845,12 +2845,19 @@ fn layout_range(
         if y1 <= y0 {
             break;
         }
-        // Keep each stepped gable course cleanly tucked beneath the pitched
-        // roof slab thickness so gable blocks never poke through the roof slope.
-        let run_half = ((((ridge_y - y1) as f64 / pitch_tan) as i64) + 60).clamp(0, half_w);
-        // Never stop short of the apex: the final course keeps a minimum
-        // half-run so no triangular pinhole is left under the ridge.
-        let run_half = run_half.max(220).min(half_w);
+        // Each gable course is a trapezoid following the roof slope: its
+        // bottom edge spans the roof width at y0 and its top edge the width at
+        // y1. (Rectangular steps sized to the top edge left a triangular notch
+        // under the roof at every course, which showed the sky through the
+        // gable.) The +60 keeps the courses tucked under the roof slab.
+        let half_run_at = |y: i64| -> i64 {
+            let run = ((((ridge_y - y) as f64 / pitch_tan) as i64) + 60).clamp(0, half_w);
+            // Never stop short of the apex: the final course keeps a minimum
+            // half-run so no triangular pinhole is left under the ridge.
+            run.max(220).min(half_w)
+        };
+        let run_half = half_run_at(y0);
+        let run_half_top = half_run_at(y1);
         let bond = if course_index % 2 == 0 { 0 } else { 475 };
         for face in [SquareFace::PosU, SquareFace::NegU] {
             let (d0, d1) = if matches!(face, SquareFace::PosU) {
@@ -2879,8 +2886,8 @@ fn layout_range(
                     face,
                     a0b,
                     a1b,
-                    a0b,
-                    a1b,
+                    a0b.clamp(-run_half_top, run_half_top),
+                    a1b.clamp(-run_half_top, run_half_top),
                     d0,
                     d1,
                     d0,

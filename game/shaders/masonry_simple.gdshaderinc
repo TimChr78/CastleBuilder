@@ -29,6 +29,11 @@ uniform sampler2D slate_roof_normal_tex : hint_normal, filter_linear_mipmap_anis
 uniform sampler2D slate_roof_roughness_tex : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D slate_roof_ao_tex : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform float brick_transition_y = 6.2;
+// One round tower laid in brick above a stone base (Bohus's Röda Tornet):
+// xy = plan centre (world x, z), z = drum radius, w = world y where the brick
+// starts. Set from the site look's brick_tower_names (main._apply_brick_towers).
+uniform bool brick_drum_enabled = false;
+uniform vec4 brick_drum = vec4(0.0, 0.0, 0.0, 0.0);
 
 uniform vec3 stone_tint : source_color = vec3(0.72, 0.76, 0.82);
 uniform float desaturate : hint_range(0.0, 1.0) = 0.38;
@@ -184,6 +189,7 @@ void fragment() {
 
 	float dual_brick_mask_out = 0.0;
 	float slate_roof_mask = 0.0;
+	float brick_drum_mask = 0.0;
 	if (dual_brick_mode) {
 		// Trakai Island Castle dual-zone CC0 PBR Baltic Brick Gothic masonry:
 		// glacial fieldstone rubble below ~6.2 m transitioning crisply into
@@ -235,17 +241,22 @@ void fragment() {
 			v_world_pos.y + seam_noise
 		);
 
-		// Crisp pale-grey/buff glacial moraine fieldstone boulders on the lower
-		// walls with high-contrast dark mortar crevices.
+		// Glacial moraine fieldstone: the rounded rubble set (cc0_stone_wall) is
+		// a warm buff limestone, so pull it toward the cool grey of Lithuanian
+		// erratics while keeping some of each stone's own warm/pink variation,
+		// and keep the dark mortar crevices.
 		float stone_luma = dot(alb, vec3(0.299, 0.587, 0.114));
-		vec3 fieldstone = mix(alb, vec3(stone_luma), 0.44) * vec3(1.26, 1.22, 1.15);
-		float boulder_contrast = mix(0.68, 1.16, smoothstep(0.18, 0.82, tex_ao));
+		// Grade measured against docs/lookdev/references/trakai: the
+		// reference fieldstone is mid grey-brown (linear ~0.15), the raw set
+		// is ~0.31, so the multiplier roughly halves it.
+		vec3 fieldstone = mix(alb, vec3(stone_luma), 0.40) * vec3(0.50, 0.48, 0.50);
+		float boulder_contrast = mix(0.62, 1.10, smoothstep(0.18, 0.82, tex_ao));
 		fieldstone *= boulder_contrast;
 
 		// Rich, warm sunlit Baltic Brick Gothic terracotta-red brickwork
 		// (deep burnt orange-red in sun, never muddy brown or pale peach).
 		vec3 brick_lifted = pow(max(brick_alb, vec3(0.001)), vec3(0.88));
-		vec3 gothic_brick = brick_lifted * vec3(1.16, 0.78, 0.56);
+		vec3 gothic_brick = brick_lifted * vec3(1.14, 0.64, 0.50);
 		float brick_luma = dot(gothic_brick, vec3(0.299, 0.587, 0.114));
 		gothic_brick = mix(vec3(brick_luma), gothic_brick, 1.18);
 		float clinker = vnoise(v_world_pos.xz * 0.38 + vec2(v_world_pos.y * 0.30, 2.1));
@@ -359,6 +370,26 @@ void fragment() {
 			tex_ao = mix(tex_ao, s_ao, s_slope);
 			slate_roof_mask = s_slope;
 		}
+		if (brick_drum_enabled) {
+			float d_axis = length(v_world_pos.xz - brick_drum.xy);
+			float b_seam = (vnoise(v_world_pos.xz * 0.9 + vec2(v_world_pos.y * 0.31, 2.3)) - 0.5) * 0.7;
+			brick_drum_mask = (1.0 - smoothstep(brick_drum.z + 0.05, brick_drum.z + 0.30, d_axis))
+				* smoothstep(brick_drum.w - 0.25, brick_drum.w + 0.25, v_world_pos.y + b_seam)
+				* (1.0 - slate_roof_mask);
+			if (brick_drum_mask > 0.01) {
+				vec2 d_uv = uv * 1.45;
+				vec3 d_alb = texture(brick_albedo_tex, d_uv).rgb;
+				// Weathered Swedish 16th-century red brick: deeper and duller
+				// than Trakai's sunlit Baltic brick, sooted by the granite.
+				vec3 d_luma = vec3(dot(d_alb, vec3(0.299, 0.587, 0.114)));
+				d_alb = mix(d_luma, d_alb, 0.85) * vec3(0.86, 0.60, 0.52);
+				vec3 d_nrm = texture(brick_normal_tex, d_uv).rgb * 2.0 - 1.0;
+				alb = mix(alb, d_alb, brick_drum_mask);
+				ts_nrm = normalize(mix(ts_nrm, d_nrm, brick_drum_mask));
+				rgh = mix(rgh, texture(brick_roughness_tex, d_uv).r, brick_drum_mask);
+				tex_ao = mix(tex_ao, mix(0.76, 1.0, texture(brick_ao_tex, d_uv).r), brick_drum_mask);
+			}
+		}
 	}
 
 	// Transform tangent-space normal into world space, then Godot view space.
@@ -377,7 +408,7 @@ void fragment() {
 	if (!dual_brick_mode) {
 		float luma = dot(alb, vec3(0.299, 0.587, 0.114));
 		vec3 graded_stone = mix(alb, vec3(luma), desaturate) * stone_tint;
-		alb = mix(graded_stone, alb, slate_roof_mask);
+		alb = mix(graded_stone, alb, max(slate_roof_mask, brick_drum_mask));
 	}
 
 	// Large-scale world-space weathering patches (6..16 m).
@@ -392,7 +423,7 @@ void fragment() {
 	// red Gothic brickwork stays clean and warm.
 	float moss_patch = smoothstep(0.42, 0.78, vnoise(v_world_pos.xz * 0.42 + vec2(v_world_pos.y * 0.28, 3.7)));
 	float joint_moss = smoothstep(0.32, 0.72, 1.0 - tex_ao) * moss_patch;
-	float moss_weight = dual_brick_mode ? (1.0 - dual_brick_mask_out) * 0.28 : 0.55;
+	float moss_weight = dual_brick_mode ? (1.0 - dual_brick_mask_out) * 0.28 : 0.55 * (1.0 - brick_drum_mask * 0.7);
 	alb = mix(alb, vec3(0.055, 0.085, 0.035), joint_moss * moss_weight);
 
 	ALBEDO = alb;

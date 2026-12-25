@@ -392,3 +392,28 @@ In-process `shader_ab.gd` A/B, 2560x1364 High unless noted:
   - On Trakai the lake lost its orange-brick castle mirror entirely and became plain blue.
   - Not worth one of the game's signature looks, so it was reverted.
 - **Revisit** only if a lower "Very low" tier is added for weak GPUs, where the copy is proportionally larger.
+
+### 2026-12-25: real-castle building audit (Bohus, Trakai)
+- **Bohus stone:**
+  - Walls had one recoloured slate texture everywhere, with white blocks.
+  - Now Poly Haven `castle_wall_varriation` (CC0), chosen per site via `SiteLook.wall_stone_set`, tint, desaturate and tile scale (`main._apply_wall_stone`).
+- **Röda Tornet:**
+  - Was grey although it is named for its brick.
+  - `SiteLook.brick_tower_names` now lays brick above 45% of the drum height, using the `brick_drum` shader mask.
+  - keep-gd exports tower names so the mask can find the tower.
+- **Trakai fieldstone:**
+  - Swapped to Poly Haven `stone_wall` (CC0).
+  - Graded down to the reference photos (linear ≈ 0.15); it was rendering near-white.
+- **Trakai brick:** pulled redder.
+  - G/R multiplier is 0.64/1.14, was 0.78/1.16.
+  - The gate crop now sits inside the reference sRGB range.
+- **Gables:** courses are trapezoids that follow the roof pitch (`masonry.rs`). The stepped rectangles left sky-visible notches on palace gables.
+- **Gothic openings:**
+  - The Trakai gate portal and arched windows are now equilateral pointed arches (`castle_life._pointed_arch_mesh`), not Romanesque semicircles.
+  - The gate has a brick reveal.
+- **Eaves:** gatehouse and round-tower soffits use the warm wood material; they were a black ring.
+- **Cost:** two 2K texture sets; the export PCK is 135 MB.
+- **Not done:**
+  - Trakai's flat courtyard ground.
+  - Trakai donjon gable is plain where the real one is crow-stepped.
+  - The Bohus inner wings share the curtain stone.

@@ -186,6 +186,7 @@ var _site_shadow_split_3 := 0.42
 var _active_site_id := "m0a_promontory"
 ## Base SiteLook of the active site (season overrides resolved on demand).
 var _site_look_base: SiteLook = null
+var _wall_stone_set := "cc0_castle_wall_slates"
 # Phase 35B: two lightweight localized FogVolumes over the upper Bohus river
 # valley bends. They are created once and only made visible on Bagaholmen, so
 # every other site keeps its clean aerial haze untouched.
@@ -387,6 +388,43 @@ func _set_masonry_parameter(parameter: StringName, value: Variant) -> void:
 		_cutaway_material.set_shader_parameter(parameter, value)
 
 
+## Bind the site's wall stone texture set and grade to both masonry passes.
+## The set is only reloaded when it changes between sites.
+func _apply_wall_stone(look: SiteLook) -> void:
+	if look.wall_stone_set != _wall_stone_set:
+		var base := "res://assets/textures/pbr/%s/" % look.wall_stone_set
+		_set_masonry_parameter("albedo_tex", _load_pbr_texture(base + "albedo.jpg"))
+		_set_masonry_parameter("normal_tex", _load_pbr_texture(base + "normal.png"))
+		_set_masonry_parameter("roughness_tex", _load_pbr_texture(base + "roughness.png"))
+		_set_masonry_parameter("ao_tex", _load_pbr_texture(base + "ao.png"))
+		_set_masonry_parameter("height_tex", _load_pbr_texture(base + "height.png"))
+		_wall_stone_set = look.wall_stone_set
+	_set_masonry_parameter("stone_tint", look.wall_stone_tint)
+	_set_masonry_parameter("desaturate", look.wall_stone_desaturate)
+	_set_masonry_parameter("tile_scale", look.wall_stone_tile_scale)
+
+
+## Lay the look's named round towers (Röda Tornet) in brick above
+## `brick_tower_from` of their height. The shader takes one drum.
+func _apply_brick_towers(elements: Array) -> void:
+	var look := _site_look()
+	var drum := Vector4.ZERO
+	var found := false
+	for element in elements:
+		if not (element is Dictionary) or str(element.get("kind", "")) != "tower":
+			continue
+		if not look.brick_tower_names.has(str(element.get("name", ""))):
+			continue
+		var centre: Vector2 = element.get("center", Vector2.ZERO)
+		var base_y := float(element.get("base_y", 0.0))
+		var height := float(element.get("height", 0.0))
+		drum = Vector4(centre.x, centre.y, float(element.get("radius", 0.0)), base_y + height * look.brick_tower_from)
+		found = true
+		break
+	_set_masonry_parameter("brick_drum_enabled", found)
+	_set_masonry_parameter("brick_drum", drum)
+
+
 ## Load a site's look profile; unknown ids fall back to the promontory look.
 func _load_site_look(site_id: String) -> SiteLook:
 	var path := SITE_LOOK_DIR + site_id + ".tres"
@@ -418,6 +456,7 @@ func _apply_site_look(site_id: String) -> void:
 
 	_set_masonry_parameter("dual_brick_mode", look.dual_brick_mode)
 	_set_masonry_parameter("brick_transition_y", 6.2)
+	_apply_wall_stone(look)
 	if _terrain_material != null:
 		for parameter in [
 			"grass_lush", "grass_dry", "grass_tint", "rock_tint", "bedrock_color", "scree_color",
@@ -2363,6 +2402,7 @@ func _apply_scene(
 	var element_array: Array = []
 	if scene_elements is Array:
 		element_array = scene_elements
+	_apply_brick_towers(element_array)
 	var terrain_mesh: Variant = data.get("terrain")
 	if _environment_props != null:
 		# Hand in the leaf-cluster / pine-bough textures before rebuilding so the

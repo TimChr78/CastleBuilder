@@ -76,6 +76,11 @@ Keepwright ships only procedural, self-made, MIT, CC0-1.0, CC-BY-4.0, or AI-gene
 | height.png | `game/assets/textures/pbr/cc0_castle_wall_slates/height.png` | Poly Haven (Dimitrios Savva / Rico Cilliers) | CC0-1.0 | [polyhaven.com/a/castle_wall_slates](https://polyhaven.com/a/castle_wall_slates) |
 | normal.png | `game/assets/textures/pbr/cc0_castle_wall_slates/normal.png` | Poly Haven (Dimitrios Savva / Rico Cilliers) | CC0-1.0 | [polyhaven.com/a/castle_wall_slates](https://polyhaven.com/a/castle_wall_slates) |
 | roughness.png | `game/assets/textures/pbr/cc0_castle_wall_slates/roughness.png` | Poly Haven (Dimitrios Savva / Rico Cilliers) | CC0-1.0 | [polyhaven.com/a/castle_wall_slates](https://polyhaven.com/a/castle_wall_slates) |
+| albedo.jpg | `game/assets/textures/pbr/cc0_castle_wall_varriation/albedo.jpg` | Poly Haven (Rob Tuytel) | CC0-1.0 | [polyhaven.com/a/castle_wall_varriation](https://polyhaven.com/a/castle_wall_varriation) |
+| ao.png | `game/assets/textures/pbr/cc0_castle_wall_varriation/ao.png` | Poly Haven (Rob Tuytel) | CC0-1.0 | [polyhaven.com/a/castle_wall_varriation](https://polyhaven.com/a/castle_wall_varriation) |
+| height.png | `game/assets/textures/pbr/cc0_castle_wall_varriation/height.png` | Poly Haven (Rob Tuytel) | CC0-1.0 | [polyhaven.com/a/castle_wall_varriation](https://polyhaven.com/a/castle_wall_varriation) |
+| normal.png | `game/assets/textures/pbr/cc0_castle_wall_varriation/normal.png` | Poly Haven (Rob Tuytel) | CC0-1.0 | [polyhaven.com/a/castle_wall_varriation](https://polyhaven.com/a/castle_wall_varriation) |
+| roughness.png | `game/assets/textures/pbr/cc0_castle_wall_varriation/roughness.png` | Poly Haven (Rob Tuytel) | CC0-1.0 | [polyhaven.com/a/castle_wall_varriation](https://polyhaven.com/a/castle_wall_varriation) |
 | albedo.png | `game/assets/textures/pbr/cc0_clay_roof_tiles_02/albedo.png` | Poly Haven | CC0-1.0 | [polyhaven.com/a/clay_roof_tiles_02](https://polyhaven.com/a/clay_roof_tiles_02) |
 | ao.png | `game/assets/textures/pbr/cc0_clay_roof_tiles_02/ao.png` | Poly Haven | CC0-1.0 | [polyhaven.com/a/clay_roof_tiles_02](https://polyhaven.com/a/clay_roof_tiles_02) |
 | height.png | `game/assets/textures/pbr/cc0_clay_roof_tiles_02/height.png` | Poly Haven | CC0-1.0 | [polyhaven.com/a/clay_roof_tiles_02](https://polyhaven.com/a/clay_roof_tiles_02) |
@@ -89,6 +94,11 @@ Keepwright ships only procedural, self-made, MIT, CC0-1.0, CC-BY-4.0, or AI-gene
 | ao.png | `game/assets/textures/pbr/cc0_roof_slates_03/ao.png` | Poly Haven (Dimitrios Savva / Rico Cilliers) | CC0-1.0 | [polyhaven.com/a/roof_slates_03](https://polyhaven.com/a/roof_slates_03) |
 | normal.png | `game/assets/textures/pbr/cc0_roof_slates_03/normal.png` | Poly Haven (Dimitrios Savva / Rico Cilliers) | CC0-1.0 | [polyhaven.com/a/roof_slates_03](https://polyhaven.com/a/roof_slates_03) |
 | roughness.png | `game/assets/textures/pbr/cc0_roof_slates_03/roughness.png` | Poly Haven (Dimitrios Savva / Rico Cilliers) | CC0-1.0 | [polyhaven.com/a/roof_slates_03](https://polyhaven.com/a/roof_slates_03) |
+| albedo.jpg | `game/assets/textures/pbr/cc0_stone_wall/albedo.jpg` | Poly Haven (Charlotte Baglioni / Dario Barresi) | CC0-1.0 | [polyhaven.com/a/stone_wall](https://polyhaven.com/a/stone_wall) |
+| ao.png | `game/assets/textures/pbr/cc0_stone_wall/ao.png` | Poly Haven (Charlotte Baglioni / Dario Barresi) | CC0-1.0 | [polyhaven.com/a/stone_wall](https://polyhaven.com/a/stone_wall) |
+| height.png | `game/assets/textures/pbr/cc0_stone_wall/height.png` | Poly Haven (Charlotte Baglioni / Dario Barresi) | CC0-1.0 | [polyhaven.com/a/stone_wall](https://polyhaven.com/a/stone_wall) |
+| normal.png | `game/assets/textures/pbr/cc0_stone_wall/normal.png` | Poly Haven (Charlotte Baglioni / Dario Barresi) | CC0-1.0 | [polyhaven.com/a/stone_wall](https://polyhaven.com/a/stone_wall) |
+| roughness.png | `game/assets/textures/pbr/cc0_stone_wall/roughness.png` | Poly Haven (Charlotte Baglioni / Dario Barresi) | CC0-1.0 | [polyhaven.com/a/stone_wall](https://polyhaven.com/a/stone_wall) |
 | albedo.png | `game/assets/textures/pbr/cc0_weathered_brown_planks/albedo.png` | Poly Haven | CC0-1.0 | [polyhaven.com/a/weathered_brown_planks](https://polyhaven.com/a/weathered_brown_planks) |
 | ao.png | `game/assets/textures/pbr/cc0_weathered_brown_planks/ao.png` | Poly Haven | CC0-1.0 | [polyhaven.com/a/weathered_brown_planks](https://polyhaven.com/a/weathered_brown_planks) |
 | height.png | `game/assets/textures/pbr/cc0_weathered_brown_planks/height.png` | Poly Haven | CC0-1.0 | [polyhaven.com/a/weathered_brown_planks](https://polyhaven.com/a/weathered_brown_planks) |
@@ -160,7 +170,7 @@ These manifest entries are not part of a shipped build.
 
 | Licence | Shipped entries |
 | --- | ---: |
-| CC0-1.0 | 51 |
+| CC0-1.0 | 61 |
 | self-made | 55 |
 
 Manifest schema version 1.

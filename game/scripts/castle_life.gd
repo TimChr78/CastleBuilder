@@ -642,6 +642,7 @@ var _terracotta_roof_material: Material
 var _terracotta_cone_material: Material
 var _trakai_brick_material: StandardMaterial3D
 var _trakai_wood_material: StandardMaterial3D
+var _pointed_arch_cache: Dictionary = {}
 
 
 func rebuild(
@@ -5896,10 +5897,11 @@ func _add_trakai_tower_roof(tower: Dictionary, index: int) -> float:
 		var hip := _build_hipped_roof(outer, outer, cap_height)
 		_add_mesh_instance(root, hip, _terracotta_roof_material, Vector3.ZERO, "GatehouseRoof", true)
 		var soffit := _build_roof_soffit(outer, outer)
-		_add_mesh_instance(root, soffit, _timber_dark_material, Vector3(0.0, -0.02, 0.0), "Soffit", false)
+		_add_mesh_instance(root, soffit, _trakai_wood_material, Vector3(0.0, -0.02, 0.0), "Soffit", false)
 	else:
 		# Round corner artillery towers: iconic steep terracotta clay-tile cones
-		# overhanging the brick drum with dark-oak eaves soffit.
+		# overhanging the brick drum. The soffit is weathered oak: the old dark
+		# oak sat in permanent shadow and read as a pitch-black ring.
 		var cap_radius := radius + 0.58
 		cap_height = maxf(radius * 1.52, 5.2)
 		var shell := _build_ribbed_cap(cap_radius, cap_height, 32, false)
@@ -5911,7 +5913,7 @@ func _add_trakai_tower_roof(tower: Dictionary, index: int) -> float:
 		eaves.height = 0.24
 		eaves.radial_segments = 32
 		eaves.rings = 1
-		_add_mesh_instance(root, eaves, _timber_dark_material, Vector3(0.0, -0.10, 0.0), "EavesSoffit", false)
+		_add_mesh_instance(root, eaves, _trakai_wood_material, Vector3(0.0, -0.10, 0.0), "EavesSoffit", false)
 
 	# Slender wrought-iron weathervane finial at apex.
 	var spike := CylinderMesh.new()
@@ -6119,27 +6121,30 @@ func _add_trakai_gate_portal(towers: Array) -> void:
 		var dark_mat := StandardMaterial3D.new()
 		dark_mat.albedo_color = Color(0.04, 0.035, 0.03)
 		dark_mat.roughness = 0.96
-		# Recessed dark arched gateway opening on South (bridge) & North (courtyard) faces.
+		# Recessed dark Gothic pointed gateway on South (bridge) & North
+		# (courtyard) faces, in a projecting brick surround.
 		for side_z: float in [-1.0, 1.0]:
 			var arch := BoxMesh.new()
-			arch.size = Vector3(2.8, 3.8, 0.35)
+			arch.size = Vector3(2.8, 3.1, 0.35)
 			_add_mesh_instance(
 				root, arch, dark_mat,
-				Vector3(0.0, 1.9, side_z * (radius + 0.04)),
+				Vector3(0.0, 1.55, side_z * (radius + 0.04)),
 				"PortalVoid", false
 			)
-			var arch_top := CylinderMesh.new()
-			arch_top.top_radius = 1.4
-			arch_top.bottom_radius = 1.4
-			arch_top.height = 0.35
-			arch_top.radial_segments = 16
-			arch_top.rings = 1
-			var atn := _add_mesh_instance(
-				root, arch_top, dark_mat,
-				Vector3(0.0, 3.8, side_z * (radius + 0.04)),
+			_add_mesh_instance(
+				root, _pointed_arch_mesh(2.8, 0.35), dark_mat,
+				Vector3(0.0, 3.1, side_z * (radius + 0.04)),
 				"PortalArch", false
 			)
-			atn.rotation.x = PI * 0.5
+			# Stepped brick reveal: a slightly larger pointed ring behind.
+			var surround_mat: Material = (
+				_shared_masonry_material if _shared_masonry_material != null else _trakai_brick_material
+			)
+			_add_mesh_instance(
+				root, _pointed_arch_mesh(3.5, 0.16), surround_mat,
+				Vector3(0.0, 3.1, side_z * (radius + 0.02)),
+				"PortalReveal", true
+			)
 			# Upper Gothic arched window with mullion, transom, and brick sill.
 			var frame_mat: Material = _timber_dark_material if _timber_dark_material != null else _iron_material
 			var sill_mat: Material = _trakai_brick_material if _trakai_brick_material != null else _stone_material
@@ -6517,14 +6522,9 @@ func _place_trakai_arched_window(
 	glass.size = Vector3(w, body_h, 0.14)
 	_add_mesh_instance(holder, glass, glass_mat, Vector3(0.0, 0.0, 0.0), "Pane", false)
 
-	var arch := CylinderMesh.new()
-	arch.top_radius = w * 0.5
-	arch.bottom_radius = w * 0.5
-	arch.height = 0.14
-	arch.radial_segments = 12
-	arch.rings = 1
-	var an := _add_mesh_instance(holder, arch, glass_mat, Vector3(0.0, body_h * 0.5, 0.0), "Arch", false)
-	an.rotation.x = PI * 0.5
+	# Brick Gothic lancet head (equilateral pointed arch), not a Romanesque
+	# semicircle.
+	_add_mesh_instance(holder, _pointed_arch_mesh(w, 0.14), glass_mat, Vector3(0.0, body_h * 0.5, 0.0), "Arch", false)
 
 	# Dark oak/iron vertical mullion + transom cross.
 	var mullion := BoxMesh.new()
@@ -6538,6 +6538,54 @@ func _place_trakai_arched_window(
 	var sill := BoxMesh.new()
 	sill.size = Vector3(w + 0.24, 0.16, 0.28)
 	_add_mesh_instance(holder, sill, sill_mat, Vector3(0.0, -body_h * 0.5 - 0.08, 0.06), "Sill", true)
+
+
+## Equilateral pointed (lancet) arch head: width `w` at the spring line (y = 0),
+## apex at w * sin(60°), extruded `depth` along Z and centred on it. Cached
+## per size since every Trakai window reuses a handful of widths.
+func _pointed_arch_mesh(w: float, depth: float) -> ArrayMesh:
+	var key := "%.3f_%.3f" % [w, depth]
+	if _pointed_arch_cache.has(key):
+		return _pointed_arch_cache[key]
+	var outline: Array[Vector2] = []
+	var steps := 8
+	# Left half: arc centred on the right springing point, radius w.
+	for i in range(steps + 1):
+		var a := deg_to_rad(180.0 - 60.0 * float(i) / float(steps))
+		outline.append(Vector2(w * 0.5 + w * cos(a), w * sin(a)))
+	# Right half mirrors it back down to the right springing point.
+	for i in range(steps - 1, -1, -1):
+		var p := outline[i]
+		outline.append(Vector2(-p.x, p.y))
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var hz := depth * 0.5
+	var centre := Vector2(0.0, 0.0)
+	for i in range(outline.size() - 1):
+		var a2 := outline[i]
+		var b2 := outline[i + 1]
+		# The outline runs clockwise seen from +Z, and Godot front faces are
+		# clockwise: front (+Z) fan is (centre, a, b), back (-Z) fan reversed.
+		st.set_normal(Vector3.BACK)
+		st.add_vertex(Vector3(centre.x, centre.y, hz))
+		st.add_vertex(Vector3(a2.x, a2.y, hz))
+		st.add_vertex(Vector3(b2.x, b2.y, hz))
+		st.set_normal(Vector3.FORWARD)
+		st.add_vertex(Vector3(centre.x, centre.y, -hz))
+		st.add_vertex(Vector3(b2.x, b2.y, -hz))
+		st.add_vertex(Vector3(a2.x, a2.y, -hz))
+		# Outer edge strip, normal pointing away from the arch.
+		var edge := b2 - a2
+		st.set_normal(Vector3(-edge.y, edge.x, 0.0).normalized())
+		st.add_vertex(Vector3(a2.x, a2.y, -hz))
+		st.add_vertex(Vector3(b2.x, b2.y, -hz))
+		st.add_vertex(Vector3(b2.x, b2.y, hz))
+		st.add_vertex(Vector3(a2.x, a2.y, -hz))
+		st.add_vertex(Vector3(b2.x, b2.y, hz))
+		st.add_vertex(Vector3(a2.x, a2.y, hz))
+	var mesh := st.commit()
+	_pointed_arch_cache[key] = mesh
+	return mesh
 
 
 func _add_trakai_curtain_roofs(elements: Array) -> void:

@@ -2357,6 +2357,7 @@ fn elements_array(document: &CastleDocument, terrain: &SiteTerrain) -> Array<Var
                     TowerPlan::DShaped => "d_shaped",
                 });
                 entry.set("kind", &kind);
+                entry.set("name", &GString::from(&t.name));
                 entry.set("plan", &plan_key);
                 entry.set("orientation_deg", t.orientation_deg as f32);
                 entry.set("batter", t.batter_mm as f32 / 1000.0);
